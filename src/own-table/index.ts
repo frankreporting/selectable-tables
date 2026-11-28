@@ -14,7 +14,7 @@ import { isCopy, knownLanguages, languageCopy } from './language';
 import { BARS_CLASS, useBoxes, usesBars } from './bar';
 import { CLICKS_CLASS, clickSelectsCells } from './cell-drag';
 import { blockSpans } from './blocks';
-import { BOX_CLASS, BOX_ID, type BoxRange, boxes } from './boxes';
+import { BOX_CLASS, BOX_ID, type BoxRange, boxes, turned } from './boxes';
 import { availableWidth, forgetMetrics, knownMetrics, lookChanged, metricsFor } from './metrics';
 import { type Click, Model, skewEstimates } from './model';
 import { profile, timed } from './profile';
@@ -73,6 +73,9 @@ const EMPTY: Tables = { models: [], spans: [], decorations: Decoration.none, wra
 /** Asks the tables field to decorate the tables again, so CodeMirror takes their blocks' heights from their new shapes. */
 const reshaped = StateEffect.define<null>();
 
+/** Whether a transaction asks for the tables to be decorated again: new shapes, or a box's new direction. */
+const redecorates = (tr: Transaction) => tr.effects.some((effect) => effect.is(reshaped) || effect.is(turned));
+
 /** One block of a table drawn by the plugin: the whole table, or a run of its rows in a table of more than 100. */
 class TableBlock extends WidgetType {
 	constructor(
@@ -127,6 +130,7 @@ function decorate(doc: Text, models: readonly Model[]): Pick<Tables, 'decoration
 	for (const model of models) {
 		const spans = blockSpans(doc, model);
 		model.decoratedShape = model.shapeId;
+		model.decoratedDir = model.direction;
 		for (const [index, span] of spans.entries()) {
 			ranges.push(
 				Decoration.replace({
@@ -137,7 +141,7 @@ function decorate(doc: Text, models: readonly Model[]): Pick<Tables, 'decoration
 				}).range(span.from, span.to),
 			);
 		}
-		if (spans.length > 1) wrappers.push(boxes!.box(model.id).range(model.from, model.to));
+		if (spans.length > 1) wrappers.push(boxes!.box(model.id, model.direction).range(model.from, model.to));
 	}
 	return { decorations: Decoration.set(ranges), wrappers: wrappers.length ? boxes!.set(wrappers) : NO_BOXES };
 }
@@ -224,7 +228,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			return create(state);
 		}
 		const tree = timed('tree', () => syntaxTree(state));
-		if (!tr.docChanged && tree === value.tree) return tr.effects.some((effect) => effect.is(reshaped)) ? { ...value, ...decorate(state.doc, value.models) } : value;
+		if (!tr.docChanged && tree === value.tree) return redecorates(tr) ? { ...value, ...decorate(state.doc, value.models) } : value;
 		const before = value.models;
 		const found = updateTables(value.spans, tr.docChanged ? tr.changes : null, value.tree.length, startState.doc, state.doc, treeRows(tree, lineClassProp!));
 		// Each table that was there before follows the change: a change in it takes the new text, row by row.
@@ -243,7 +247,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		const spans = spansOf(found);
 		// Mapped, a block that ends where text is inserted would take in the new text: drawn anew on any change.
 		const same = !tr.docChanged && models.length === before.length && models.every((model, i) => model === before[i] && spans[i]!.from === value.spans[i]!.from && spans[i]!.to === value.spans[i]!.to);
-		const drawn = same && !tr.effects.some((effect) => effect.is(reshaped)) ? value : decorate(state.doc, models);
+		const drawn = same && !redecorates(tr) ? value : decorate(state.doc, models);
 		return { models, spans, decorations: drawn.decorations, wrappers: drawn.wrappers, tree };
 	}
 

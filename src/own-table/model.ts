@@ -11,7 +11,7 @@ import { fitColumns, measureCell, type Metrics, rowHeight, type Words } from './
 import { Bar, SLIDE_VARIABLE, SLIDES_CLASS, TIMELINE_VARIABLE, usesBars } from './bar';
 import { blockCount, blockHeight, blockOf, blockRows, blockSpans, bodyLayout, topInBlock } from './blocks';
 import { domOf, looseDiv } from './dom';
-import { BOX_CLASS, BOX_ID } from './boxes';
+import { BOX_CLASS, BOX_ID, turned } from './boxes';
 import { covers, Heights, type RowRange, type Visible, wanted } from './heights';
 import { measure, measureContent } from './metrics';
 import { timed } from './profile';
@@ -288,6 +288,10 @@ export class Model implements Span, DrawnTable, DragTable {
 	private generation = 0;
 	/** The shape the blocks' decorations were made with, which gave CodeMirror their estimated heights. */
 	decoratedShape = -1;
+	/** The direction the box around the blocks was decorated with, which CodeMirror keeps on it. */
+	decoratedDir = '';
+	/** A box's new direction waits for the tables to be decorated again. */
+	private turning = false;
 
 	// The page.
 	/** The blocks built, by index, kept while the table lives, as CodeMirror puts them in the page and takes them out. */
@@ -508,6 +512,11 @@ export class Model implements Span, DrawnTable, DragTable {
 
 	get rtl(): boolean {
 		return this.dir === 'rtl';
+	}
+
+	/** The table's direction, `rtl` or `ltr`, or empty for none: the box around its blocks takes it from its spec. */
+	get direction(): string {
+		return this.dir;
 	}
 
 	/** A cell's element where it's drawn on top, if its row is drawn: a pinned copy where it pins, else its own. */
@@ -1863,7 +1872,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (dir !== this.dir) {
 			this.dir = dir;
 			for (const block of this.blocks) block?.dom.setAttr('dir', dir || null);
-			this.placeBox(null, true);
+			this.turnBox();
 			this.placeBar();
 		}
 	}
@@ -2149,7 +2158,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * swipe or a cell brought into view gave it. `added` is a box CodeMirror has just put in the page; with null, the
 	 * box the blocks are in now.
 	 */
-	placeBox(added: HTMLElement | null, turned = false): void {
+	placeBox(added: HTMLElement | null): void {
 		if (this.blockCount < 2) {
 			// A table back to one block has no box, and starts again at its left edge if it grows past 100 rows.
 			this.sideBox?.removeEventListener('scroll', this.onSideways);
@@ -2159,15 +2168,30 @@ export class Model implements Span, DrawnTable, DragTable {
 		}
 		const box = added ?? this.blocks.find((block) => block?.dom.isConnected)?.dom.parentElement ?? null;
 		if (!box?.hasClass(BOX_CLASS)) return;
-		// The box runs the table's way, so a wide table that runs right to left starts scrolled to its first column.
-		if ((box.getAttribute('dir') ?? '') !== this.dir) box.setAttr('dir', this.dir || null);
-		if (!added && !turned && box === this.sideBox) return;
+		if (!added && box === this.sideBox) return;
 		if (box !== this.sideBox) {
 			this.sideBox?.removeEventListener('scroll', this.onSideways);
 			this.sideBox = box;
 			box.addEventListener('scroll', this.onSideways, { passive: true });
 		}
 		if (Math.abs(box.scrollLeft - this.scrollX) > 0.5) box.scrollLeft = this.scrollX;
+	}
+
+	/**
+	 * The box runs the table's way, so a wide table that runs right to left starts scrolled to its first column. The box
+	 * is CodeMirror's, which takes off any attribute its spec doesn't give it, and each change of its direction restyles
+	 * the whole table, so a direction set here was taken off and put back on every key deep in a long table (BMT-108).
+	 * The direction goes in the box's spec instead: the tables are decorated again, after this update, and CodeMirror
+	 * puts in a new box, which `placeBox` puts back where the table was.
+	 */
+	private turnBox(): void {
+		const view = this.view;
+		if (!view || this.turning) return;
+		this.turning = true;
+		queueMicrotask(() => {
+			this.turning = false;
+			if (this.view === view && view.dom.isConnected && this.blockCount > 1 && this.dir !== this.decoratedDir) view.dispatch({ effects: turned.of(null) });
+		});
 	}
 
 	private readonly onSideways = () => {

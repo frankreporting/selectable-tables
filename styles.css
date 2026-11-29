@@ -406,13 +406,28 @@ body {
 	display: none;
 }
 
-/* Rows that stand in for the rows not drawn take only their height: no padding, border, color or shadow of a theme's. */
+/*
+ * Rows that stand in for the rows not drawn take their height, and are drawn as those rows, empty, so a fast scroll
+ * that outruns the rows drawn shows the table filling in, not the note (BMT-149). A stand-in has a cell per column,
+ * and the theme draws the lines between columns on them; the plugin paints each row's lines above and below it and
+ * its stripe, read from rows drawn (`empty-rows.ts`). No padding, line above or below, color or shadow of a theme's.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-own tr.selectable-tables-spacer {
+	background: transparent;
+	box-shadow: none;
+}
+
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-own tr.selectable-tables-spacer > td {
 	padding: 0;
-	border: 0;
-	background: transparent;
+	border-block-width: 0;
+	background-color: transparent;
+	background-image: var(--selectable-tables-empty-odd, none);
 	min-width: 0;
 	box-shadow: none;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-own tr.selectable-tables-spacer > td:nth-child(even) {
+	background-image: var(--selectable-tables-empty-even, none);
 }
 
 /* A row that only keeps the drawn rows odd or even, for themes that stripe rows: hidden, it still counts for them. */
@@ -809,6 +824,26 @@ body {
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-pins :is(.selectable-tables-strip, .selectable-tables-copy) tr:not(.selectable-tables-spacer),
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-pins :is(tr.selectable-tables-pinned-row, thead.selectable-tables-pinned-row > tr, tr.selectable-tables-carried) {
 	box-shadow: var(--selectable-tables-corners, inset 0 0 0 100vmax var(--background-primary));
+}
+
+/*
+ * The strip's copies of the empty rows are solid too, the rows' lines and stripes over what's behind the table's body,
+ * and its first column's covers the padding beside it, as a drawn row's copy does.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins :is(.selectable-tables-strip, .selectable-tables-copy) tr.selectable-tables-spacer {
+	box-shadow: var(--selectable-tables-corners, inset 0 0 0 100vmax var(--background-primary));
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins :is(.selectable-tables-strip, .selectable-tables-copy) tr.selectable-tables-spacer > td {
+	background-image: var(--selectable-tables-empty-odd, none), var(--selectable-tables-empty-base, linear-gradient(var(--background-primary) 0 0));
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins :is(.selectable-tables-strip, .selectable-tables-copy) tr.selectable-tables-spacer > td:nth-child(even) {
+	background-image: var(--selectable-tables-empty-even, none), var(--selectable-tables-empty-base, linear-gradient(var(--background-primary) 0 0));
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins :is(.selectable-tables-strip, .selectable-tables-corner) tr.selectable-tables-spacer > td:first-child {
+	box-shadow: var(--selectable-tables-strip, calc(-1 * var(--table-drag-handle-size)) 0 0 var(--background-primary));
 }
 
 /*

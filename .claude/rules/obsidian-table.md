@@ -13,7 +13,7 @@ Moved here from `CLAUDE.md` on 2026-11-26. This file loads by itself when a sess
 
 ## What the plugin relies on in Obsidian
 
-`scripts/obsidian-check.js` tests them; *Checking Obsidian's behaviors* in `CLAUDE.md` says how to run it.
+`scripts/obsidian-check.js` tests the five the plugin's own table still relies on, items 9, 12, 19, 20 and 21, as *relies 9a* to *relies 21* at the start of its first section (`--only tables`), on a note's text and Obsidian's own table with the plugin's left to Obsidian. The checks of the others went with the script's sections for Obsidian's own table. *Checking Obsidian's behaviors* in `CLAUDE.md` says how to run it.
 
 1. A rendered table is one block widget in the editor, carrying the class `cm-table-widget`.
 2. A caret inside a table's text opens a cell; a selection over the whole table opens none.

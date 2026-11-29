@@ -7,6 +7,7 @@ import { setDefaultFreeze } from './editor/freeze-mark';
 import { cellFormatter, stopAnsweringAll } from './own-table/cell-editor';
 import { ownTables } from './own-table';
 import { addAtEnd, addRowFrom, clearCells, gripItems, pasteCells, pasteIntoCell, tableCommands, tableItems } from './own-table/table-commands';
+import { tidyCommand } from './own-table/tidy-table';
 import { startDrag } from './own-table/drag';
 import { clickCell, clickSelectsCells, pressCell, selectEvery, setClickSelects } from './own-table/cell-drag';
 import { setTableControls } from './own-table/grips';
@@ -220,6 +221,7 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 	plugin.addSettingTab(new Settings(app, plugin, saved, () => plugin.saveData(saved), () => own.freezeChanged()));
 	plugin.register(() => setTableControls(null));
 	for (const command of tableCommands()) plugin.addCommand(command);
+	plugin.addCommand(tidyCommand());
 	// The note's editors answer for an open cell while it's open; their own answers come back as the plugin unloads.
 	plugin.register(stopAnsweringAll);
 	// Formatting on the plugin's table: each note's editor hands it to the selected cells or the open cell's own editor

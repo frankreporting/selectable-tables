@@ -53,21 +53,40 @@ test('in a table Obsidian wrote, a cell that fits its column changes alone, its 
 	assert.deepEqual(written.changes, [{ from: '| Plant | Room |\n| ----- | ---- |\n| Fern'.length, to: '| Plant | Room |\n| ----- | ---- |\n| Fern'.length + 1, insert: 's' }]);
 });
 
-test('a cell that outgrows its column pads the whole column again, as Obsidian does, and narrows it back', () => {
+test('a cell that outgrows its column changes only its own line, and lines up again once it fits', () => {
 	const wide = type(obsidian, { row: 1, column: 0 }, 'Ferns and moss');
-	assert.deepEqual(wide.lines, ['| Plant          | Room |', '| -------------- | ---- |', '| Ferns and moss | Hall |']);
-	assert.ok(writtenByObsidian(wide.after, whole(wide.after)));
+	assert.deepEqual(wide.lines, ['| Plant | Room |', '| ----- | ---- |', '| Ferns and moss | Hall |']);
 	assert.equal(wide.after.sliceString(wide.written.from, wide.written.from + 5), 'Ferns');
-	// Back to fitting: the column narrows to its longest other cell.
+	// Back to fitting, with the cell still open: the table is as it was.
 	const narrow = writeCell(wide.after, whole(wide.after), { row: 1, column: 0 }, 'Fern', wide.written.padding)!;
 	assert.deepEqual(ChangeSet.of(narrow.changes, wide.after.length).apply(wide.after).toJSON(), obsidian);
+	// And with the cell opened again, or cleared while selected, which read the padding anew.
+	assert.ok(!writtenByObsidian(wide.after, whole(wide.after)));
+	assert.deepEqual(type(wide.lines, { row: 1, column: 0 }, 'Fern').lines, obsidian);
+	assert.deepEqual(type(wide.lines, { row: 1, column: 0 }, 'Ferns and mosses').lines, ['| Plant | Room |', '| ----- | ---- |', '| Ferns and mosses | Hall |']);
 });
 
-test('a header cell outgrowing its column, with the column aligned, keeps the alignment', () => {
+test('a cell that was its column\'s longest keeps the column\'s width in the other rows as its text shrinks or grows', () => {
+	const lines = ['| Plant          | Room |', '| -------------- | ---- |', '| Ferns and moss | Hall |', '| Ivy            | Shed |'];
+	assert.deepEqual(type(lines, { row: 1, column: 0 }, 'Fern').lines, ['| Plant          | Room |', '| -------------- | ---- |', '| Fern           | Hall |', '| Ivy            | Shed |']);
+	const longer = type(lines, { row: 1, column: 0 }, 'Ferns and mosses');
+	assert.deepEqual(longer.lines, ['| Plant          | Room |', '| -------------- | ---- |', '| Ferns and mosses | Hall |', '| Ivy            | Shed |']);
+	assert.deepEqual(type(longer.lines, { row: 1, column: 0 }, 'Fern').lines, ['| Plant          | Room |', '| -------------- | ---- |', '| Fern           | Hall |', '| Ivy            | Shed |']);
+});
+
+test('a header cell outgrowing its column changes only the header\'s line, at the width of the rows under it', () => {
 	const lines = ['| Plant | Room |', '| ----: | :--: |', '|  Fern | Hall |'];
 	assert.ok(writtenByObsidian(doc(...lines), whole(doc(...lines))));
-	const { lines: after } = type(lines, { row: 0, column: 1 }, 'Rooms');
-	assert.deepEqual(after, ['| Plant | Rooms |', '| ----: | :---: |', '|  Fern | Hall  |']);
+	const wide = type(lines, { row: 0, column: 1 }, 'Rooms');
+	assert.deepEqual(wide.lines, ['| Plant | Rooms |', '| ----: | :--: |', '|  Fern | Hall |']);
+	assert.deepEqual(type(wide.lines, { row: 0, column: 1 }, 'Rm').lines, ['| Plant |  Rm  |', '| ----: | :--: |', '|  Fern | Hall |']);
+	// A table with only its header takes the delimiter row's width.
+	assert.deepEqual(type(['| Plant | Room |', '| ----- | ---- |'], { row: 0, column: 0 }, 'P').lines, ['| P     | Room |', '| ----- | ---- |']);
+});
+
+test('with two cells of a column running long, the table is spaced by hand: a cell keeps its spacing', () => {
+	const lines = ['| Plant | Room |', '| ----- | ---- |', '| Ferns and moss | Hall |', '| Ivy and vines | Shed |'];
+	assert.deepEqual(type(lines, { row: 1, column: 0 }, 'Fern').lines, ['| Plant | Room |', '| ----- | ---- |', '| Fern           | Hall |', '| Ivy and vines | Shed |']);
 });
 
 test('a table Obsidian did not write keeps its own spacing: only the cell changes, its pipes kept while it fits', () => {
@@ -94,14 +113,12 @@ test('a backslash typed at a cell\'s end keeps a space after it, so it can\'t es
 	assert.deepEqual(type(['|a|b|', '|-|-|'], { row: 0, column: 0 }, 'a\\\\').lines, ['|a\\\\|b|', '|-|-|']);
 });
 
-test('padding a right-aligned column again puts the spaces before each cell\'s text, as the rule writes them', () => {
+test('a cell outgrowing a right-aligned column runs long alone, and shrinks back with its spaces before its text', () => {
 	const lines = ['| Plant | Room |', '| ----: | ---- |', '|  Fern | Hall |', '|  Moss | Shed |'];
 	assert.ok(writtenByObsidian(doc(...lines), whole(doc(...lines))));
 	const wide = type(lines, { row: 1, column: 0 }, 'Ferns and moss');
-	assert.deepEqual(wide.lines, ['|          Plant | Room |', '| -------------: | ---- |', '| Ferns and moss | Hall |', '|           Moss | Shed |']);
-	assert.ok(writtenByObsidian(wide.after, whole(wide.after)));
-	const narrow = writeCell(wide.after, whole(wide.after), { row: 1, column: 0 }, 'Fern', wide.written.padding)!;
-	assert.deepEqual(ChangeSet.of(narrow.changes, wide.after.length).apply(wide.after).toJSON(), lines);
+	assert.deepEqual(wide.lines, ['| Plant | Room |', '| ----: | ---- |', '| Ferns and moss | Hall |', '|  Moss | Shed |']);
+	assert.deepEqual(type(wide.lines, { row: 1, column: 0 }, 'Fern').lines, lines);
 });
 
 test('an open cell\'s row is found again where its line went, after rows are put in or taken out above it', () => {

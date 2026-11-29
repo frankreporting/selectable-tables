@@ -1,10 +1,11 @@
 import type { Text } from '@codemirror/state';
-import { type Alignment, alignmentOf, CELL_PADDING, type Cell, delimiter, MIN_COLUMN_WIDTH, padded, segmentsIn, type Span, writtenByObsidian } from '../editor/table-text';
+import { type Alignment, alignmentOf, CELL_PADDING, type Cell, delimiter, linesWrittenByObsidian, MIN_COLUMN_WIDTH, padded, segmentsIn, type Span } from '../editor/table-text';
 
 /**
- * What an open cell writes to the note, worked out from the text alone, as Obsidian's own cell writes it (read from
- * 1.15.1's `updateCell`, `updateWidth` and `makeAlignmentRow`): the cell's text between its pipes, padded so a table
- * Obsidian wrote stays written that way. Any other table keeps its own spacing, and only the cell's row changes.
+ * What an open cell writes to the note, worked out from the text alone: the cell's text between its pipes, padded as
+ * Obsidian's own cell pads it (read from 1.15.1's `updateCell`) while it fits its column. Only the cell's row changes:
+ * Obsidian's cell also pads the column again on every row when its width changes (`updateWidth`, `makeAlignmentRow`),
+ * which this leaves to Tidy table and the row and column edits (BMT-144). A table Obsidian didn't write keeps its spacing.
  */
 
 /** Where a cell's text is in the note. */
@@ -60,30 +61,42 @@ export function movedRow(before: Text, was: Span, doc: Text, table: Span, row: n
 	return row;
 }
 
-/** How a cell's column is padded: Obsidian's way, at a width, with the widest of the column's other cells. */
+/** How a cell's column is padded: Obsidian's way or the table's own, and how wide its other rows have it. */
 export interface Padding {
 	obsidian: boolean;
 	align: Alignment;
-	/** The column's width now, its padding included. */
+	/** The column's width in the table's other rows, its padding included. */
 	width: number;
-	/** The narrowest the column can be for its other cells, padding included. */
-	others: number;
 }
 
-/** How a cell's column is padded now, read once as the cell opens, and again after a change from elsewhere. */
+/**
+ * How a cell's column is padded now, read once as the cell opens, and again after a change from elsewhere. The width is
+ * read from another row than the cell's: the header, or the first row under it for a header cell, and the delimiter row
+ * for a table with no other. A table counts as Obsidian's when Obsidian wrote it, and also when it would have but for
+ * this cell, whose text has outgrown its column since: typing leaves a table so, and shortening the text lines it up
+ * again.
+ */
 export function paddingFor(doc: Text, table: Span, { row, column }: Cell): Padding {
-	const first = doc.lineAt(table.from).number;
-	const last = doc.lineAt(table.to).number;
-	const align = first < last ? alignmentOf(segmentText(doc.line(first + 1).text, column) ?? '') : null;
-	const obsidian = writtenByObsidian(doc, table);
-	let others = MIN_COLUMN_WIDTH;
-	for (let number = first; number <= last; number++) {
-		if (number === first + 1 || number === (row === 0 ? first : first + row + 1)) continue;
-		const text = segmentText(doc.line(number).text, column);
-		if (text !== null) others = Math.max(others, text.trim().length + CELL_PADDING);
+	const lines: string[] = [];
+	for (let number = doc.lineAt(table.from).number; number <= doc.lineAt(table.to).number; number++) lines.push(doc.line(number).text);
+	const align = lines.length > 1 ? alignmentOf(segmentText(lines[1]!, column) ?? '') : null;
+	const own = row === 0 ? 0 : row + 1;
+	const other = row === 0 ? (lines.length > 2 ? 2 : 1) : 0;
+	const mine = segmentsIn(lines[own] ?? '')[column];
+	const sample = segmentsIn(lines[other] ?? '')[column] ?? mine;
+	const width = sample ? sample.to - sample.from : 0;
+	let obsidian = linesWrittenByObsidian(lines);
+	if (!obsidian && mine && other !== 1 && width >= CELL_PADDING) {
+		const line = lines[own]!;
+		const text = line.slice(mine.from, mine.to).trim();
+		if (text.length + CELL_PADDING > width && line.slice(mine.from, mine.to) === ` ${text} `) {
+			// The table with a text in the cell that just fits its column: Obsidian's, when only this cell's line runs long.
+			const fitting = [...lines];
+			fitting[own] = line.slice(0, mine.from) + padded('x'.repeat(width - CELL_PADDING), width, align) + line.slice(mine.to);
+			obsidian = linesWrittenByObsidian(fitting);
+		}
 	}
-	const header = segmentsIn(doc.line(first).text)[column];
-	return { obsidian, align, width: header ? header.to - header.from : 0, others };
+	return { obsidian, align, width };
 }
 
 function segmentText(line: string, column: number): string | null {
@@ -136,10 +149,12 @@ function respaced(old: string, text: string, align: Alignment): { next: string; 
 }
 
 /**
- * The changes that make a cell's Markdown `text`, as typed, untrimmed. A table Obsidian wrote is padded as Obsidian
- * pads it: the column is as wide as its longest text and two spaces, and when that changes, every row's cell in it and
- * the delimiter row are padded again. Otherwise only the cell changes, keeping its pipes where they were while the
- * text fits, and a short row gets the cells it lacks.
+ * The changes that make a cell's Markdown `text`, as typed, untrimmed. Only the cell's line changes, however long the
+ * text gets (BMT-144). In a table Obsidian wrote, the cell is padded to its column's width while the text fits, so the
+ * pipes stay lined up, and past that the line runs longer than the others, until the text is shorter again or the
+ * table is written whole: Obsidian's own cell pads the column again on every row, which costs a long table tens of
+ * milliseconds a key. Any other table keeps its spacing, the cell's pipes where they were while the text fits. A short
+ * row gets the cells it lacks.
  */
 export function writeCell(doc: Text, table: Span, cell: Cell, text: string, padding: Padding): Written | null {
 	const place = cellPlace(doc, table, cell);
@@ -152,63 +167,9 @@ export function writeCell(doc: Text, table: Span, cell: Cell, text: string, padd
 		const change = difference(old, next, line.from + segment.from);
 		return { changes: change ? [change] : [], from: line.from + segment.from + before, padding };
 	}
-	const width = Math.max(MIN_COLUMN_WIDTH, padding.others, text.length + CELL_PADDING);
-	const next = padded(text, width, padding.align);
-	const from = line.from + segment.from + leadOf(next);
-	if (width === padding.width) {
-		const change = difference(old, next, line.from + segment.from);
-		return { changes: change ? [change] : [], from, padding };
-	}
-	// The column's width changes: every row's cell in it is padded again, and the delimiter row written again.
-	const changes: Change[] = [];
-	const first = doc.lineAt(table.from).number;
-	const last = doc.lineAt(table.to).number;
-	let shift = 0;
-	let textFrom = from;
-	// In a table Obsidian wrote, the column's pipes sit at the same place in every row, so a row's cell is padded again by
-	// spaces put in or taken out there, with no need to read the row: at the cell's end, or its start when it's aligned
-	// right. A row that doesn't fit that is written by the rule. Centered columns are always written by the rule.
-	const head = segmentsIn(doc.line(first).text)[cell.column];
-	const delta = width - padding.width;
-	const at = head && padding.align !== 'center' ? (padding.align === 'right' ? head.from : head.to) : -1;
-	const quick = (text: string): Change | null => {
-		if (at < 0 || !head || text.length < head.to + 1 || text.charCodeAt(head.to) !== 124 || (head.from > 0 && text.charCodeAt(head.from - 1) !== 124)) return null;
-		if (delta > 0) return { from: at, to: at, insert: ' '.repeat(delta) };
-		const from = padding.align === 'right' ? at : at + delta;
-		const to = padding.align === 'right' ? at - delta : at;
-		return /^ +$/.test(text.slice(from, to)) && text.slice(head.from, head.to).trim().length + CELL_PADDING <= width ? { from, to, insert: '' } : null;
-	};
-	for (let number = first; number <= last; number++) {
-		const each = doc.line(number);
-		const fast = number !== first + 1 && each.from !== line.from ? quick(each.text) : null;
-		if (fast) {
-			changes.push({ from: each.from + fast.from, to: each.from + fast.to, insert: fast.insert });
-			shift += fast.insert.length - (fast.to - fast.from);
-			continue;
-		}
-		let after: string | null;
-		if (number === first + 1) after = delimiterLine(doc.line(first).text, each.text, cell.column, width);
-		else {
-			const at = segmentsIn(each.text)[cell.column];
-			if (!at) continue;
-			const mine = each.from === line.from;
-			const cellText = mine ? next : padded(each.text.slice(at.from, at.to).trim(), width, padding.align);
-			after = each.text.slice(0, at.from) + cellText + each.text.slice(at.to);
-			if (mine) textFrom = from + shift;
-		}
-		const change = after === null ? null : difference(each.text, after, each.from);
-		if (!change) continue;
-		changes.push(change);
-		shift += change.insert.length - (change.to - change.from);
-	}
-	return { changes, from: textFrom, padding: { ...padding, width } };
-}
-
-/** The delimiter row Obsidian writes for a table its widths: each column as wide as the header's cell, one new. */
-function delimiterLine(header: string, line: string, column: number, width: number): string {
-	const widths = segmentsIn(header).map(({ from, to }) => to - from);
-	const aligns = segmentsIn(line).map(({ from, to }) => alignmentOf(line.slice(from, to)));
-	return `|${widths.map((each, index) => delimiter(index === column ? width : each, aligns[index] ?? null)).join('|')}|`;
+	const next = padded(text, Math.max(MIN_COLUMN_WIDTH, padding.width, text.length + CELL_PADDING), padding.align);
+	const change = difference(old, next, line.from + segment.from);
+	return { changes: change ? [change] : [], from: line.from + segment.from + leadOf(next), padding };
 }
 
 /** A cell a short row lacks: the row gets its missing cells, each padded as wide as the header's, and the text goes in its own. */

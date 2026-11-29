@@ -59,10 +59,6 @@
 	const openAt = (cm) => placeOf(openCell(cm)?.querySelector('.cm-editor').closest('td, th'));
 	const marked = (cm) => cm.contentDOM.querySelectorAll('.selectable-tables-cell');
 	const at = (cm) => (marked(cm).length === 1 ? placeOf(marked(cm)[0]) : `${marked(cm).length} marked`);
-	const box = (el) => {
-		const { width, height } = el.getBoundingClientRect();
-		return `${width}x${height}`;
-	};
 	const tint = (t) => getComputedStyle(t.el.querySelector('table'), '::after').display !== 'none' && getComputedStyle(t.el.querySelector('table'), '::after').content !== 'none';
 	const sel = (cm) => {
 		const { anchor, head } = cm.state.selection.main;
@@ -74,7 +70,6 @@
 		cm.dispatch({ selection: { anchor: Math.min(line.to, line.from + column) }, scrollIntoView: true });
 		await settle();
 	};
-	const selectsWhole = (cm, t) => Math.min(sel(cm).anchor, sel(cm).head) === t.from && Math.max(sel(cm).anchor, sel(cm).head) === t.to;
 	const keyCodes = { ArrowDown: 'ArrowDown', ArrowUp: 'ArrowUp', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Enter: 'Enter', Escape: 'Escape', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete' };
 	async function press(target, key, mods = {}) {
 		const el = target.contentDOM ?? target;
@@ -142,7 +137,6 @@
 		return seen;
 	}
 	const option = { altKey: true };
-	const command = { metaKey: true };
 	// Closes an open cell: the note's caret leaves the table first, or focusing would open the cell again.
 	async function closeCell(cm, pos) {
 		cm.dispatch({ selection: { anchor: pos } });
@@ -164,22 +158,6 @@
 		await sleep(300);
 		return tables(cm).find((t) => t.from > start);
 	}
-	// Selects a table from the line above it, or from the line below.
-	async function selectTable(cm, t, fromAbove = true) {
-		await caretOnLine(cm, fromAbove ? t.first - 1 : t.last + 1);
-		await press(cm, fromAbove ? 'ArrowRight' : 'ArrowLeft');
-	}
-	// Presses keys on a selected cell. Each press has to open nothing, edit nothing and keep the table's size.
-	async function keys(cm, t, ...pressed) {
-		const before = { text: cm.state.doc.toString(), size: box(t.el) };
-		let quiet = true;
-		for (const [key, mods] of pressed.map((p) => (Array.isArray(p) ? p : [p]))) {
-			await press(cm, key, mods);
-			quiet = quiet && !openCell(cm) && box(t.el) === before.size && cm.state.doc.toString() === before.text;
-		}
-		return quiet;
-	}
-	const repeat = (key, times) => Array(times).fill(key);
 	// A press on a cell, as the mouse sends it.
 	async function click(cell) {
 		const { left, top, width, height } = cell.getBoundingClientRect();
@@ -207,2420 +185,9 @@
 	// the plugin's table is put back at the end.
 	const drewAtStart = !!app.plugins.plugins['selectable-tables']?.debug?.isOn();
 	try {
-		// The sections from before the relaunch, which tested the plugin's keys and freezing on Obsidian's own table. Those
-		// stopped running at the relaunch, so these never run now: BMT-135 deletes them, keeping any check of an Obsidian
-		// behavior the plugin's table still relies on.
-		existing: {
-		break existing;
-		// --- What the plugin relies on in Obsidian
-		let cm = await open('Two report tables');
-		let original = cm.state.doc.toString();
-		let [t1, t2] = tables(cm);
-		check('relies 1: a rendered table is one block widget carrying cm-table-widget', t1 && t2 && typeof t1.type === 'number' && t1.el.classList.contains('cm-table-widget') && cm.state.sliceDoc(t1.from, t1.to).startsWith('| Plant'), { t1, t2 });
-		cm.dispatch({ selection: { anchor: t1.from + 3 } });
-		await sleep(300);
-		check('relies 2a: a caret inside a table opens a cell', openCell(cm), sel(cm));
-		// With the cell open, select the whole table, then focus the note's editor, as Escape in a cell
-		// does. (Focusing it with the note's caret still inside the table opens the cell again.)
-		cm.dispatch({ selection: { anchor: t1.from, head: t1.to } });
-		await sleep(200);
-		check('relies 2b: a selection over the whole table opens no cell and tints the table', t1.el.classList.contains('is-selected'), sel(cm));
-		cm.focus();
-		await sleep(300);
-		check('relies 3: focusing the note\'s editor closes an open cell', !openCell(cm) && cm.hasFocus, sel(cm));
-		cm.dispatch({ selection: { anchor: t1.from, head: t1.to } });
-		await settle();
-		check('relies 6: the selected table\'s tint is drawn on the table element', tint(t1), getComputedStyle(t1.el.querySelector('table'), '::after').content);
-
-		// --- A. Passing
-		await caretOnLine(cm, t1.first - 1);
-		await press(cm, 'ArrowDown');
-		check('A1 ↓ from the line above lands on the line below, no cell opened', sel(cm).line === t1.last + 1 && !openCell(cm), sel(cm));
-		await press(cm, 'ArrowUp');
-		check('A2 ↑ goes back to the line above', sel(cm).line === t1.first - 1 && !openCell(cm), sel(cm));
-		await caretOnLine(cm, 1, 100);
-		const visited = [];
-		for (let i = 0; i < cm.state.doc.lines + 2; i++) {
-			await press(cm, 'ArrowDown');
-			visited.push(sel(cm).line);
-			if (openCell(cm)) break;
-		}
-		const inside = (l) => (l >= t1.first && l <= t1.last) || (l >= t2.first && l <= t2.last);
-		check('A3 holding ↓ never stops in a table', !visited.some(inside) && !openCell(cm) && sel(cm).line === cm.state.doc.lines, visited);
-		const back = [];
-		for (let i = 0; i < cm.state.doc.lines + 2; i++) {
-			await press(cm, 'ArrowUp');
-			back.push(sel(cm).line);
-		}
-		check('A4 holding ↑ back to the top never stops in a table', !back.some(inside) && sel(cm).line === 1, back);
-		check('A: passing left the note unchanged', cm.state.doc.toString() === original);
-
-		// --- B. Selecting from the side
-		await caretOnLine(cm, t1.first - 1);
-		await press(cm, 'ArrowRight');
-		let s = sel(cm);
-		const frame = getComputedStyle(t1.el.querySelector('table'), '::after');
-		check('B5 → selects the whole table, tinted and framed, with no caret showing', s.anchor === t1.from && s.head === t1.to && t1.el.classList.contains('is-selected') && cm.dom.classList.contains('selectable-tables-selected') && getComputedStyle(cm.dom.querySelector('.cm-cursorLayer')).display === 'none' && parseFloat(frame.borderTopWidth) > 0, { ...s, border: frame.borderTopWidth });
-		await press(cm, 'ArrowRight');
-		s = sel(cm);
-		check('B6 → again: the caret at the start of the line below', s.head === t1.to + 1 && s.anchor === s.head, s);
-		await press(cm, 'ArrowLeft');
-		await press(cm, 'ArrowLeft');
-		s = sel(cm);
-		check('B7 ← selects it, ← again: the end of the line above', s.head === t1.from - 1 && s.anchor === s.head && !openCell(cm), s);
-
-		// --- C. Enter, Escape
-		await press(cm, 'ArrowRight');
-		await press(cm, 'Enter');
-		check('C9 Enter selects the first cell and opens nothing', at(cm) === '0,0' && !openCell(cm), at(cm));
-		await press(cm, 'Enter');
-		await sleep(200);
-		check('C10 Enter again opens it', openAt(cm) === '0,0' && t1.el.contains(openCell(cm)), openAt(cm));
-		const cell = cellEditor(cm);
-		if (cell) {
-			await press(cell, 'Escape');
-			await sleep(200);
-			s = sel(cm);
-			check('C11 Escape in the cell closes it and selects that cell', !openCell(cm) && at(cm) === '0,0' && s.anchor === t1.from && s.head === t1.to && cm.hasFocus, { ...s, at: at(cm) });
-			await press(cm, 'Escape');
-			check('C12 Escape again selects the whole table', marked(cm).length === 0 && sel(cm).head === t1.to && tint(t1), sel(cm));
-			await press(cm, 'Escape');
-			s = sel(cm);
-			check('C13 Escape again: the caret back on the side it was selected from', s.head === t1.from - 1 && s.anchor === s.head, s);
-		}
-		check('C: Enter and Escape left the note unchanged', cm.state.doc.toString() === original);
-
-		// --- What the plugin relies on for selected cells
-		cm = await open('Cell moves');
-		original = cm.state.doc.toString();
-		let seed = await tableUnder(cm, 'Seed trays');
-		const seedRows = seed.el.querySelector('table').rows;
-		const seedText = (row, column) => seedRows[row].cells[column].querySelector('.table-cell-wrapper').textContent.trim();
-		check('relies 4: the rows on screen line up with the text: the header is row 0, the delimiter has no row', seedRows.length === seed.last - seed.first && seedText(0, 0) === 'Tray' && seedText(1, 0) === 'A1' && seedText(4, 2) === 'Water twice', seedRows.length);
-		const fern = cm.state.doc.line(seed.first + 2);
-		cm.dispatch({ selection: { anchor: fern.from + fern.text.indexOf('Fern') } });
-		await sleep(300);
-		check('relies 5: a caret in a cell\'s text opens exactly that cell', openAt(cm) === '1,1', openAt(cm));
-		await closeCell(cm, seed.from - 1);
-		await restore(cm, original);
-
-		// --- Cells A. Moving
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		const size = box(seed.el);
-		await press(cm, 'Enter');
-		const cellFrame = getComputedStyle(marked(cm)[0] ?? cm.contentDOM, '::after');
-		check('1 Enter selects the first cell: its frame, no table tint, no caret, nothing opened', at(cm) === '0,0' && parseFloat(cellFrame.borderTopWidth) > 0 && !tint(seed) && getComputedStyle(cm.dom.querySelector('.cm-cursorLayer')).display === 'none' && !openCell(cm), { at: at(cm), border: cellFrame.borderTopWidth, tint: tint(seed) });
-		let quiet = await keys(cm, seed, 'ArrowDown', 'ArrowRight');
-		check('2 ↓ then → reach Fern, still a rendered link, at the same size', quiet && at(cm) === '1,1' && marked(cm)[0].querySelector('a') && box(seed.el) === size, at(cm));
-		quiet = await keys(cm, seed, 'ArrowRight');
-		const notes = at(cm);
-		quiet = (await keys(cm, seed, 'ArrowRight')) && quiet;
-		check('3 → reaches the last column, and the next stops there', quiet && notes === '1,2' && at(cm) === '1,2', at(cm));
-		quiet = await keys(cm, seed, ...repeat('ArrowDown', 3));
-		const water = at(cm);
-		quiet = (await keys(cm, seed, 'ArrowDown')) && quiet;
-		check('4 ↓ reaches the last row, and the next stops there', quiet && water === '4,2' && at(cm) === '4,2', at(cm));
-		quiet = await keys(cm, seed, ...repeat('ArrowLeft', 4), ...repeat('ArrowUp', 6));
-		check('5 holding ← and ↑ runs to the first cell and stops, nothing opening', quiet && at(cm) === '0,0', at(cm));
-		quiet = await keys(cm, seed, ...repeat('Tab', 3));
-		const wrapped = at(cm);
-		quiet = (await keys(cm, seed, ['Tab', { shiftKey: true }])) && quiet;
-		check('6 Tab wraps to the next row, Shift+Tab back', quiet && wrapped === '1,0' && at(cm) === '0,2', { wrapped, at: at(cm) });
-		quiet = await keys(cm, seed, ...repeat('ArrowDown', 4), 'Tab');
-		check('7 Tab on the last cell does nothing, and adds no row', quiet && at(cm) === '4,2' && seedRows.length === 5, at(cm));
-		quiet = await keys(cm, seed, ...repeat('ArrowUp', 4), ...repeat('ArrowLeft', 2), ['Tab', { shiftKey: true }]);
-		check('8 Shift+Tab on the first cell does nothing', quiet && at(cm) === '0,0', at(cm));
-
-		// --- Cells B. Enter and Escape
-		await keys(cm, seed, 'ArrowDown', 'ArrowRight');
-		await press(cm, 'Enter');
-		await sleep(250);
-		let inner = openCell(cm) && cellView(cm);
-		check('9 Enter opens that cell, showing its source, the caret at the end', openAt(cm) === '1,1' && inner && inner.state.doc.toString() === '[[Watering schedule|Fern]]' && inner.state.selection.main.head === inner.state.doc.length, openAt(cm));
-		inner.dispatch(inner.state.replaceSelection('x'));
-		await settle();
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		check('10 Escape closes it, shows the edit, and selects that cell', !openCell(cm) && at(cm) === '1,1' && marked(cm)[0].textContent.includes('Fernx') && cm.state.doc.toString() !== original, at(cm));
-		await press(cm, 'Enter');
-		await sleep(250);
-		inner = cellView(cm);
-		inner.dispatch({ changes: { from: inner.state.doc.length - 1, to: inner.state.doc.length } });
-		await settle();
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		check('11 taking the x back out leaves the note as it was, the cell selected', at(cm) === '1,1' && cm.state.doc.toString() === original, at(cm));
-		seed = tables(cm).find((t) => t.first === seed.first);
-		await press(cm, 'Escape');
-		check('12 Escape selects the whole table, tinted', marked(cm).length === 0 && sel(cm).anchor === seed.from && sel(cm).head === seed.to && tint(seed), sel(cm));
-		await press(cm, 'Enter');
-		check('13 Enter goes back to the cell it left', at(cm) === '1,1', at(cm));
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		check('14 Escape twice: the caret on the side the table was selected from', sel(cm).line === seed.first - 1 && sel(cm).anchor === sel(cm).head && marked(cm).length === 0, sel(cm));
-		await press(cm, 'ArrowRight');
-		await press(cm, 'Enter');
-		check('15 arriving from outside starts at the first cell', at(cm) === '0,0', at(cm));
-		const water2 = cm.state.doc.line(seed.first + 5);
-		cm.dispatch({ selection: { anchor: water2.from + water2.text.indexOf('Water') } });
-		await sleep(300);
-		check('16 opening a cell directly takes the selection off the cell', openAt(cm) === '4,2' && marked(cm).length === 0, openAt(cm));
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		check('16 Escape selects that cell', at(cm) === '4,2', at(cm));
-		await press(cm, 'ArrowUp');
-		check('16 ↑ moves on from there', at(cm) === '3,2', at(cm));
-		await press(cm, 'Enter');
-		await sleep(250);
-		check('17 a cell with an escaped pipe opens showing it as a plain pipe', cellView(cm).state.doc.toString() === 'a | b', cellView(cm)?.state.doc.toString());
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		await keys(cm, seed, 'ArrowUp');
-		await press(cm, 'Enter');
-		await sleep(250);
-		check('18 an empty cell opens, empty', openAt(cm) === '2,2' && cellView(cm).state.doc.length === 0, openAt(cm));
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		await keys(cm, seed, ...repeat('ArrowUp', 2), ...repeat('ArrowLeft', 2));
-		await press(cm, 'Enter');
-		await sleep(250);
-		await press(cellEditor(cm), 'Tab');
-		await sleep(250);
-		const tabbed = openAt(cm);
-		await press(cellEditor(cm), 'Enter');
-		await sleep(250);
-		const entered = openAt(cm);
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		check('19 in an open cell, Tab and Enter are Obsidian\'s, and Escape selects the cell they ended on', tabbed === '0,1' && entered === '1,1' && at(cm) === '1,1', { tabbed, entered, at: at(cm) });
-		await press(cm, 'Enter');
-		await sleep(250);
-		await press(cellEditor(cm), 'ArrowRight', { shiftKey: true });
-		await press(cellEditor(cm), 'ArrowRight', { shiftKey: true });
-		await sleep(200);
-		const widget = seed.el;
-		const ranged = widget.classList.contains('has-selection');
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		check('21 Escape from a range of cells clears it and selects the cell it started on', ranged && !widget.classList.contains('has-selection') && !widget.querySelector('td.is-selected, th.is-selected') && at(cm) === '1,1', { ranged, left: widget.classList.contains('has-selection'), at: at(cm) });
-		await restore(cm, original);
-
-		// --- Cells C. Keys that change nothing
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		await keys(cm, seed, 'ArrowDown', 'ArrowRight');
-		quiet = await keys(cm, seed, ['Enter', { shiftKey: true }]);
-		check('22 Shift+Enter does nothing', quiet && at(cm) === '1,1', at(cm));
-		quiet = await keys(cm, seed, 'Backspace', 'Delete');
-		const cut = clipboard(cm, 'cut');
-		const paste = clipboard(cm, 'paste', 'pasted');
-		await settle();
-		check('23 Backspace, Delete, Cut and Paste do nothing', quiet && cut.taken && !cut.text && paste.taken && cm.state.doc.toString() === original && at(cm) === '1,1', { cut, paste });
-		quiet = await keys(cm, seed, ['ArrowRight', { shiftKey: true }]);
-		app.commands.executeCommandById('editor:swap-line-up');
-		await settle();
-		app.commands.executeCommandById('editor:swap-line-down');
-		await settle();
-		check('24 Shift+→ and moving the line change nothing, and the cell stays selected', quiet && cm.state.doc.toString() === original && at(cm) === '1,1', at(cm));
-		const copy = clipboard(cm, 'copy');
-		check('26 Copy gives the cell\'s Markdown, with a plain pipe', copy.taken && copy.text === '[[Watering schedule|Fern]]', copy);
-		await press(cm, 'Escape');
-		const whole = clipboard(cm, 'copy');
-		check('F Copy on the whole table is still CodeMirror\'s', !whole.text || whole.text.startsWith('| Tray'), whole);
-		await press(cm, 'Escape');
-		const below = cm.state.doc.line(seed.last + 2);
-		cm.dispatch({ changes: { from: below.to, insert: 'y' }, selection: { anchor: below.to + 1 }, userEvent: 'input.type' });
-		// Past CodeMirror's half-second grouping, so undo takes back only the y.
-		await sleep(700);
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		await keys(cm, seed, 'ArrowDown', 'ArrowRight', 'ArrowDown');
-		const undoMac = navigator.platform.startsWith('Mac');
-		await press(cm, 'z', { metaKey: undoMac, ctrlKey: !undoMac, code: 'KeyZ' });
-		check('25 moving between cells adds no undo step: undo takes back the last edit', cm.state.doc.toString() === original, cm.state.doc.line(seed.last + 2).text);
-		await restore(cm, original);
-
-		// --- Cells D. Leaving
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		await caretOnLine(cm, seed.last + 2);
-		check('27 moving the selection elsewhere drops the cell', marked(cm).length === 0 && sel(cm).line === seed.last + 2, at(cm));
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		await press(cm, 'Escape');
-		await press(cm, 'ArrowDown', command);
-		check('28 Cmd+↓ on the selected table goes to the note\'s end, and no cell stays marked', marked(cm).length === 0 && sel(cm).head === cm.state.doc.length, at(cm));
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		const leaf = app.workspace.getMostRecentLeaf().view;
-		await leaf.setState({ ...leaf.getState(), mode: 'source', source: true }, { history: false });
-		await sleep(400);
-		const inSource = marked(leaf.editor.cm).length;
-		await leaf.setState({ ...leaf.getState(), mode: 'source', source: false }, { history: false });
-		await sleep(400);
-		cm = leaf.editor.cm;
-		check('29 Source mode and back leave no cell marked', inSource === 0 && marked(cm).length === 0, inSource);
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		cm = await open('Two report tables');
-		const elsewhere = marked(cm).length;
-		cm = await open('Cell moves');
-		check('30 another note and back leave no cell marked', elsewhere === 0 && marked(cm).length === 0, elsewhere);
-		const synced = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, synced);
-		await press(cm, 'Enter');
-		await keys(cm, synced, 'ArrowDown', 'ArrowRight');
-		// A reload from disk, which is how Sync arrives, carries the set event.
-		const basil = cm.state.doc.line(synced.first + 3);
-		const letter = basil.from + basil.text.indexOf('Basil');
-		cm.dispatch({ changes: { from: letter, to: letter + 1, insert: 'M' }, userEvent: 'set' });
-		await sleep(300);
-		const edited = cm.state.doc.toString() !== original;
-		const during = at(cm);
-		cm.dispatch({ changes: { from: letter, to: letter + 1, insert: 'B' }, userEvent: 'set' });
-		await sleep(300);
-		check('Sync: a reload from disk passes, and the cell stays marked', edited && during === '1,1' && at(cm) === '1,1' && cm.state.doc.toString() === original, { edited, during, after: at(cm) });
-
-		// A second pane on the same note edits through its own editor.
-		const otherLeaf = app.workspace.getLeaf('split');
-		await otherLeaf.openFile(app.vault.getAbstractFileByPath('Cell moves.md'), { state: { mode: 'source', source: true } });
-		await sleep(500);
-		const other = otherLeaf.view.editor;
-		const inOther = other.posToOffset({ line: synced.first + 2, ch: 0 });
-		const otherLine = other.getLine(synced.first + 2);
-		other.replaceRange('M', other.offsetToPos(inOther + otherLine.indexOf('Basil')), other.offsetToPos(inOther + otherLine.indexOf('Basil') + 1));
-		await sleep(400);
-		const reached = cm.state.doc.toString() === other.getValue() && cm.state.doc.toString() !== original;
-		other.replaceRange('B', other.offsetToPos(inOther + otherLine.indexOf('Basil')), other.offsetToPos(inOther + otherLine.indexOf('Basil') + 1));
-		await sleep(400);
-		otherLeaf.detach();
-		await sleep(300);
-		cm.focus();
-		await settle();
-		check('a second pane\'s edit reaches this note, and the cell stays marked', reached && at(cm) === '1,1' && cm.state.doc.toString() === original, { reached, at: at(cm) });
-
-		// Obsidian's commands edit with no user event. Each of these acts on the whole selection.
-		const commands = ['set-heading-1', 'toggle-blockquote', 'toggle-comments', 'clear-formatting', 'toggle-bullet-list', 'toggle-checklist-status', 'cycle-list-checklist', 'insert-callout', 'insert-codeblock', 'insert-horizontal-rule', 'insert-mathblock', 'insert-table', 'insert-footnote'];
-		const changedBy = [];
-		for (const command of commands) {
-			const start = await tableUnder(cm, 'Seed trays');
-			await selectTable(cm, start);
-			await press(cm, 'Enter');
-			app.commands.executeCommandById(`editor:${command}`);
-			await settle();
-			if (cm.state.doc.toString() !== original) changedBy.push(command);
-			await restore(cm, original);
-		}
-		check('Obsidian\'s editor commands leave the table alone while a cell is selected', changedBy.length === 0, changedBy);
-
-		// The + button below a table, and the mouse in general, go through Obsidian's table editor.
-		const pressed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, pressed);
-		await press(cm, 'Enter');
-		const addRow = pressed.el.querySelector('.table-row-btn');
-		addRow.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true }));
-		const unmarked = marked(cm).length === 0;
-		addRow.click();
-		await sleep(300);
-		const lines = cm.state.doc.lines;
-		const added = lines === original.split('\n').length + 1;
-		const drawn = pressed.el.querySelector('table').rows.length;
-		await restore(cm, original);
-		await sleep(300);
-		check('a press drops the cell, and the + button adds a row to the note and the drawn table alike', unmarked && added && drawn === 6, { unmarked, lines, drawn });
-		const resumed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, resumed);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-
-		// --- Cells E. Odd tables
-		const uneven = await tableUnder(cm, 'Uneven rows');
-		const unevenRows = uneven.el.querySelector('table').rows;
-		check('relies 4: a short row is filled, so every row has the same number of cells', Array.from(unevenRows).every((r) => r.cells.length === 4), Array.from(unevenRows).map((r) => r.cells.length));
-		await selectTable(cm, uneven);
-		await press(cm, 'Enter');
-		await keys(cm, uneven, ...repeat('ArrowDown', 2), ...repeat('ArrowRight', 2));
-		const filler = at(cm);
-		quiet = await keys(cm, uneven, 'Enter');
-		const refused = () => marked(cm)[0]?.classList.contains('selectable-tables-refused');
-		const redFrame = refused() && getComputedStyle(marked(cm)[0], '::after').borderTopColor;
-		check('31 Enter on a table Obsidian didn\'t write opens nothing, changes nothing, and frames the cell in red', filler === '2,2' && quiet && refused() && redFrame !== getComputedStyle(cm.dom.querySelector('.cm-content')).color, { filler, quiet, redFrame });
-		await keys(cm, uneven, 'ArrowUp');
-		check('31 the red goes when the selection moves on', at(cm) === '1,2' && !refused(), at(cm));
-		await click(uneven.el.querySelector('table').rows[2].cells[2]);
-		const tidied = cm.state.doc.toString() !== original;
-		check('31 a click tidies the table and opens that cell, as it always has', tidied && openAt(cm) === '2,2', { tidied, open: openAt(cm) });
-		cellView(cm).dispatch(cellView(cm).state.replaceSelection('x'), { userEvent: 'input.type' });
-		await settle();
-		await press(cellEditor(cm), 'Escape');
-		await sleep(300);
-		check('31 what\'s typed there reaches the note', at(cm) === '2,2' && /\| Mid +\| 5 +\| x +\|/.test(cm.state.doc.toString()), cm.state.doc.toString().split('\n').find((l) => l.startsWith('| Mid')));
-		await keys(cm, uneven, 'ArrowUp');
-		await press(cm, 'Enter');
-		await sleep(300);
-		check('32 once tidied, Enter opens cells again', openAt(cm) === '1,2', openAt(cm));
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		await restore(cm, original);
-
-		// A cell that ends in a space and sets its column's width: closing it trims Obsidian's copy only.
-		const trimmed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, trimmed);
-		await press(cm, 'Enter');
-		await keys(cm, trimmed, 'ArrowDown', 'ArrowRight', 'ArrowRight');
-		await press(cm, 'Enter');
-		await sleep(300);
-		cellView(cm).dispatch(cellView(cm).state.replaceSelection(' and shady '), { userEvent: 'input.type' });
-		await settle();
-		await press(cellEditor(cm), 'Escape');
-		await sleep(300);
-		const beforeRefusal = cm.state.doc.toString();
-		quiet = await keys(cm, trimmed, 'Enter');
-		check('a cell left ending in a space: Enter refuses rather than type in the wrong place', quiet && refused() && cm.state.doc.toString() === beforeRefusal, { quiet, open: openAt(cm) });
-		await click(trimmed.el.querySelector('table').rows[1].cells[2]);
-		cellView(cm).dispatch(cellView(cm).state.replaceSelection('x'), { userEvent: 'input.type' });
-		await settle();
-		await press(cellEditor(cm), 'Escape');
-		await sleep(300);
-		const keptRow = cm.state.doc.toString().split('\n').find((l) => l.includes('Keep damp'));
-		// The caret sits where the press landed, mid-cell, so the x lands inside the text.
-		check('after a click, what\'s typed stays in that cell, and the row keeps its pipes', (keptRow.match(/(?<!\\)\|/g) ?? []).length === 4 && keptRow.replace('x', '').includes('**Keep damp** and shady'), keptRow);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		await restore(cm, original);
-
-		// Obsidian ignores the delimiter's dash count, so a click wouldn't change this table: it must open.
-		const shortDelimiter = await tableUnder(cm, 'Short delimiter');
-		await selectTable(cm, shortDelimiter);
-		await press(cm, 'Enter');
-		await press(cm, 'Enter');
-		await sleep(300);
-		check('a table with a short delimiter opens from the keyboard', openAt(cm) === '0,0', openAt(cm));
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		await restore(cm, original);
-
-		// Undo can put the selection back on a table other than the one holding the cell.
-		const firstTable = await tableUnder(cm, 'Seed trays');
-		const secondTable = await tableUnder(cm, 'Uneven rows');
-		cm.focus();
-		cm.dispatch({ selection: { anchor: secondTable.from, head: secondTable.to } });
-		await sleep(700);
-		await press(cm, 'Delete');
-		await sleep(250);
-		const held = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, held);
-		await press(cm, 'Enter');
-		await press(cm, 'z', { metaKey: navigator.platform.startsWith('Mac'), ctrlKey: !navigator.platform.startsWith('Mac'), code: 'KeyZ' });
-		await sleep(300);
-		check('undo that selects another table leaves no cell marked', firstTable && marked(cm).length === 0 && cm.state.doc.toString() === original, at(cm));
-		await restore(cm, original);
-
-		// An input method's first key on a selected cell starts a paragraph below the table, before its text.
-		const composed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, composed);
-		await press(cm, 'Enter');
-		await press(cm, 'Process', { keyCode: 229 });
-		const paragraphAt = composed.to + 2;
-		check('an input method\'s key on a selected cell starts a paragraph below the table', marked(cm).length === 0 && sel(cm).anchor === paragraphAt && sel(cm).head === paragraphAt && cm.state.doc.toString() === `${original.slice(0, paragraphAt)}\n\n${original.slice(paragraphAt)}`, sel(cm));
-		await restore(cm, original);
-
-		// A held Enter stops at the selected cell, and a drag over the table drops it.
-		const heldTable = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, heldTable);
-		await press(cm, 'Enter', { repeat: true });
-		const repeatedOnTable = marked(cm).length;
-		await press(cm, 'Enter');
-		await press(cm, 'Enter', { repeat: true });
-		await press(cm, 'Enter', { repeat: true });
-		check('a held Enter opens nothing', repeatedOnTable === 0 && at(cm) === '0,0' && !openCell(cm), at(cm));
-		heldTable.el.querySelector('td').dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true }));
-		await sleep(200);
-		check('a drag over the table drops the selected cell', marked(cm).length === 0, at(cm));
-		await caretOnLine(cm, heldTable.first - 1);
-		await restore(cm, original);
-
-		const wide = await tableUnder(cm, 'Wide table');
-		await selectTable(cm, wide);
-		await press(cm, 'Enter');
-		await keys(cm, wide, ...repeat('ArrowRight', 15));
-		await sleep(200);
-		const shown = (scroller) => {
-			const cell = marked(cm)[0].getBoundingClientRect();
-			const view = scroller.getBoundingClientRect();
-			return cell.left >= view.left - 1 && cell.right <= view.right + 1 && cell.top >= view.top - 1 && cell.bottom <= view.bottom + 1;
-		};
-		check('33 holding → scrolls the wide table sideways to its last column', at(cm) === '0,15' && wide.el.scrollLeft > 0 && shown(wide.el), { at: at(cm), scrollLeft: wide.el.scrollLeft });
-		await keys(cm, wide, ...repeat('ArrowLeft', 15));
-		await sleep(200);
-		check('33 holding ← scrolls it back', at(cm) === '0,0' && shown(wide.el), wide.el.scrollLeft);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-
-		const tall = await tableUnder(cm, 'Tall table');
-		await selectTable(cm, tall);
-		await press(cm, 'Enter');
-		await keys(cm, tall, ...repeat('ArrowDown', 42));
-		await sleep(200);
-		check('34 holding ↓ scrolls the note and stops on the last row, the cell in view', at(cm) === '40,0' && shown(cm.scrollDOM), { at: at(cm), top: cm.scrollDOM.scrollTop });
-		await keys(cm, tall, ...repeat('ArrowUp', 42));
-		await sleep(200);
-		check('34 holding ↑ goes back to the first row, the cell in view', at(cm) === '0,0' && shown(cm.scrollDOM), at(cm));
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		check('Cells: the note is as it was', cm.state.doc.toString() === original);
-
-		// --- What the check on key moves relies on
-		cm = await open('Two report tables');
-		original = cm.state.doc.toString();
-		[t1, t2] = tables(cm);
-		await caretOnLine(cm, 3);
-		const wordEvents = await eventsDuring(cm, () => real('ArrowRight', option));
-		const lineEvents = await eventsDuring(cm, () => real('ArrowDown', option));
-		check('relies 9a: a word jump and Option+↓ send select', wordEvents.join() === 'select' && lineEvents.join() === 'select', { wordEvents, lineEvents });
-		const textLine = cm.contentDOM.querySelectorAll('.cm-line')[1];
-		const clickEvents = await eventsDuring(cm, () => realClick(textLine));
-		check('relies 9b: a click sends select.pointer', clickEvents.includes('select.pointer') && !clickEvents.includes('select'), clickEvents);
-		const leftOpen = t1.el.querySelector('table').rows[2].cells[0];
-		await realClick(leftOpen);
-		check('a real click on a cell still opens it', openAt(cm) === '2,0' && cm.state.doc.toString() === original, openAt(cm));
-		const betweenCells = await eventsDuring(cm, () => press(cellEditor(cm), 'Tab'));
-		await sleep(200);
-		check('relies 9c: Obsidian\'s own moves between cells send no user event', openAt(cm) === '2,1' && !betweenCells.some((e) => e.startsWith('select')), { open: openAt(cm), betweenCells });
-		await closeCell(cm, t1.from - 1);
-		await restore(cm, original);
-
-		// --- Jumps A. Word jumps next to a table
-		[t1, t2] = tables(cm);
-		await caretOnLine(cm, 3, 100);
-		await real('ArrowRight', option);
-		check('J1 Option+→ at the end of the line above selects the table, and opens no cell', selectsWhole(cm, t1) && sel(cm).head === t1.to && !openCell(cm) && tint(t1), sel(cm));
-		await real('ArrowRight', option);
-		check('J2 Option+→ again: the caret on the line below', sel(cm).line === t1.last + 1 && sel(cm).anchor === sel(cm).head && !openCell(cm), sel(cm));
-		await caretOnLine(cm, t1.last + 2);
-		await real('ArrowLeft', option);
-		check('J3 Option+← at the start of the line below selects the table', selectsWhole(cm, t1) && sel(cm).head === t1.from && !openCell(cm), sel(cm));
-		await real('ArrowLeft', option);
-		check('J4 Option+← again: the caret on the line above', sel(cm).line === t1.first - 1 && sel(cm).anchor === sel(cm).head && !openCell(cm), sel(cm));
-		await caretOnLine(cm, 3, 100);
-		await real('ArrowRight', option);
-		await press(cm, 'Escape');
-		check('J5 Escape goes back to the side the word jump came from', sel(cm).line === t1.first - 1 && sel(cm).anchor === sel(cm).head, sel(cm));
-		const sizes = `${box(t1.el)} ${box(t2.el)}`;
-		// Walks the note with one key: nothing may open, and each table takes exactly one press.
-		async function walk(key, mods, done) {
-			const walked = { stops: [], onFirst: 0, onSecond: 0, opened: false };
-			for (let i = 0; i < 300 && !done(); i++) {
-				await real(key, mods, () => sleep(60));
-				walked.stops.push(sel(cm).line);
-				walked.opened = walked.opened || !!openCell(cm);
-				if (selectsWhole(cm, t1)) walked.onFirst++;
-				if (selectsWhole(cm, t2)) walked.onSecond++;
-			}
-			return walked;
-		}
-		const atEnd = () => sel(cm).head === cm.state.doc.length && sel(cm).anchor === sel(cm).head;
-		const atStart = () => sel(cm).head === 0 && sel(cm).anchor === 0;
-		await caretOnLine(cm, 1);
-		const forward = await walk('ArrowRight', option, atEnd);
-		check('J6 holding Option+→: one press on each table, nothing opens, nothing changes size', forward.onFirst === 1 && forward.onSecond === 1 && !forward.opened && atEnd() && `${box(t1.el)} ${box(t2.el)}` === sizes, forward);
-		const backward = await walk('ArrowLeft', option, atStart);
-		check('J6 holding Option+←: the same, going back', backward.onFirst === 1 && backward.onSecond === 1 && !backward.opened && atStart(), backward);
-		const down = await walk('ArrowDown', option, atEnd);
-		const up = await walk('ArrowUp', option, atStart);
-		results.push({ name: 'J7 Option+↓ and Option+↑, real keys: no cell opens, each table takes one press', ok: !down.opened && !up.opened && down.onFirst === 1 && down.onSecond === 1 && up.onFirst === 1 && up.onSecond === 1, stops: { down: down.stops, up: up.stops } });
-		check('Jumps A: the note is as it was', cm.state.doc.toString() === original);
-
-		// --- Jumps B. Page keys and big jumps in the note
-		// A note that has just opened, held at key-repeat speed: this outruns Obsidian's parser, so the
-		// keys land on tables that are still text.
-		await open('Two report tables');
-		cm = await open('Long note');
-		original = cm.state.doc.toString();
-		await caretOnLine(cm, 1);
-		const passedDown = { selected: 0, opened: false };
-		for (let i = 0; i < 400 && sel(cm).head !== cm.state.doc.length; i++) {
-			await real('PageDown', {}, () => sleep(30));
-			passedDown.selected += sel(cm).anchor === sel(cm).head ? 0 : 1;
-			passedDown.opened = passedDown.opened || !!openCell(cm);
-		}
-		check('J8 holding Page Down through a long note selects no table and opens no cell', sel(cm).head === cm.state.doc.length && !passedDown.selected && !passedDown.opened, { passedDown, ...sel(cm) });
-		for (let i = 0; i < 400 && sel(cm).head !== 0; i++) {
-			await real('PageUp', {}, () => sleep(30));
-			passedDown.selected += sel(cm).anchor === sel(cm).head ? 0 : 1;
-			passedDown.opened = passedDown.opened || !!openCell(cm);
-		}
-		check('J8 holding Page Up back does the same', sel(cm).head === 0 && !passedDown.selected && !passedDown.opened, { passedDown, ...sel(cm) });
-
-		// Held at key-repeat speed, Option+↓ steps a line at a time, so it stays where tables are drawn.
-		await caretOnLine(cm, 1);
-		let heldOpened = false;
-		for (let i = 0; i < 200; i++) {
-			await real('ArrowDown', option, () => sleep(30));
-			heldOpened = heldOpened || !!openCell(cm);
-		}
-		check('J8 holding Option+↓ in a long note opens no cell', !heldOpened, sel(cm));
-		await restore(cm, original);
-
-		cm = await open('Cell moves');
-		original = cm.state.doc.toString();
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		await real('PageDown');
-		check('J9 Page Down on a selected table: the caret on the line below', sel(cm).line === seed.last + 1 && sel(cm).anchor === sel(cm).head && !openCell(cm), sel(cm));
-		await press(cm, 'ArrowLeft');
-		await real('PageUp');
-		check('J10 Page Up on a selected table: the caret on the line above', sel(cm).line === seed.first - 1 && sel(cm).anchor === sel(cm).head && !openCell(cm), sel(cm));
-		await press(cm, 'ArrowRight');
-		await real('ArrowDown', option);
-		const optionBelow = sel(cm).line;
-		await press(cm, 'ArrowLeft');
-		await real('ArrowUp', option);
-		check('J11 Option+↓ and Option+↑ leave a selected table the same way', optionBelow === seed.last + 1 && sel(cm).line === seed.first - 1 && !openCell(cm), { optionBelow, ...sel(cm) });
-		await press(cm, 'ArrowRight');
-		const kept = sel(cm);
-		for (const [key, mods] of [['Home'], ['End'], ['ArrowLeft', command], ['ArrowRight', command]]) await real(key, mods);
-		check('J12 Home, End, Cmd+← and Cmd+→ do nothing on a selected table', sel(cm).anchor === kept.anchor && sel(cm).head === kept.head && !openCell(cm), sel(cm));
-		for (const [key, mods] of [['Home', { shiftKey: true }], ['End', { shiftKey: true }], ['ArrowLeft', { metaKey: true, shiftKey: true }], ['ArrowRight', { metaKey: true, shiftKey: true }]]) await real(key, mods);
-		check('J12 Shift with them does nothing, and opens no cell', sel(cm).anchor === kept.anchor && sel(cm).head === kept.head && !openCell(cm), sel(cm));
-		await press(cm, 'ArrowRight');
-		await press(cm, 'ArrowLeft');
-		const fromBelow = sel(cm);
-		for (const [key, mods] of [['Home', { shiftKey: true }], ['End', { shiftKey: true }]]) await real(key, mods);
-		check('J12 the same on a table selected from below', sel(cm).anchor === fromBelow.anchor && sel(cm).head === fromBelow.head && !openCell(cm), sel(cm));
-		await press(cm, 'ArrowLeft');
-		await press(cm, 'ArrowRight');
-		await real('ArrowDown', command);
-		const noteEnd = sel(cm).head;
-		await real('ArrowUp', command);
-		check('J13 Cmd+↓ and Cmd+↑ go to the note\'s end and start from a selected table', noteEnd === cm.state.doc.length && sel(cm).head === 0 && !openCell(cm), { noteEnd, ...sel(cm) });
-		check('Jumps B: the note is as it was', cm.state.doc.toString() === original);
-
-		// --- Jumps C. A selected cell
-		cm = await open('Cell moves');
-		original = cm.state.doc.toString();
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		await keys(cm, seed, 'ArrowDown', 'ArrowRight');
-		const visit = async (t, ...pressed) => {
-			const places = [];
-			let quietly = true;
-			for (const p of pressed) {
-				quietly = (await keys(cm, t, p)) && quietly;
-				places.push(at(cm));
-			}
-			return quietly ? places.join(' ') : `not quiet: ${places.join(' ')}`;
-		};
-		let places = await visit(seed, 'End', 'Home', ['ArrowRight', command], ['ArrowLeft', command]);
-		check('J16 End, Home, Cmd+→ and Cmd+← go to the row\'s ends, nothing opening', places === '1,2 1,0 1,2 1,0', places);
-		await keys(cm, seed, 'ArrowRight');
-		places = await visit(seed, 'PageDown', 'PageUp', ['ArrowDown', command], ['ArrowUp', command], ['End', { metaKey: true }], ['Home', { metaKey: true }], ['ArrowDown', { ctrlKey: true }], ['ArrowUp', { ctrlKey: true }]);
-		check('J17 Page keys, Cmd+↑/↓, Cmd+Home/End and Ctrl+↑/↓ go to the column\'s ends, nothing opening', places === '4,1 0,1 4,1 0,1 4,1 0,1 4,1 0,1', places);
-		places = await visit(seed, ['ArrowUp', command], 'PageUp');
-		check('J18 already at the top, they stay there, and the table stays selected', places === '0,1 0,1' && selectsWhole(cm, seed), places);
-		for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown']) await real(key, option);
-		check('J19 Option with an arrow does nothing, with real keys', at(cm) === '0,1' && selectsWhole(cm, seed) && !openCell(cm), at(cm));
-		places = await visit(seed, ['End', { shiftKey: true }], ['PageDown', { shiftKey: true }], ['ArrowDown', { shiftKey: true, metaKey: true }], ['ArrowRight', { shiftKey: true, altKey: true }]);
-		check('J20 Shift with any of these does nothing', places === '0,1 0,1 0,1 0,1' && selectsWhole(cm, seed), places);
-		await keys(cm, seed, ['ArrowDown', command], 'Escape', 'Enter');
-		const remembered = at(cm);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		check('J21 a cell reached by a jump is remembered like any other', remembered === '4,1' && sel(cm).line === seed.first - 1 && sel(cm).anchor === sel(cm).head, { remembered, ...sel(cm) });
-
-		const unevenRows2 = await tableUnder(cm, 'Uneven rows');
-		await selectTable(cm, unevenRows2);
-		await press(cm, 'Enter');
-		await keys(cm, unevenRows2, ...repeat('ArrowDown', 2));
-		places = await visit(unevenRows2, 'End', 'ArrowDown', 'PageDown', 'PageUp');
-		check('J22 on uneven rows, End goes to the filled cell at the table\'s edge, and the column goes on from there', places === '2,3 3,3 4,3 0,3', places);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-
-		const wideTable = await tableUnder(cm, 'Wide table');
-		await selectTable(cm, wideTable);
-		await press(cm, 'Enter');
-		await press(cm, 'End');
-		await sleep(200);
-		const lastColumn = at(cm);
-		const wideShown = wideTable.el.scrollLeft > 0;
-		await press(cm, 'Home');
-		await sleep(200);
-		check('J23 End and Home scroll a wide table sideways to the cell', lastColumn === '0,15' && wideShown && at(cm) === '0,0' && wideTable.el.scrollLeft < 2, { lastColumn, wideShown, left: wideTable.el.scrollLeft });
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-
-		const tallTable = await tableUnder(cm, 'Tall table');
-		await selectTable(cm, tallTable);
-		await press(cm, 'Enter');
-		await keys(cm, tallTable, 'ArrowRight');
-		const inView = () => {
-			const cell = marked(cm)[0].getBoundingClientRect();
-			const view = cm.scrollDOM.getBoundingClientRect();
-			return cell.top >= view.top - 1 && cell.bottom <= view.bottom + 1;
-		};
-		await press(cm, 'PageDown');
-		await sleep(200);
-		const bottomShown = at(cm) === '40,1' && inView();
-		await press(cm, 'PageUp');
-		await sleep(200);
-		check('J24 Page Down and Page Up scroll a tall table to the cell', bottomShown && at(cm) === '0,1' && inView(), { at: at(cm), bottomShown });
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		check('Jumps C: the note is as it was', cm.state.doc.toString() === original);
-
-		// --- Jumps D. An open cell
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		await keys(cm, seed, 'ArrowDown', 'ArrowRight', 'Enter');
-		await sleep(250);
-		const fernOpen = openAt(cm);
-		const scrolled = cm.scrollDOM.scrollTop;
-		await press(cellEditor(cm), 'PageDown');
-		await sleep(250);
-		check('J25 Page Down in a cell closes it and selects the column\'s bottom cell, and the note stays put', fernOpen === '1,1' && !openCell(cm) && at(cm) === '4,1' && selectsWhole(cm, seed) && cm.hasFocus && cm.scrollDOM.scrollTop === scrolled, { fernOpen, at: at(cm), ...sel(cm) });
-		await press(cm, 'Enter');
-		await sleep(250);
-		await press(cellEditor(cm), 'ArrowUp', command);
-		await sleep(250);
-		check('J26 Cmd+↑ in a cell closes it and selects the column\'s top cell', !openCell(cm) && at(cm) === '0,1', at(cm));
-		await press(cm, 'Enter');
-		await sleep(250);
-		await press(cellEditor(cm), 'ArrowDown', { ctrlKey: true });
-		await sleep(250);
-		const byControl = at(cm);
-		await press(cm, 'Enter');
-		await sleep(250);
-		await press(cellEditor(cm), 'Home', command);
-		await sleep(250);
-		check('J26 Ctrl+↓ and Cmd+Home in a cell do the same', byControl === '4,1' && at(cm) === '0,1' && !openCell(cm), { byControl, at: at(cm) });
-		await keys(cm, seed, ...repeat('ArrowDown', 4), 'ArrowRight');
-		await press(cm, 'Enter');
-		await sleep(250);
-		cellView(cm).dispatch(cellView(cm).state.replaceSelection('x'), { userEvent: 'input.type' });
-		await settle();
-		await press(cellEditor(cm), 'ArrowUp', command);
-		await sleep(300);
-		check('J27 a jump keeps what was typed in the cell it left', at(cm) === '0,2' && !openCell(cm) && cm.state.doc.toString().includes('Water twicex'), at(cm));
-		await restore(cm, original);
-		seed = await tableUnder(cm, 'Seed trays');
-		await selectTable(cm, seed);
-		await press(cm, 'Enter');
-		await keys(cm, seed, 'ArrowDown', 'ArrowRight', 'Enter');
-		await sleep(250);
-		inner = cellView(cm);
-		const textCaret = [];
-		for (const [key, mods] of [['Home'], ['End'], ['ArrowLeft', command], ['ArrowRight', command], ['ArrowLeft', option], ['ArrowRight', option]]) {
-			await press(cellEditor(cm), key, mods);
-			textCaret.push(openCell(cm) ? inner.state.selection.main.head : 'closed');
-		}
-		check('J28 Home, End, Cmd+←/→ and Option+←/→ move through the open cell\'s text', !textCaret.includes('closed') && openAt(cm) === '1,1' && new Set(textCaret).size > 1, textCaret);
-		await press(cellEditor(cm), 'Escape');
-		await sleep(250);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		seed = await tableUnder(cm, 'Seed trays');
-		await realClick(seed.el.querySelector('table').rows[1].cells[2]);
-		const clicked = openAt(cm);
-		await press(cellEditor(cm), 'ArrowDown', command);
-		await sleep(250);
-		check('J30 a cell opened with a click: Cmd+↓ selects the column\'s bottom cell', clicked === '1,2' && at(cm) === '4,2' && !openCell(cm), { clicked, at: at(cm) });
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		await restore(cm, original);
-
-		// --- Jumps E. What stays as it was
-		cm = await open('Two report tables');
-		original = cm.state.doc.toString();
-		const pastedTable = '| Tool  | Shed |\n| ----- | ---- |\n| Rake  | Back |';
-		const noteLength = cm.state.doc.length;
-		cm.dispatch({ changes: { from: noteLength, insert: pastedTable }, selection: { anchor: noteLength + pastedTable.length }, userEvent: 'input.paste' });
-		await sleep(400);
-		await real('ArrowLeft', option);
-		await sleep(250);
-		s = sel(cm);
-		check('J35 Option+← right after pasting a table selects it, and opens no cell', !openCell(cm) && s.anchor === noteLength + pastedTable.length && s.head === noteLength, s);
-		await restore(cm, original);
-		cm.dispatch({ changes: { from: noteLength, insert: pastedTable }, selection: { anchor: noteLength + pastedTable.length }, userEvent: 'input.paste' });
-		await sleep(400);
-		await real('Home');
-		await sleep(250);
-		s = sel(cm);
-		check('J35 Home right after pasting a table selects it from below, and opens no cell', !openCell(cm) && s.anchor === noteLength + pastedTable.length && s.head === noteLength, s);
-		await restore(cm, original);
-		[t1] = tables(cm);
-		await caretOnLine(cm, t1.first - 1);
-		await real('ArrowDown', { altKey: true, shiftKey: true });
-		await real('End');
-		await sleep(250);
-		check('J35 End with a selection Shift left on a table\'s edge selects the table, and opens no cell', selectsWhole(cm, t1) && !openCell(cm), sel(cm));
-		await caretOnLine(cm, 1);
-		await restore(cm, original);
-		[t1] = tables(cm);
-		await selectTable(cm, t1);
-		await press(cm, 'Enter');
-		await press(cm, 'a', { metaKey: navigator.platform.startsWith('Mac'), ctrlKey: !navigator.platform.startsWith('Mac'), code: 'KeyA' });
-		await settle();
-		check('J36 Select all from a selected cell selects the note, and takes the cell off', sel(cm).head === cm.state.doc.length && sel(cm).anchor === 0 && marked(cm).length === 0, sel(cm));
-		await caretOnLine(cm, 1);
-		const leafView = app.workspace.getMostRecentLeaf().view;
-		leafView.editor.setCursor({ line: t1.first + 1, ch: 3 });
-		await sleep(300);
-		check('J38 a caret set with no user event, as the Search pane and other plugins do, still opens a cell', openCell(cm), sel(cm));
-		await closeCell(cm, t1.from - 1);
-		await restore(cm, original);
-		await leafView.setState({ ...leafView.getState(), mode: 'source', source: true }, { history: false });
-		await sleep(400);
-		cm = leafView.editor.cm;
-		await caretOnLine(cm, 3, 100);
-		await real('ArrowRight', option);
-		check('J39 Source mode: Option+→ moves through the table\'s text', sel(cm).anchor === sel(cm).head && sel(cm).line === 5, sel(cm));
-		await leafView.setState({ ...leafView.getState(), mode: 'source', source: false }, { history: false });
-		await sleep(400);
-
-		// --- Vim: its motions stay its own while it's driving, so the check stands aside. Turning it on
-		// writes the vault's tracked app.json, so that goes back exactly as it was, whatever happens here.
-		const fs = window.require('fs');
-		const appConfig = window.require('path').join(app.vault.adapter.basePath, '.obsidian', 'app.json');
-		const savedConfig = fs.readFileSync(appConfig, 'utf8');
-		cm = await open('Two report tables');
-		original = cm.state.doc.toString();
-		try {
-			app.vault.setConfig('vimMode', true);
-			await sleep(800);
-			cm = await open('Two report tables');
-			check('relies 10: Vim puts cm-vimMode on the scroller outside insert mode', cm.scrollDOM.classList.contains('cm-vimMode'), cm.scrollDOM.className);
-			[t1] = tables(cm);
-			await caretOnLine(cm, t1.first - 1);
-			await press(cm, 'w');
-			await sleep(300);
-			const vimState = cm.cm?.state?.vim;
-			check('in Vim\'s normal mode, w is Vim\'s: it enters the table, and starts no Visual mode', sel(cm).anchor === sel(cm).head && sel(cm).head >= t1.from && !vimState?.visualMode, { ...sel(cm), visual: vimState?.visualMode });
-			await closeCell(cm, t1.from - 1);
-			await press(cm, 'i');
-			await settle();
-			const insertClass = cm.scrollDOM.classList.contains('cm-vimMode');
-			await caretOnLine(cm, 3, 100);
-			await real('ArrowRight', option);
-			const insertSelected = selectsWhole(cm, t1) && !openCell(cm);
-			await press(cm, 'Escape');
-			check('in Vim\'s insert mode, the class is off and a word jump selects the table', !insertClass && insertSelected && cm.state.doc.toString() === original, { insertClass, insertSelected });
-			// Back in normal mode, a letter on a selected table is Vim's, and starts no paragraph.
-			[t1] = tables(cm);
-			cm.dispatch({ selection: { anchor: t1.from, head: t1.to } });
-			await settle();
-			const vimSelected = cm.scrollDOM.classList.contains('cm-vimMode') && cm.dom.classList.contains('selectable-tables-selected');
-			await press(cm, 'l');
-			check('in Vim\'s normal mode, a letter on a selected table is Vim\'s, and starts no paragraph', vimSelected && cm.state.doc.toString() === original, { vimSelected, ...sel(cm) });
-			await press(cm, 'Escape');
-			await closeCell(cm, t1.from - 1);
-		} finally {
-			app.vault.setConfig('vimMode', undefined);
-			await sleep(2500);
-			fs.writeFileSync(appConfig, savedConfig);
-		}
-
-		// --- Open cells keep their width
-		const columns = (t) => Array.from(t.el.querySelector('table').rows[0].cells, (c) => Math.round(c.getBoundingClientRect().width * 10) / 10).join(', ');
-		const WIDTH_COPY = 'selectable-tables-width-copy';
-		const copiesIn = (el) => el.querySelectorAll(`.${WIDTH_COPY}`).length;
-		// A copy anywhere but in the box holding an open cell's editor was left behind.
-		const strayCopies = (el) => Array.from(el.querySelectorAll(`.${WIDTH_COPY}`)).filter((copy) => !copy.parentElement.querySelector(':scope > * > .cm-editor')).length;
-		// A cell's boxes: its rendered text, and while it's open, the box Obsidian builds for its editor.
-		const boxesOf = (cell) => {
-			const wrappers = Array.from(cell.children).filter((child) => child.classList.contains('table-cell-wrapper'));
-			const editorBox = wrappers.find((wrapper) => wrapper.querySelector(':scope > * > .cm-editor'));
-			return { wrappers, editorBox, rendered: wrappers.find((wrapper) => wrapper !== editorBox) };
-		};
-		const openTd = (cm) => cm.contentDOM.querySelector('.cm-table-widget.has-focus .cm-editor')?.closest('td, th');
-		const lineElement = (cm, text) => Array.from(cm.contentDOM.querySelectorAll('.cm-line')).find((line) => line.textContent === text);
-		cm = await open('Markdown in cells');
-		original = cm.state.doc.toString();
-		const plants = await tableUnder(cm, 'Plants');
-		const closedWidths = columns(plants);
-		await selectTable(cm, plants);
-		await press(cm, 'Enter');
-		await keys(cm, plants, 'ArrowDown');
-		await press(cm, 'Enter');
-		await sleep(300);
-		const openFern = openTd(cm);
-		const fernBoxes = boxesOf(openFern);
-		const editorElement = fernBoxes.editorBox?.querySelector(':scope > * > .cm-editor')?.parentElement;
-		check('relies 8a: an open cell has its rendered text hidden, and a box of its own holding the editor\'s element, which holds .cm-editor', fernBoxes.wrappers.length === 2 && fernBoxes.rendered?.style.display === 'none' && editorElement, openFern.innerHTML.slice(0, 200));
-		const fernCopy = fernBoxes.editorBox?.querySelector(`:scope > .${WIDTH_COPY}`);
-		check('an open cell gets one copy of its rendered text, right after the editor\'s element, unseen', copiesIn(openFern) === 1 && fernCopy && editorElement.nextElementSibling === fernCopy && fernCopy.textContent === fernBoxes.rendered.textContent && getComputedStyle(fernCopy).visibility === 'hidden' && fernCopy.getBoundingClientRect().height === 0, { copies: copiesIn(openFern), text: fernCopy?.textContent });
-		check('opening a cell with a link moves no column', columns(plants) === closedWidths, { closedWidths, open: columns(plants) });
-		// Focus leaving and coming back to a cell that's still open, as when the window comes forward again.
-		cellView(cm).contentDOM.blur();
-		await settle();
-		cellView(cm).focus();
-		await settle();
-		check('focus back on an open cell adds no second copy', openTd(cm) === openFern && copiesIn(openFern) === 1, { same: openTd(cm) === openFern, copies: copiesIn(openFern) });
-		await press(cellEditor(cm), 'Tab');
-		await sleep(300);
-		check('moving to another open cell moves no column', columns(plants) === closedWidths, { closedWidths, moved: columns(plants) });
-		check('Tab to the next cell leaves no copy behind, and the cell it opens has one', openTd(cm) !== openFern && boxesOf(openFern).wrappers.length === 1 && copiesIn(openFern) === 0 && copiesIn(openTd(cm)) === 1 && strayCopies(plants.el) === 0, { left: copiesIn(openFern), opened: copiesIn(openTd(cm)) });
-		cellView(cm).dispatch(cellView(cm).state.replaceSelection(' and a good deal more text than the cell had'), { userEvent: 'input.type' });
-		await settle();
-		check('typing in an open cell moves no column', columns(plants) === closedWidths, { closedWidths, typing: columns(plants) });
-		const typedIn = openTd(cm);
-		await press(cellEditor(cm), 'Escape');
-		await sleep(300);
-		check('relies 8b: once a cell closes, its editor\'s box is gone, and its rendered text shows', !openCell(cm) && boxesOf(typedIn).wrappers.length === 1 && !typedIn.querySelector('.cm-editor') && boxesOf(typedIn).rendered.style.display !== 'none', typedIn.innerHTML.slice(0, 200));
-		check('Escape leaves no copy behind', copiesIn(plants.el) === 0, copiesIn(plants.el));
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		await restore(cm, original);
-		// A click out of an open cell, onto a line of text.
-		await selectTable(cm, plants);
-		await press(cm, 'Enter');
-		await keys(cm, plants, 'ArrowDown');
-		await press(cm, 'Enter');
-		await sleep(300);
-		const openedBeforeClick = copiesIn(plants.el);
-		await realClick(lineElement(cm, 'A line between the tables.'));
-		check('a click out of an open cell leaves no copy behind', openedBeforeClick === 1 && !openCell(cm) && copiesIn(plants.el) === 0, { openedBeforeClick, after: copiesIn(plants.el) });
-		// A row added with the + button while a cell is open: Obsidian builds the table anew.
-		await selectTable(cm, plants);
-		await press(cm, 'Enter');
-		await keys(cm, plants, 'ArrowDown');
-		await press(cm, 'Enter');
-		await sleep(300);
-		const addRowOpen = plants.el.querySelector('.table-row-btn');
-		addRowOpen.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true }));
-		addRowOpen.click();
-		await sleep(300);
-		const rowAdded = cm.state.doc.lines === original.split('\n').length + 1;
-		check('a row added with a cell open leaves no copy behind', rowAdded && strayCopies(plants.el) === 0 && copiesIn(plants.el) <= 1, { rowAdded, copies: copiesIn(plants.el), stray: strayCopies(plants.el) });
-		await restore(cm, original);
-		await sleep(300);
-		check('Open cells: the note is as it was', cm.state.doc.toString() === original);
-		cm = await open('Cell moves');
-		original = cm.state.doc.toString();
-		const empties = await tableUnder(cm, 'Seed trays');
-		const emptyClosed = columns(empties);
-		await selectTable(cm, empties);
-		await press(cm, 'Enter');
-		await keys(cm, empties, ...repeat('ArrowDown', 2), ...repeat('ArrowRight', 2));
-		await press(cm, 'Enter');
-		await sleep(300);
-		const emptyCopies = copiesIn(openTd(cm));
-		cellView(cm).dispatch(cellView(cm).state.replaceSelection('a sentence typed into an empty cell, which is wider than the column was'), { userEvent: 'input.type' });
-		await settle();
-		const emptyTyping = columns(empties);
-		await press(cellEditor(cm), 'Escape');
-		await sleep(300);
-		check('an empty cell gets no copy, and still grows as you type, as it always has', emptyCopies === 0 && emptyTyping !== emptyClosed, { emptyCopies, emptyClosed, emptyTyping });
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		await restore(cm, original);
-		cm = await open('Pictures in cells');
-		original = cm.state.doc.toString();
-		const pictures = await tableUnder(cm, 'Picture');
-		const picturesClosed = columns(pictures);
-		await selectTable(cm, pictures);
-		await press(cm, 'Enter');
-		await keys(cm, pictures, 'ArrowDown', 'ArrowRight');
-		await press(cm, 'Enter');
-		await sleep(300);
-		const pictureCell = openTd(cm);
-		const pictureCopy = pictureCell && boxesOf(pictureCell).editorBox?.querySelector(`.${WIDTH_COPY}`);
-		check('a cell with a picture keeps its column\'s width open, its copy holding the picture', placeOf(pictureCell) === '1,1' && pictureCopy?.querySelector('img') && columns(pictures) === picturesClosed, { open: placeOf(pictureCell), closed: picturesClosed, opened: columns(pictures) });
-		await press(cellEditor(cm), 'Escape');
-		await sleep(300);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		const player = await tableUnder(cm, 'Player');
-		await selectTable(cm, player);
-		await press(cm, 'Enter');
-		await keys(cm, player, 'ArrowDown', 'ArrowRight');
-		await press(cm, 'Enter');
-		await sleep(300);
-		const playerCell = openTd(cm);
-		check('a cell holding a player gets no copy, which would load it again', placeOf(playerCell) === '1,1' && boxesOf(playerCell).rendered?.querySelector('audio') && copiesIn(playerCell) === 0, { open: placeOf(playerCell), audio: !!boxesOf(playerCell ?? document.body).rendered?.querySelector('audio') });
-		await press(cellEditor(cm), 'Escape');
-		await sleep(300);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		await restore(cm, original);
-		check('Pictures: the note is as it was', cm.state.doc.toString() === original);
-
-		// --- D. Typing, Tab, delete
-		cm = await open('Two report tables');
-		original = cm.state.doc.toString();
-		[t1] = tables(cm);
-		await caretOnLine(cm, t1.first - 1);
-		await press(cm, 'ArrowRight');
-		await press(cm, 'Tab');
-		await press(cm, 'Enter', { shiftKey: true });
-		s = sel(cm);
-		check('D18 Tab and Shift+Enter on a selected table change nothing', cm.state.doc.toString() === original && s.anchor === t1.from && s.head === t1.to && !openCell(cm), s);
-		await restore(cm, original);
-
-		// Typing on a selected table or cell starts a paragraph below the table, with a blank line on each
-		// side, and one undo takes it all back and selects the table again, from the side it was selected from.
-		// Cmd+Z (Ctrl+Z elsewhere): Obsidian's undo command doesn't run from the CLI's eval.
-		const mac = navigator.platform.startsWith('Mac');
-		const undo = () => press(cm, 'z', { metaKey: mac, ctrlKey: !mac, code: 'KeyZ' });
-		// The note with `text` in a paragraph of its own below the table ending at `end`, past its blank line.
-		const typedBelow = (end, text) => `${original.slice(0, end + 2)}${text}\n\n${original.slice(end + 2)}`;
-		const selectedFrom = (t, fromAbove) => sel(cm).anchor === (fromAbove ? t.from : t.to) && sel(cm).head === (fromAbove ? t.to : t.from);
-		const near = (t) => JSON.stringify(cm.state.doc.toString().slice(t.to - 3, t.to + 20));
-		let typed;
-		let after;
-		for (const [name, text] of [['a letter', 'h'], ['a digit', '5'], ['Space', ' ']]) {
-			[t1] = tables(cm);
-			await selectTable(cm, t1);
-			await realType(text);
-			typed = cm.state.doc.toString() === typedBelow(t1.to, text) && sel(cm).head === t1.to + 2 + text.length;
-			after = near(t1);
-			await undo();
-			check(`D19 ${name} on a selected table starts a paragraph below it, and one undo selects the table again`, typed && cm.state.doc.toString() === original && selectedFrom(t1, true), { after, ...sel(cm) });
-			await restore(cm, original);
-		}
-		[, t2] = tables(cm);
-		await selectTable(cm, t2, false);
-		await realType('h');
-		typed = cm.state.doc.toString() === typedBelow(t2.to, 'h');
-		after = near(t2);
-		await undo();
-		check('D19 typing on a table selected from below starts the paragraph below it too, and undo selects it from below', typed && cm.state.doc.toString() === original && selectedFrom(t2, false), { after, ...sel(cm) });
-		await restore(cm, original);
-		[t1] = tables(cm);
-		await selectTable(cm, t1);
-		await press(cm, 'Enter');
-		const cellBefore = at(cm);
-		await realType('h');
-		typed = cm.state.doc.toString() === typedBelow(t1.to, 'h') && marked(cm).length === 0;
-		after = near(t1);
-		await undo();
-		check('D20 typing on a selected cell starts a paragraph below the table, and one undo selects the table again', cellBefore === '0,0' && typed && cm.state.doc.toString() === original && selectedFrom(t1, true) && marked(cm).length === 0, { cellBefore, after, ...sel(cm) });
-		await restore(cm, original);
-
-		// An input method's composition, and a dead key's, lands in the new paragraph and ends normally.
-		const compositions = [
-			['an input method on a Mac', { key: 'n', code: 'KeyN' }, ['n', 'に', 'にh', 'にほ', 'にほn', 'にほん', '日本'], '日本'],
-			['an input method on Windows', { key: 'Process', code: 'KeyN' }, ['n', 'に', '日本'], '日本'],
-			['Option+E', { key: 'Dead', code: 'KeyE', altKey: true }, ['´'], 'é'],
-		];
-		for (const [name, key, steps, commit] of compositions) {
-			[t1] = tables(cm);
-			await selectTable(cm, t1);
-			await realCompose(key, steps, commit);
-			typed = cm.state.doc.toString() === typedBelow(t1.to, commit) && sel(cm).head === t1.to + 2 + commit.length;
-			const ended = !cm.composing && !cm.compositionStarted;
-			after = near(t1);
-			await undo();
-			check(`D21 ${name} on a selected table composes in a paragraph below it and ends, and one undo selects the table again`, typed && ended && cm.state.doc.toString() === original && selectedFrom(t1, true), { after, ended, ...sel(cm) });
-			await restore(cm, original);
-		}
-		cm = await open('Markdown in cells');
-		check('D21 a note opened after the compositions still draws its tables', tables(cm).length > 0, tables(cm).length);
-		cm = await open('Two report tables');
-
-		[t1] = tables(cm);
-		await selectTable(cm, t1);
-		clipboard(cm, 'paste', 'pasted');
-		await settle();
-		check('D22 Paste still replaces a selected table', cm.state.doc.toString() === original.slice(0, t1.from) + 'pasted' + original.slice(t1.to), near(t1));
-		await restore(cm, original);
-
-		[t1] = tables(cm);
-		cm.dispatch({ selection: { anchor: t1.from, head: t1.to } });
-		// Past CodeMirror's half-second grouping, so undo takes back only the delete.
-		await sleep(700);
-		await press(cm, 'Backspace');
-		check('D16 Backspace deletes the selected table', cm.state.doc.toString() === original.slice(0, t1.from) + original.slice(t1.to));
-		await undo();
-		check('D16 undo brings it back unchanged', cm.state.doc.toString() === original);
-		await restore(cm, original);
-
-		// --- Paste and Delete next to a table
-		await restore(cm, original);
-		const pasted = '| Tool  | Shed |\n| ----- | ---- |\n| Rake  | Back |';
-		const end = cm.state.doc.length;
-		cm.dispatch({ changes: { from: end, insert: pasted }, selection: { anchor: end + pasted.length }, userEvent: 'input.paste' });
-		await sleep(400);
-		await press(cm, 'ArrowLeft');
-		await sleep(250);
-		s = sel(cm);
-		check('40 ← right after pasting a table selects it, and opens no cell', !openCell(cm) && s.anchor === end + pasted.length && s.head === end, s);
-		await restore(cm, original);
-		[t1] = tables(cm);
-		await caretOnLine(cm, t1.first - 1);
-		await press(cm, 'Delete');
-		s = sel(cm);
-		check('Delete on the line above a table selects it, and removes nothing', !openCell(cm) && s.anchor === t1.from && s.head === t1.to && cm.state.doc.toString() === original, s);
-		await caretOnLine(cm, t1.first - 1);
-
-		// --- E. Shift
-		[t1] = tables(cm);
-		await caretOnLine(cm, t1.first - 1);
-		await press(cm, 'ArrowDown', { shiftKey: true });
-		s = sel(cm);
-		check('E19 Shift+↓ takes the whole table', s.anchor === t1.from - 1 && s.head === t1.to + 1 && !openCell(cm) && t1.el.classList.contains('is-selected'), s);
-		await press(cm, 'ArrowUp', { shiftKey: true });
-		s = sel(cm);
-		check('E19 Shift+↑ shrinks it back to nothing', s.anchor === s.head && s.head === t1.from - 1, s);
-
-		// --- G. Edges
-		cm = await open('Table first');
-		original = cm.state.doc.toString();
-		let [t] = tables(cm);
-		// Obsidian keeps a blank line around the tables it makes; at a note's edge, the plugin steps aside.
-		await caretOnLine(cm, t.last + 1);
-		await press(cm, 'ArrowUp');
-		await sleep(200);
-		check('G22 Table first: ↑ from below is left to Obsidian, which enters the table', openCell(cm) && cm.state.doc.toString() === original, sel(cm));
-		await closeCell(cm, cm.state.doc.line(t.last + 1).from);
-		await restore(cm, original);
-		[t] = tables(cm);
-		await caretOnLine(cm, t.last + 1);
-		await press(cm, 'ArrowLeft');
-		await press(cm, 'Enter');
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		check('E35 Table first: Enter, then Escape twice, ends on the line below, with no line added', sel(cm).line === t.last + 1 && cm.state.doc.toString() === original, sel(cm));
-		await press(cm, 'ArrowLeft');
-		await press(cm, 'Enter');
-		await press(cm, 'Enter');
-		await sleep(200);
-		check('G22 Enter twice on the first table of a note opens its first cell', openAt(cm) === '0,0' && cm.state.doc.toString() === original, sel(cm));
-		await closeCell(cm, cm.state.doc.line(t.last + 1).from);
-
-		cm = await open('Table last');
-		original = cm.state.doc.toString();
-		[t] = tables(cm);
-		await caretOnLine(cm, t.first - 1);
-		await press(cm, 'ArrowDown');
-		await sleep(200);
-		check('G23 Table last: ↓ from above is left to Obsidian, which enters the table', openCell(cm) && cm.state.doc.toString() === original, sel(cm));
-		await closeCell(cm, cm.state.doc.line(t.first - 1).from);
-		await restore(cm, original);
-		[t] = tables(cm);
-		await selectTable(cm, t);
-		await press(cm, 'Enter');
-		const lastRow = t.el.querySelector('table').rows.length - 1;
-		await keys(cm, t, ...repeat('ArrowDown', lastRow + 1), ...repeat('ArrowRight', 3));
-		const bottom = at(cm);
-		await keys(cm, t, 'ArrowDown');
-		const stayed = bottom === at(cm) && bottom.startsWith(`${lastRow},`);
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		check('E36 Table last: the selection stays on the last row, and Escape twice ends on the line above, with no line added', stayed && sel(cm).line === t.first - 1 && cm.state.doc.toString() === original, { bottom, ...sel(cm) });
-
-		cm = await open('Properties then table');
-		original = cm.state.doc.toString();
-		[t] = tables(cm);
-		check('G24 a table right below the properties is rendered', t && cm.state.sliceDoc(t.from, t.to).startsWith('| Task'), t);
-		if (t) {
-			await caretOnLine(cm, t.last + 1);
-			await press(cm, 'ArrowUp');
-			await sleep(200);
-			check('G24 ↑ from below is left to Obsidian, which enters the table', openCell(cm) && cm.state.doc.toString() === original, sel(cm));
-			await closeCell(cm, cm.state.doc.line(t.last + 1).from);
-			await restore(cm, original);
-		}
-
-		cm = await open('Edge cases');
-		original = cm.state.doc.toString();
-		// A short window draws only the note's top, so its end is drawn too before the tables are counted.
-		const top = tables(cm);
-		cm.dispatch({ effects: cm.constructor.scrollIntoView(cm.state.doc.length, { y: 'end' }) });
-		await sleep(300);
-		const edge = [...top, ...tables(cm)].filter((t, i, all) => all.findIndex((u) => u.from === t.from) === i).sort((x, y) => x.from - y.from);
-		cm.dispatch({ effects: cm.constructor.scrollIntoView(0, { y: 'start' }) });
-		await sleep(300);
-		// Drawn: the table under the long heading, the two a blank line apart, and the right-to-left one (STA-88).
-		check('G26/27 the callout and the list item hold no rendered table', edge.length === 4, edge.map((e) => e.first));
-		const [heading, a, b] = edge;
-		await caretOnLine(cm, heading.first - 1, 0);
-		const rows = [];
-		for (let i = 0; i < 6 && sel(cm).line === heading.first - 1; i++) {
-			await press(cm, 'ArrowDown');
-			rows.push(sel(cm).line);
-		}
-		check('G25 ↓ walks the wrapped heading, then passes the table', rows.length > 1 && rows.at(-1) === heading.last + 1 && !openCell(cm), rows);
-		await caretOnLine(cm, a.first - 1);
-		await press(cm, 'ArrowDown');
-		const between = sel(cm).line;
-		await press(cm, 'ArrowDown');
-		check('G28 two close tables: one stop on the blank line between, then past the second', between === a.last + 1 && sel(cm).line === b.last + 1, { between, after: sel(cm).line });
-		check('G: the edge notes are unchanged', cm.state.doc.toString() === original);
-
-		cm = await open('Images and tables');
-		original = cm.state.doc.toString();
-		[t] = tables(cm);
-		check('H a table between two images is rendered', !!t, tables(cm).length);
-		await caretOnLine(cm, t.last + 1);
-		await press(cm, 'ArrowLeft');
-		await press(cm, 'Enter');
-		check('E37 a table between images: Enter selects its first cell', at(cm) === '0,0' && !openCell(cm), at(cm));
-		await press(cm, 'Escape');
-		await press(cm, 'Escape');
-		check('E37 Escape twice leaves it, unchanged', marked(cm).length === 0 && cm.state.doc.toString() === original, sel(cm));
-
-		// --- I. Source mode: no rendered tables, the plugin steps aside
-		cm = await open('Two report tables');
-		const view = app.workspace.getMostRecentLeaf().view;
-		await view.setState({ ...view.getState(), mode: 'source', source: true }, { history: false });
-		await sleep(400);
-		cm = view.editor.cm;
-		check('I32 Source mode draws no table widgets', tables(cm).length === 0);
-		await view.setState({ ...view.getState(), mode: 'source', source: false }, { history: false });
-		await sleep(400);
-
-		// --- What frozen rows and columns rely on
-		{
-			const frames = async (count = 3) => {
-				for (let i = 0; i < count; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
-			};
-			const FROZEN = 'selectable-tables-frozen', ROW = 'selectable-tables-frozen-row';
-			cm = await open('Frozen tables');
-			original = cm.state.doc.toString();
-			const pane = () => cm.scrollDOM.getBoundingClientRect();
-			// A table with its top at the pane's top, and its element, which Obsidian can replace.
-			// The tables above it change height as they're drawn, so in a short window the first scroll can fall
-			// short of the table, and it scrolls again.
-			async function frozenTable(heading, past = 0) {
-				const start = cm.state.doc.toString().indexOf(`## ${heading}`);
-				const line = cm.state.doc.lineAt(start).number;
-				const under = () => tables(cm).find((t) => t.from > start && t.first - line <= 3);
-				let found = null;
-				for (let tries = 0; tries < 5 && !found; tries++) {
-					cm.dispatch({ effects: cm.constructor.scrollIntoView(start, { y: 'start' }) });
-					await sleep(300);
-					found = under();
-				}
-				cm.scrollDOM.scrollTop += found.el.getBoundingClientRect().top - pane().top + 16 + past;
-				await frames();
-				await sleep(150);
-				return { ...under(), heading };
-			}
-			const rowsOf = (t) => t.el.querySelector('table').rows;
-			const frozenRows = (t) => Array.from(rowsOf(t)).filter((row) => row.classList.contains(ROW)).map((row) => row.rowIndex);
-			const topInPane = (el) => el.getBoundingClientRect().top - pane().top;
-			// A mark's space (STA-56): the header cells holding a mark, by column, and how many lines a cell's text takes.
-			const MARK_CELL = 'selectable-tables-mark-cell';
-			const markCells = (t) => Array.from(rowsOf(t)[0].cells).flatMap((cell, column) => (cell.classList.contains(MARK_CELL) ? [column] : [])).join();
-			// Lines by where the text sits: a tag's padded box starts a few pixels above the text beside it, and a
-			// space that collapses away has no width.
-			const linesIn = (cell) => {
-				const range = document.createRange();
-				range.selectNodeContents(cell.querySelector('.table-cell-wrapper') ?? cell);
-				const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0).sort((a, b) => a.top - b.top);
-				let lines = 0, last = -Infinity;
-				for (const rect of rects) {
-					if (rect.top - last > rect.height / 2) lines++;
-					last = rect.top;
-				}
-				return lines;
-			};
-			// A narrow table squeezes every column to its longest word, its first to "Name", whatever the pane's
-			// width. A long cell of the fourth column wrapping shows it.
-			const squeeze = async (t) => {
-				t.el.style.setProperty('width', '600px');
-				await frames();
-				return linesIn(rowsOf(t)[1].cells[3]) >= 2;
-			};
-			const unsqueeze = async (t) => {
-				t.el.style.removeProperty('width');
-				if (!t.el.getAttribute('style')) t.el.removeAttribute('style');
-				await frames();
-			};
-
-			const plain = await frozenTable('Sheds');
-			const padding = getComputedStyle(plain.el);
-			check('relies 13: a table widget is padded by the drag handle size, and scrolls sideways', parseFloat(padding.paddingLeft) === 16 && padding.paddingLeft === padding.getPropertyValue('--table-drag-handle-size').trim() && padding.overflowX === 'auto' && padding.overflowY === 'hidden', { padding: padding.paddingLeft, x: padding.overflowX, y: padding.overflowY });
-			const rebuilt = { table: plain.el.querySelector('table'), widget: plain.el };
-			plain.el.querySelector('.table-row-btn').click();
-			await sleep(300);
-			check('relies 14: building a table anew keeps the widget and empties what\'s in it', tables(cm).some((t) => t.el === rebuilt.widget) && rebuilt.widget.querySelector('table') !== rebuilt.table && !rebuilt.table.isConnected, rebuilt.widget.isConnected);
-			await restore(cm, original);
-			await sleep(300);
-
-			const reading = app.workspace.getMostRecentLeaf().view;
-			await reading.setState({ ...reading.getState(), mode: 'preview' }, { history: false });
-			await sleep(600);
-			const box = reading.containerEl.querySelector('.markdown-preview-view .el-table');
-			check('relies 15: a table in Reading view sits in an .el-table box with its own scroll', box && getComputedStyle(box).overflowX === 'auto', box && getComputedStyle(box).overflowX);
-			await reading.setState({ ...reading.getState(), mode: 'source', source: false }, { history: false });
-			await sleep(400);
-			cm = reading.editor.cm;
-
-			// --- Frozen rows and columns
-			const plants = await frozenTable('Plants');
-			check('Frozen 1 a mark of 2 rows and 1 column marks those', plants.el.classList.contains(FROZEN) && plants.el.classList.contains(`${FROZEN}-rows`) && plants.el.classList.contains(`${FROZEN}-columns-1`) && frozenRows(plants).join() === '0,1', { classes: plants.el.className, rows: frozenRows(plants) });
-			check('Frozen 1 a frozen table draws its own borders, and stays the note\'s text', getComputedStyle(plants.el.querySelector('table')).borderCollapse === 'separate' && cm.state.doc.toString() === original);
-			check('Frozen 1 the mark doesn\'t show in the cell', rowsOf(plants)[0].cells[0].textContent.trim() === 'Name', rowsOf(plants)[0].cells[0].textContent);
-			const header = rowsOf(plants)[0];
-			const height = header.offsetHeight + rowsOf(plants)[1].offsetHeight;
-			const tableBox = plants.el.querySelector('table');
-			const widgetTop = plants.el.getBoundingClientRect().top - pane().top + cm.scrollDOM.scrollTop;
-			const placed = [];
-			for (const past of [-200, 0, 16, 40, 400, 1000, tableBox.offsetHeight - height - 10, tableBox.offsetHeight - height + 16, tableBox.offsetHeight - 40]) {
-				cm.scrollDOM.scrollTop = widgetTop + past;
-				await frames();
-				const top = topInPane(tableBox), bottom = top + tableBox.offsetHeight;
-				placed.push({ past, row: topInPane(header), wanted: Math.min(Math.max(0, top), bottom - height) });
-			}
-			check('Frozen 1 the rows wait for the table\'s top, pin at the pane\'s top, and leave at its end', placed.every(({ row, wanted }) => Math.abs(row - wanted) <= 1), placed);
-			const body = rowsOf(plants)[10];
-			cm.scrollDOM.scrollTop = widgetTop + 500;
-			await frames();
-			const under = document.elementFromPoint(pane().left + pane().width / 2, pane().top + 6);
-			check('Frozen 1 the rows are solid, and on top of what passes under them', under && !!under.closest(`.${ROW}`) && getComputedStyle(header.cells[3]).backgroundColor !== 'rgba(0, 0, 0, 0)', under?.tagName);
-			const lefts = [];
-			for (const x of [0, 1, 8, 16, 17, 60, 300, 8, 0]) {
-				plants.el.scrollLeft = x;
-				await frames(2);
-				lefts.push(body.cells[0].getBoundingClientRect().left - plants.el.getBoundingClientRect().left);
-			}
-			check('Frozen 3 the frozen column doesn\'t move as sideways scrolling starts or ends', lefts.every((left) => Math.abs(left - 16) < 0.5), lefts);
-			plants.el.scrollLeft = 300;
-			await frames();
-			check('Frozen 3 the first column covers the strip beside it, and what passes is below it', parseFloat(getComputedStyle(body.cells[0]).boxShadow.match(/-?\d+(\.\d+)?px/)[0]) === -16 && parseInt(getComputedStyle(body.cells[0]).zIndex) === 2, getComputedStyle(body.cells[0]).boxShadow);
-			const corner = rowsOf(plants)[0].cells[0];
-			const cornerPoint = corner.getBoundingClientRect();
-			check('Frozen 3 the top-left cell stays above everything', document.elementFromPoint(cornerPoint.left + 6, cornerPoint.top + 6)?.closest('th, td') === corner);
-			plants.el.scrollLeft = 0;
-			await frames();
-
-			await selectTable(cm, plants);
-			cm.scrollDOM.scrollTop = widgetTop + 500;
-			await frames();
-			check('Frozen 5 the selected table\'s tint lies over the frozen rows and column', plants.el.classList.contains('is-selected') && parseInt(getComputedStyle(tableBox, '::after').zIndex) > parseInt(getComputedStyle(header).zIndex), getComputedStyle(tableBox, '::after').zIndex);
-			plants.el.scrollLeft = 300;
-			await frames();
-			const cover = plants.el.querySelector('.selectable-tables-tint-cover');
-			const covered = document.elementsFromPoint(plants.el.getBoundingClientRect().left + 6, pane().top + 200);
-			const coverBox = cover && getComputedStyle(cover, '::before');
-			check('Frozen 5 scrolled sideways, a cover keeps the tint out of the strip beside the frozen column, and sticks with it', cover && getComputedStyle(cover).display === 'block' && getComputedStyle(cover).position === 'sticky' && parseFloat(coverBox.width) === 14 && parseInt(getComputedStyle(cover).zIndex) > parseInt(getComputedStyle(tableBox, '::after').zIndex) && Math.abs(cover.getBoundingClientRect().left - body.cells[0].getBoundingClientRect().left) < 1, { cover: !!cover, width: coverBox?.width, hit: covered.length });
-			plants.el.scrollLeft = 0;
-			await frames();
-			await press(cm, 'Enter');
-			const frame = getComputedStyle(rowsOf(plants)[0].cells[0], '::after');
-			check('Frozen 5 Enter selects a cell, and its frame sits inside it, where no neighbor covers it', at(cm) === '0,0' && parseFloat(frame.borderTopWidth) > 0 && [frame.top, frame.right, frame.bottom, frame.left].every((side) => side === '0px'), { at: at(cm), top: frame.top, right: frame.right, bottom: frame.bottom, left: frame.left });
-			cm.scrollDOM.scrollTop = widgetTop + 700;
-			await frames();
-			await sleep(100);
-			const pinnedAt = cm.scrollDOM.scrollTop;
-			await keys(cm, plants, 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowLeft');
-			await sleep(100);
-			check('Frozen 5 moving across a pinned row leaves the note where it is', Math.abs(cm.scrollDOM.scrollTop - pinnedAt) < 1 && at(cm) === '0,0', { moved: cm.scrollDOM.scrollTop - pinnedAt, at: at(cm) });
-			await press(cm, 'ArrowUp');
-			await sleep(100);
-			check('Frozen 5 ↑ on the top row takes the table back to its start', at(cm) === '0,0' && Math.abs(topInPane(plants.el)) <= 1, { at: at(cm), top: topInPane(plants.el) });
-			await keys(cm, plants, 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight');
-			plants.el.scrollLeft = 300;
-			cm.scrollDOM.scrollTop = widgetTop + 700;
-			await frames();
-			await sleep(100);
-			await press(cm, 'ArrowLeft');
-			await press(cm, 'ArrowLeft');
-			await sleep(100);
-			check('Frozen 5 ← into the frozen column takes the table back to its left', at(cm) === '3,0' && plants.el.scrollLeft === 0, { at: at(cm), left: plants.el.scrollLeft });
-			cm.scrollDOM.scrollTop = widgetTop + 700;
-			await frames();
-			await sleep(100);
-			await press(cm, 'PageUp');
-			await sleep(100);
-			check('Frozen 5 a jump to the top of the column does too', at(cm) === '0,0' && Math.abs(topInPane(plants.el)) <= 1, { at: at(cm), top: topInPane(plants.el) });
-			await press(cm, 'Escape');
-			await press(cm, 'Escape');
-
-			// --- Cells stay in view around frozen rows and columns
-			// What shows at a cell's top corners is the cell, not what's drawn over it, and its bottom is in the pane.
-			const inView = (cell) => {
-				const { left, right, top, bottom } = cell.getBoundingClientRect();
-				return [left + 3, right - 3].every((x) => document.elementFromPoint(x, top + 3)?.closest('td, th') === cell) && bottom <= pane().bottom + 1;
-			};
-			const selectedCell = () => marked(cm)[0];
-			const opened = () => openCell(cm)?.querySelector('.cm-editor').closest('td, th');
-			// Scrolls a cell to just below the frozen rows, as a hand would, and on under them by `under` px.
-			async function placeBelow(t, cell, under = 0) {
-				const last = Array.from(rowsOf(t)).filter((row) => row.classList.contains(ROW)).pop();
-				cm.scrollDOM.scrollTop += cell.getBoundingClientRect().top - last.getBoundingClientRect().bottom + under;
-				await frames();
-				await sleep(100);
-			}
-			// The same sideways, with the cell against the last of `columns` frozen columns.
-			async function placeBeside(t, cell, columns) {
-				t.el.scrollLeft += cell.getBoundingClientRect().left - cell.parentElement.cells[columns - 1].getBoundingClientRect().right;
-				await frames();
-				await sleep(100);
-			}
-
-			const stay = await frozenTable('Plants', 600);
-			const stayCell = (row, column) => rowsOf(stay)[row].cells[column];
-			await selectTable(cm, stay);
-			await press(cm, 'Enter');
-			await keys(cm, stay, ...repeat('ArrowDown', 20), 'ArrowRight', 'ArrowRight');
-			await placeBelow(stay, selectedCell());
-			const upward = [];
-			for (let i = 0; i < 4; i++) {
-				await press(cm, 'ArrowUp');
-				upward.push(inView(selectedCell()));
-			}
-			check('Stay 1 a selected cell moving ↑ is never under the frozen rows', at(cm) === '16,2' && upward.every(Boolean), { at: at(cm), upward });
-			check('Stay 1 its margins are gone once it\'s shown', selectedCell().style.scrollMarginBlockStart === '' && selectedCell().style.scrollMarginInlineStart === '', selectedCell().getAttribute('style'));
-			const moved = cm.scrollDOM.scrollTop;
-			await press(cm, 'ArrowDown');
-			check('Stay 1 a cell that\'s already clear moves with no scroll', Math.abs(cm.scrollDOM.scrollTop - moved) < 1 && at(cm) === '17,2', { moved: cm.scrollDOM.scrollTop - moved, at: at(cm) });
-			await keys(cm, stay, 'ArrowRight', 'ArrowRight');
-			await placeBeside(stay, selectedCell(), 1);
-			await press(cm, 'ArrowLeft');
-			check('Stay 2 a selected cell moving ← is never under the frozen column', inView(selectedCell()) && at(cm) === '17,3', { at: at(cm), left: stay.el.scrollLeft });
-			await keys(cm, stay, 'Home');
-			await placeBelow(stay, selectedCell());
-			await press(cm, 'ArrowUp');
-			check('Stay 1 a frozen column\'s cell moving ↑ clears the frozen rows', inView(selectedCell()) && at(cm) === '16,0', at(cm));
-			await keys(cm, stay, 'PageUp', 'ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight');
-			cm.scrollDOM.scrollTop += 500;
-			await frames();
-			await sleep(100);
-			await placeBeside(stay, selectedCell(), 1);
-			const pinned = cm.scrollDOM.scrollTop;
-			await press(cm, 'ArrowLeft');
-			check('Stay 2 a pinned row\'s cell moving ← clears the frozen column, and the note stays', inView(selectedCell()) && at(cm) === '1,2' && Math.abs(cm.scrollDOM.scrollTop - pinned) < 1, { at: at(cm), moved: cm.scrollDOM.scrollTop - pinned });
-			await keys(cm, stay, 'PageDown');
-			const rowsHeight = rowsOf(stay)[0].offsetHeight + rowsOf(stay)[1].offsetHeight;
-			cm.scrollDOM.scrollTop += stay.el.querySelector('table').getBoundingClientRect().bottom - pane().top - rowsHeight;
-			await frames();
-			await sleep(100);
-			await press(cm, 'ArrowRight');
-			check('Stay 1 a cell under the rows at the table\'s end comes clear of them', inView(selectedCell()), at(cm));
-			await keys(cm, stay, 'PageUp', ...repeat('ArrowDown', 20), 'ArrowLeft');
-			await placeBelow(stay, selectedCell(), selectedCell().offsetHeight);
-			check('Stay a cell scrolled under the frozen rows counts as hidden', !inView(selectedCell()), at(cm));
-			const heard = [];
-			const hear = (event) => heard.push(event.target.closest('td, th'));
-			cm.contentDOM.addEventListener('focusin', hear, true);
-			await press(cm, 'Enter');
-			cm.contentDOM.removeEventListener('focusin', hear, true);
-			check('relies 16: opening a cell focuses its own editor, inside the cell', heard.length === 1 && heard[0] === opened(), heard.length);
-			check('Stay 3 Enter on a hidden cell opens it clear of the frozen rows', openAt(cm) === '20,2' && inView(opened()), openAt(cm));
-			await placeBelow(stay, opened(), opened().offsetHeight);
-			await press(cellView(cm), 'Escape');
-			check('Stay 3 Escape from a hidden cell selects it, clear of the frozen rows', at(cm) === '20,2' && inView(selectedCell()), at(cm));
-			await press(cm, 'Escape');
-			await press(cm, 'Escape');
-
-			const openDown = await frozenTable('Plants', 900);
-			const openCellAt = (row, column) => rowsOf(openDown)[row].cells[column];
-			await placeBelow(openDown, openCellAt(25, 2));
-			await realClick(openCellAt(25, 2));
-			const openedAt = cm.scrollDOM.scrollTop;
-			check('Stay 3 a click opens a cell just below the frozen rows, and the note stays', openAt(cm) === '25,2' && Math.abs(cm.scrollDOM.scrollTop - openedAt) < 1, openAt(cm));
-			await real('ArrowUp');
-			await sleep(200);
-			check('Stay 3 an open cell moving ↑ is never under the frozen rows', openAt(cm) === '24,2' && inView(opened()), openAt(cm));
-			await closeCell(cm, cm.state.doc.line(openDown.first - 1).from);
-			const again = await frozenTable('Plants', 900);
-			const lowest = Array.from(rowsOf(again)).filter((row) => row.getBoundingClientRect().bottom < pane().bottom - 4).pop();
-			await realClick(lowest.cells[2]);
-			const downward = [];
-			for (let i = 0; i < 3; i++) {
-				await real('ArrowDown');
-				await sleep(200);
-				downward.push(inView(opened()));
-			}
-			check('Stay 3 an open cell moving ↓ past the pane\'s bottom stays in view', openAt(cm) === `${lowest.rowIndex + 3},2` && downward.every(Boolean), { at: openAt(cm), from: lowest.rowIndex, downward });
-			await closeCell(cm, cm.state.doc.line(again.first - 1).from);
-			const sideways = await frozenTable('Plants', 900);
-			const sideCell = rowsOf(sideways)[30].cells[3];
-			await placeBelow(sideways, sideCell, -80);
-			await placeBeside(sideways, sideCell, 1);
-			await realClick(sideCell);
-			await real('Tab', { shiftKey: true });
-			await sleep(200);
-			check('Stay 3 an open cell moving ← is never under the frozen column', openAt(cm) === '30,2' && inView(opened()), { at: openAt(cm), left: sideways.el.scrollLeft });
-			await closeCell(cm, cm.state.doc.line(sideways.first - 1).from);
-			sideways.el.scrollLeft = 0;
-			const far = await frozenTable('Plants', 1200);
-			const farLine = cm.state.doc.line(far.first + 6);
-			cm.focus();
-			cm.dispatch({ selection: { anchor: farLine.from + farLine.text.indexOf('|', 2) + 3 } });
-			await sleep(300);
-			check('Stay 3 a caret landing far above opens its cell clear of the frozen rows', openAt(cm) === '5,1' && inView(opened()), openAt(cm));
-			await closeCell(cm, cm.state.doc.line(far.first - 1).from);
-			const partly = await frozenTable('Plants', 900);
-			const partlyCell = rowsOf(partly)[25].cells[2];
-			await placeBelow(partly, partlyCell, partlyCell.offsetHeight / 3);
-			await realClick(partlyCell);
-			check('Stay 3 a click on a cell half under the frozen rows brings it clear', openAt(cm) === '25,2' && inView(opened()), openAt(cm));
-			await closeCell(cm, cm.state.doc.line(partly.first - 1).from);
-
-			const clicked = await frozenTable('Plants', 600);
-			const pinnedCell = rowsOf(clicked)[0].cells[3];
-			const { left: cellLeft, top: cellTop, width: cellWidth, height: cellHeight } = pinnedCell.getBoundingClientRect();
-			const point = { x: cellLeft + cellWidth / 2, y: cellTop + cellHeight / 2 };
-			const beforeClick = cm.scrollDOM.scrollTop;
-			await realClick(pinnedCell);
-			const clickedEditor = cellView(cm);
-			check('Stay 4 a click on a pinned cell opens it where it was pressed, and the note stays', openAt(cm) === '0,3' && Math.abs(cm.scrollDOM.scrollTop - beforeClick) < 1 && clickedEditor.state.selection.main.head === clickedEditor.posAtCoords(point), { at: openAt(cm), moved: cm.scrollDOM.scrollTop - beforeClick, head: clickedEditor.state.selection.main.head, there: clickedEditor.posAtCoords(point) });
-			await cdp.sendCommand('Input.insertText', { text: 'x' });
-			await sleep(200);
-			check('Stay 4 it takes typing, and the note stays', cm.state.doc.toString() !== original && Math.abs(cm.scrollDOM.scrollTop - beforeClick) < 1, { at: openAt(cm), moved: cm.scrollDOM.scrollTop - beforeClick });
-			await closeCell(cm, cm.state.doc.line(clicked.first - 1).from);
-			await restore(cm, original);
-			await sleep(300);
-			// Typing brings back a cell scrolled out of sight, as it does in any table.
-			const underRows = (t, cell) => placeBelow(t, cell, cell.offsetHeight);
-			const underColumn = async (t, cell) => {
-				await placeBeside(t, cell, 1);
-				t.el.scrollLeft += cell.offsetWidth;
-				await frames();
-				await sleep(100);
-			};
-			for (const [name, column, hide] of [['under the frozen rows', 2, underRows], ['of a frozen column, under the frozen rows', 0, underRows], ['under the frozen column', 3, underColumn]]) {
-				const typedIn = await frozenTable('Plants', 900);
-				const typedCell = rowsOf(typedIn)[20].cells[column];
-				await placeBelow(typedIn, typedCell, -200);
-				await realClick(typedCell);
-				await hide(typedIn, opened());
-				const hid = !inView(opened());
-				await cdp.sendCommand('Input.insertText', { text: 'x' });
-				await sleep(200);
-				check(`Stay 3 typing in a cell ${name} brings it back`, hid && openAt(cm) === `20,${column}` && inView(opened()), { hid, at: openAt(cm) });
-				await closeCell(cm, cm.state.doc.line(typedIn.first - 1).from);
-				typedIn.el.scrollLeft = 0;
-				await restore(cm, original);
-				await sleep(300);
-			}
-			const columnClicked = await frozenTable('Plants', 600);
-			columnClicked.el.scrollLeft = 200;
-			await frames();
-			await sleep(100);
-			const stuck = rowsOf(columnClicked)[20].cells[0];
-			await placeBelow(columnClicked, stuck, -60);
-			const stuckAt = { top: cm.scrollDOM.scrollTop, left: columnClicked.el.scrollLeft };
-			await realClick(stuck);
-			check('Stay 4 a click on a frozen column\'s cell opens it, and nothing moves', openAt(cm) === '20,0' && Math.abs(cm.scrollDOM.scrollTop - stuckAt.top) < 1 && Math.abs(columnClicked.el.scrollLeft - stuckAt.left) < 1, { at: openAt(cm), top: cm.scrollDOM.scrollTop - stuckAt.top, left: columnClicked.el.scrollLeft - stuckAt.left });
-			await closeCell(cm, cm.state.doc.line(columnClicked.first - 1).from);
-			columnClicked.el.scrollLeft = 0;
-			await restore(cm, original);
-			await sleep(300);
-
-			const twoColumns = await frozenTable('Tools', 300);
-			await selectTable(cm, twoColumns);
-			await press(cm, 'Enter');
-			await keys(cm, twoColumns, ...repeat('ArrowDown', 12), ...repeat('ArrowRight', 5));
-			await placeBeside(twoColumns, selectedCell(), 2);
-			await press(cm, 'ArrowLeft');
-			check('Stay 2 a cell clears two frozen columns', inView(selectedCell()) && at(cm) === '12,4', { at: at(cm), left: twoColumns.el.scrollLeft });
-			await press(cm, 'Escape');
-			await press(cm, 'Escape');
-			twoColumns.el.scrollLeft = 0;
-
-			const unmarked = await frozenTable('Sheds', 100);
-			await selectTable(cm, unmarked);
-			await press(cm, 'Enter');
-			await keys(cm, unmarked, ...repeat('ArrowDown', 5), 'ArrowRight', 'ArrowRight');
-			check('Stay a table with nothing frozen gets no margins', selectedCell().getAttribute('style') === null, selectedCell().getAttribute('style'));
-			await press(cm, 'Escape');
-			await press(cm, 'Escape');
-			check('Stay: the note is as it was', cm.state.doc.toString() === original);
-
-			const grown = await frozenTable('Plants', 300);
-			const pinEnd = () => rowsOf(grown)[0].style.getPropertyValue('--selectable-tables-pin-end');
-			const before = pinEnd();
-			await selectTable(cm, grown);
-			await press(cm, 'Enter');
-			await keys(cm, grown, 'ArrowDown');
-			await press(cm, 'Enter');
-			cellView(cm).dispatch({ changes: { from: 0, insert: 'Some text that wraps. ' }, userEvent: 'input.type' });
-			await sleep(300);
-			check('Frozen a frozen cell that grows updates the rows', pinEnd() !== before && grown.el.classList.contains(`${FROZEN}-rows`), { before, after: pinEnd() });
-			cellView(cm).dispatch({ changes: { from: 0, insert: 'A long line of text that wraps inside the cell. '.repeat(6) }, userEvent: 'input.type' });
-			await sleep(300);
-			check('Frozen rows taller than half the pane stop pinning', !grown.el.classList.contains(`${FROZEN}-rows`), grown.el.className);
-			await closeCell(cm, cm.state.doc.line(grown.first - 1).from);
-			await restore(cm, original);
-			await sleep(300);
-			const room = await frozenTable('Plants', 300);
-			check('Frozen they pin again when there\'s room', room.el.classList.contains(`${FROZEN}-rows`), room.el.className);
-
-			const tools = await frozenTable('Tools', 300);
-			const toolRow = rowsOf(tools)[12];
-			check('Frozen 2 another table has its own freeze', frozenRows(tools).join() === '0' && tools.el.classList.contains(`${FROZEN}-columns-2`), tools.el.className);
-			check('Frozen 2 its rows take over at the pane\'s top', Math.abs(topInPane(rowsOf(tools)[0])) <= 1, topInPane(rowsOf(tools)[0]));
-			tools.el.scrollLeft = 400;
-			await frames();
-			const [first, second, third] = Array.from(toolRow.cells).map((cell) => cell.getBoundingClientRect());
-			check('Frozen 3 a second frozen column sits exactly against the first, and the third passes under it', Math.abs(first.right - second.left) < 0.1 && third.left < second.right, { first: first.right, second: second.left, third: third.left });
-			tools.el.scrollLeft = 0;
-			await frames();
-
-			const shed = await frozenTable('Sheds');
-			check('Frozen 2 a table with no mark isn\'t frozen, and keeps its collapsed borders', !shed.el.classList.contains(FROZEN) && frozenRows(shed).length === 0 && getComputedStyle(shed.el.querySelector('table')).borderCollapse === 'collapse', shed.el.className);
-			await selectTable(cm, shed);
-			await press(cm, 'Enter');
-			await press(cm, 'Enter');
-			const typedIn = cellView(cm);
-			typedIn.dispatch({ changes: { from: 0, insert: '%%freeze 1 1%% ' }, selection: { anchor: 15 }, userEvent: 'input.type' });
-			await sleep(200);
-			check('Frozen 6 a mark typed in a cell freezes the table at once', frozenRows(shed).join() === '0' && shed.el.classList.contains(`${FROZEN}-columns-1`), { rows: frozenRows(shed), classes: shed.el.className });
-			await press(typedIn, 'Escape');
-			await press(cm, 'Escape');
-			await sleep(200);
-			const typed = await frozenTable('Sheds');
-			check('Frozen 6 the typed mark doesn\'t show', rowsOf(typed)[0].cells[0].textContent.trim() === 'Name', rowsOf(typed)[0].cells[0].textContent);
-			await selectTable(cm, typed);
-			await press(cm, 'Enter');
-			await press(cm, 'Enter');
-			check('Frozen 6 Enter still opens its cells', openAt(cm) === '0,0', openAt(cm));
-			await closeCell(cm, cm.state.doc.line(typed.first - 1).from);
-			await restore(cm, original);
-			await sleep(300);
-			const unfrozen = await frozenTable('Sheds');
-			check('Frozen 6 taking the mark out ends the freeze, and leaves nothing behind', !unfrozen.el.classList.contains(FROZEN) && frozenRows(unfrozen).length === 0 && !unfrozen.el.getAttribute('style'), { classes: unfrozen.el.className, style: unfrozen.el.getAttribute('style') });
-
-			const edited = await frozenTable('Plants');
-			edited.el.querySelector('.table-row-btn').click();
-			await sleep(300);
-			check('Frozen 7 a row added from the table\'s button keeps the freeze', frozenRows(edited).join() === '0,1' && rowsOf(edited)[0].style.getPropertyValue('--selectable-tables-travel') !== '', frozenRows(edited));
-			edited.el.querySelector('.table-col-btn').click();
-			await sleep(300);
-			check('Frozen 7 a column added from the table\'s button keeps the mark', cm.state.doc.toString().includes('%%freeze 2 1%%') && edited.el.classList.contains(`${FROZEN}-columns-1`), edited.el.className);
-			await restore(cm, original);
-			await sleep(300);
-
-			// --- A mark's space. The mark draws nothing, but the space typed beside it stays in its header cell, and
-			// Obsidian's cells keep every space, so in a column as narrow as "Name" it took a line of its own (STA-56).
-			{
-				const freezeRows = async () => {
-					app.commands.executeCommandById('selectable-tables:freeze-rows');
-					await sleep(300);
-				};
-				let spaced = await frozenTable('Plants');
-				let squeezed = await squeeze(spaced);
-				let name = rowsOf(spaced)[0].cells[0];
-				check('relies 22: a mark draws nothing, and the space typed after it stays in its cell\'s text', name.querySelector('.table-cell-wrapper').textContent === ' Name', JSON.stringify(name.textContent));
-				check('Mark 1 the header cell holding a typed mark is marked, and no other', markCells(spaced) === '0', markCells(spaced));
-				check('Mark 1 that cell is one line, in a column squeezed to "Name"', squeezed && linesIn(name) === 1 && rowsOf(spaced)[0].offsetHeight < rowsOf(spaced)[1].offsetHeight, { squeezed, lines: linesIn(name), header: rowsOf(spaced)[0].offsetHeight, row: rowsOf(spaced)[1].offsetHeight });
-				spaced.el.querySelector('.table-row-btn').click();
-				await sleep(300);
-				check('Mark 1 a row added from the table\'s button, which builds the table anew, keeps the mark\'s cell marked', markCells(spaced) === '0' && linesIn(rowsOf(spaced)[0].cells[0]) === 1, markCells(spaced));
-				await unsqueeze(spaced);
-				await restore(cm, original);
-				await sleep(300);
-
-				// Toggling the class on a header row that's already right, as each change to a header line does.
-				spaced = await frozenTable('Plants');
-				const cells = Array.from(rowsOf(spaced)[0].cells);
-				const started = performance.now();
-				for (let i = 0; i < 1000; i++) cells.forEach((cell, column) => cell.classList.toggle(MARK_CELL, column === 0));
-				const each = (performance.now() - started) / 1000;
-				check(`Mark speed: setting a header row's ${cells.length} cells takes ${each.toFixed(4)} ms`, each < 0.05, each);
-
-				let shed = await frozenTable('Sheds');
-				squeezed = await squeeze(shed);
-				const height = rowsOf(shed)[0].offsetHeight;
-				check('Mark 2 a table with no mark has no cell marked', markCells(shed) === '', markCells(shed));
-				await selectTable(cm, shed);
-				await press(cm, 'Enter');
-				await freezeRows();
-				shed = await frozenTable('Sheds');
-				name = rowsOf(shed)[0].cells[0];
-				check('Mark 2 Freeze rows up to here marks the Name cell, and the header row stays as tall', squeezed && cm.state.doc.lineAt(shed.from).text.includes('%%freeze 1 0%% Name') && markCells(shed) === '0' && linesIn(name) === 1 && Math.abs(rowsOf(shed)[0].offsetHeight - height) <= 1, { squeezed, header: cm.state.doc.lineAt(shed.from).text.slice(0, 30), marked: markCells(shed), lines: linesIn(name), before: height, after: rowsOf(shed)[0].offsetHeight });
-				await press(cm, 'Enter');
-				const typedIn = openCell(cm) && cellView(cm);
-				const shown = typedIn?.state.doc.toString();
-				check('Mark 3 the open cell shows the mark and its space as typed', shown === '%%freeze 1 0%% Name', JSON.stringify(shown));
-				if (typedIn) {
-					typedIn.dispatch({ changes: { from: typedIn.state.doc.length, insert: 's' }, selection: { anchor: typedIn.state.doc.length + 1 }, userEvent: 'input.type' });
-					await sleep(200);
-					await press(typedIn, 'Escape');
-				}
-				await sleep(200);
-				check('relies 22: opening, editing and closing a cell keeps its element', rowsOf(shed)[0].cells[0] === name && name.isConnected && name.textContent === ' Names', { same: rowsOf(shed)[0].cells[0] === name, text: JSON.stringify(name.textContent) });
-				check('Mark 3 the cell stays marked and one line after it was opened and edited', name.classList.contains(MARK_CELL) && linesIn(name) === 1, { marked: markCells(shed), lines: linesIn(name) });
-				await press(cm, 'Escape');
-				await press(cm, 'Escape');
-
-				// Formatted text, which a mark written right against it would change: a tag needs a space before it.
-				for (const [label, text] of [['bold', '**Name**'], ['a tag', '#shed'], ['a link', '[[Name]]']]) {
-					await restore(cm, original);
-					const line = cm.state.doc.lineAt(cm.state.doc.toString().indexOf('| Name    | Bed', cm.state.doc.toString().indexOf('## Sheds')));
-					cm.dispatch({ changes: { from: line.from, to: line.from + '| Name    '.length, insert: `| %%freeze 1 0%% ${text} ` } });
-					await sleep(300);
-					shed = await frozenTable('Sheds');
-					squeezed = await squeeze(shed);
-					name = rowsOf(shed)[0].cells[0];
-					check(`Mark 4 a header cell starting with ${label} is marked, and one line`, squeezed && markCells(shed) === '0' && linesIn(name) === 1 && shed.el.classList.contains(FROZEN), { squeezed, marked: markCells(shed), lines: linesIn(name), html: name.querySelector('.table-cell-wrapper')?.innerHTML.slice(0, 80) });
-					await unsqueeze(shed);
-				}
-				await restore(cm, original);
-				await sleep(300);
-				shed = await frozenTable('Sheds');
-				check('Mark 5 taking the mark out takes the class off', markCells(shed) === '', markCells(shed));
-				check('Mark: the note is as it was', cm.state.doc.toString() === original);
-			}
-
-			// --- Freezing from a command
-			{
-				const ids = ['freeze-rows', 'freeze-columns', 'freeze-rows-and-columns', 'unfreeze-table'];
-				const commandOf = (id) => app.commands.commands[`selectable-tables:${id}`];
-				const offered = (id) => commandOf(id)?.checkCallback?.(true) === true;
-				const run = async (id) => {
-					const ran = app.commands.executeCommandById(`selectable-tables:${id}`);
-					await sleep(300);
-					return ran;
-				};
-				const header = (t) => cm.state.doc.lineAt(t.from).text;
-				// Through the command palette, as Brian runs it: the palette takes the focus, and gives it back.
-				async function fromPalette(name) {
-					app.commands.executeCommandById('command-palette:open');
-					await sleep(300);
-					const input = document.querySelector('.prompt-input');
-					input.value = name;
-					input.dispatchEvent(new Event('input'));
-					await sleep(300);
-					const chosen = document.querySelector('.prompt .suggestion-item.is-selected')?.textContent ?? '';
-					await press(input, 'Enter');
-					await sleep(300);
-					return chosen;
-				}
-				// The third row and second column, as the test plan has it.
-				async function selectThirdRow(t) {
-					await selectTable(cm, t);
-					await press(cm, 'Enter');
-					await press(cm, 'ArrowDown');
-					await press(cm, 'ArrowDown');
-					await press(cm, 'ArrowRight');
-				}
-				check('Command the four commands are registered', ids.every(commandOf), ids.filter((id) => !commandOf(id)));
-
-				let shed = await frozenTable('Sheds');
-				await caretOnLine(cm, shed.first - 1);
-				check('Command 5 none is offered with the caret on a text line', !ids.some(offered), ids.filter(offered));
-				await selectTable(cm, shed);
-				check('Command none is offered on a selected table', !ids.some(offered), ids.filter(offered));
-				await press(cm, 'Enter');
-				check('Command on the first cell, every freeze is offered, but not Unfreeze on a table with no mark', offered('freeze-rows') && offered('freeze-columns') && offered('freeze-rows-and-columns') && !offered('unfreeze-table'), ids.filter(offered));
-				await press(cm, 'Escape');
-				await press(cm, 'Escape');
-
-				shed = await frozenTable('Sheds');
-				await selectThirdRow(shed);
-				check('Command on the third row and second column', at(cm) === '2,1', at(cm));
-				const chosen = await fromPalette('Freeze rows up to here');
-				shed = await frozenTable('Sheds');
-				check('Command 1 the palette runs Freeze rows up to here', chosen.includes('Freeze rows up to here'), chosen);
-				check('Command 1 Freeze rows up to here freezes rows 1 to 3', header(shed).includes('%%freeze 3 0%%') && frozenRows(shed).join() === '0,1,2', { header: header(shed), rows: frozenRows(shed) });
-				check('Command 1 the cell is still selected, over the whole table, and the note has the keyboard', at(cm) === '2,1' && selectsWhole(cm, shed) && cm.hasFocus && !openCell(cm), { at: at(cm), sel: sel(cm), focus: cm.hasFocus });
-				const frozenText = cm.state.doc.toString();
-				await press(cm, 'ArrowDown');
-				check('Command 1 the arrows still move the cell, and change nothing', at(cm) === '3,1' && cm.state.doc.toString() === frozenText, at(cm));
-				await press(cm, 'ArrowUp');
-
-				await press(cm, 'z', { metaKey: true });
-				await sleep(300);
-				shed = await frozenTable('Sheds');
-				check('Command 2 Undo takes the freeze back, and the text is as it was', cm.state.doc.toString() === original && frozenRows(shed).length === 0 && !shed.el.classList.contains(FROZEN), header(shed));
-				check('Command 2 the cell stays selected after Undo', at(cm) === '2,1' && selectsWhole(cm, shed), at(cm));
-				// Redo through Obsidian's editor: a Shift+Cmd+Z sent to one element doesn't reach it, even on a text line.
-				app.workspace.activeEditor.editor.redo();
-				await sleep(300);
-				const redone = cm.state.doc.toString() === frozenText;
-				check('Command 2 Redo puts it back', redone, cm.state.doc.lineAt(shed.from).text);
-				if (redone) await press(cm, 'z', { metaKey: true });
-				await sleep(300);
-				check('Command 2 and Undo again takes it back', cm.state.doc.toString() === original);
-
-				await run('freeze-rows-and-columns');
-				shed = await frozenTable('Sheds');
-				check('Command 3 Freeze rows and columns up to here freezes rows 1 to 3 and columns 1 and 2', header(shed).includes('%%freeze 3 2%%') && frozenRows(shed).join() === '0,1,2' && shed.el.classList.contains(`${FROZEN}-columns-2`), { header: header(shed), rows: frozenRows(shed), classes: shed.el.className });
-				check('Command 3 Unfreeze is offered once there\'s a mark', offered('unfreeze-table'), ids.filter(offered));
-				await press(cm, 'Enter');
-				check('Command 3 Enter still opens a cell', openAt(cm) === '2,1', openAt(cm));
-
-				check('relies 20: with a cell open, an editor command gets the note\'s editor', app.workspace.activeEditor?.editor?.cm === cm, app.workspace.activeEditor?.getViewType?.());
-				check('Command the commands are offered with a cell open', ids.every(offered), ids.filter(offered));
-				// One cell right, so that freezing its column changes the mark.
-				await press(cellEditor(cm), 'Escape');
-				await press(cm, 'ArrowRight');
-				await press(cm, 'Enter');
-				check('Command the third row\'s third cell is open', openAt(cm) === '2,2', openAt(cm));
-				await fromPalette('Freeze columns up to here');
-				shed = await frozenTable('Sheds');
-				check('Command from an open cell, the cell closes and stays selected, and the table freezes', !openCell(cm) && at(cm) === '2,2' && header(shed).includes('%%freeze 3 3%%') && shed.el.classList.contains(`${FROZEN}-columns-3`), { open: openAt(cm), at: at(cm), header: header(shed) });
-				check('Command from an open cell, the note has the keyboard after', cm.hasFocus && selectsWhole(cm, shed), { focus: cm.hasFocus, sel: sel(cm) });
-
-				await press(cm, 'ArrowUp');
-				await press(cm, 'ArrowUp');
-				await press(cm, 'ArrowLeft');
-				await press(cm, 'ArrowLeft');
-				const copiedHeader = clipboard(cm, 'copy');
-				check('Command 6 Copy on the first header cell gives its text without the mark', at(cm) === '0,0' && copiedHeader.taken && copiedHeader.text === 'Name', { at: at(cm), copiedHeader });
-
-				await run('unfreeze-table');
-				shed = await frozenTable('Sheds');
-				check('Command 4 Unfreeze table leaves no mark, and the table\'s text as it was', cm.state.doc.toString() === original && !shed.el.classList.contains(FROZEN) && frozenRows(shed).length === 0, header(shed));
-				check('Command 4 Unfreeze is no longer offered, and the cell stays selected', !offered('unfreeze-table') && at(cm) === '0,0', { offered: ids.filter(offered), at: at(cm) });
-				await press(cm, 'Escape');
-				await press(cm, 'Escape');
-				check('Command: the note is as it was', cm.state.doc.toString() === original);
-
-				// --- The selected cell stays in view when Unfreeze or Undo unpins its row or column
-				{
-					let sheds = shed;
-					// How much of the selected cell is hidden, at its top, bottom, left and right: by the pane, its
-					// table's box, or the rows and columns pinned over it. `gap` is its distance from the top and left
-					// it can show at, past its own scroll margin, which a scroll that goes just far enough leaves at 0.
-					const shown = () => {
-						const cell = cm.contentDOM.querySelector('.selectable-tables-cell');
-						if (!cell) return { inView: false, at: at(cm) };
-						const widget = cell.closest('.cm-table-widget');
-						const r = cell.getBoundingClientRect(), p = pane(), w = widget.getBoundingClientRect();
-						const pinned = widget.classList.contains(`${FROZEN}-rows`) ? Array.from(widget.querySelectorAll(`tr.${ROW}`)) : [];
-						const top = pinned.length && !pinned.includes(cell.parentElement) ? Math.max(...pinned.map((row) => row.getBoundingClientRect().bottom)) : p.top;
-						const sticky = (c) => getComputedStyle(c).position === 'sticky';
-						const before = sticky(cell) ? [] : Array.from(cell.parentElement.cells).filter((c) => c.cellIndex < cell.cellIndex && sticky(c));
-						const left = Math.max(p.left, before.length ? Math.max(...before.map((c) => c.getBoundingClientRect().right)) : w.left);
-						const hidden = [top - r.top, r.bottom - p.bottom, left - r.left, r.right - Math.min(p.right, w.right)].map((px) => Math.max(0, Math.round(px)));
-						const margin = getComputedStyle(cell);
-						const gap = [r.top - top - parseFloat(margin.scrollMarginTop), r.left - left - parseFloat(margin.scrollMarginLeft)].map(Math.round);
-						return { inView: hidden.every((px) => px < 2), hidden, gap, at: at(cm) };
-					};
-					const scroll = () => ({ top: Math.round(cm.scrollDOM.scrollTop), left: Math.round(sheds.el.scrollLeft) });
-					const still = (before) => Math.abs(scroll().top - before.top) < 2 && Math.abs(scroll().left - before.left) < 2;
-					const flush = (gap) => Math.abs(gap) < 2;
-					// Puts a row's place in the table at the pane's top, where it would be with nothing pinned.
-					async function toRow(row) {
-						const table = sheds.el.querySelector('table');
-						const above = Array.from(table.rows).slice(0, row).reduce((sum, r) => sum + r.offsetHeight, 0);
-						cm.scrollDOM.scrollTop += table.getBoundingClientRect().top + above - pane().top;
-						await frames();
-						await sleep(150);
-					}
-					async function sideways(px) {
-						sheds.el.scrollLeft = px;
-						await frames();
-						await sleep(150);
-					}
-					const undo = async () => {
-						await press(cm, 'z', { metaKey: true });
-						await sleep(300);
-					};
-					// Shed 3's Sown cell, with Sheds' header row just above the pane.
-					async function selectSown() {
-						await restore(cm, original);
-						await selectThirdRow(await frozenTable('Sheds'));
-						await press(cm, 'ArrowDown');
-						await press(cm, 'ArrowRight');
-						sheds = await frozenTable('Sheds', 40);
-					}
-
-					await selectSown();
-					check('Keep on Shed 3\'s Sown cell, with the header row out of view', at(cm) === '3,2' && shown().inView, shown());
-					let before = scroll();
-					await run('freeze-rows');
-					check('Keep 1 Freeze rows up to here pins the cell\'s row, and the note doesn\'t move', frozenRows(sheds).join() === '0,1,2,3' && shown().inView && still(before), { rows: frozenRows(sheds), shown: shown(), before, after: scroll() });
-					await toRow(20);
-					check('Keep 2 scrolled down to Shed 20, the pinned cell is in view', shown().inView, shown());
-					await run('unfreeze-table');
-					let unpinned = shown();
-					check('Keep 2 Unfreeze table scrolls the note back just far enough to show the cell', !sheds.el.classList.contains(FROZEN) && unpinned.inView && flush(unpinned.gap[0]), unpinned);
-
-					await run('freeze-rows');
-					await toRow(20);
-					await undo();
-					unpinned = shown();
-					check('Keep 3 Undo of a freeze, scrolled down, takes it back and shows the cell', !sheds.el.classList.contains(FROZEN) && cm.state.doc.toString() === original && unpinned.inView && flush(unpinned.gap[0]), unpinned);
-					await toRow(20);
-					app.workspace.activeEditor.editor.redo();
-					await sleep(300);
-					check('Keep 3 Redo pins the cell\'s row again, in view', frozenRows(sheds).join() === '0,1,2,3' && shown().inView, shown());
-					// Down to Shed 10, below the frozen rows, and unfrozen: Undo pins the rows again over where it sits.
-					for (let i = 0; i < 7; i++) await press(cm, 'ArrowDown');
-					await run('unfreeze-table');
-					await toRow(10);
-					await undo();
-					const covered = shown();
-					check('Keep 3 Undo of Unfreeze shows the cell below the rows it pins again', covered.at === '10,2' && frozenRows(sheds).join() === '0,1,2,3' && covered.inView, { rows: frozenRows(sheds), covered });
-
-					await press(cm, 'Escape');
-					await selectSown();
-					await sideways(260);
-					check('Keep 4 scrolled sideways, Name is out of view and the cell in view', sheds.el.querySelector('table').rows[3].cells[0].getBoundingClientRect().right < sheds.el.getBoundingClientRect().left && shown().inView, shown());
-					before = scroll();
-					await run('freeze-columns');
-					check('Keep 4 Freeze columns up to here pins Name, Bed and Sown, and nothing moves', sheds.el.classList.contains(`${FROZEN}-columns-3`) && shown().inView && still(before), { shown: shown(), before, after: scroll() });
-					await sideways(700);
-					await run('unfreeze-table');
-					unpinned = shown();
-					check('Keep 4 Unfreeze table scrolls the table back just far enough to show the cell', unpinned.inView && flush(unpinned.gap[1]) && scroll().left > 0, { unpinned, left: scroll().left });
-
-					await sideways(260);
-					before = scroll();
-					await run('freeze-rows-and-columns');
-					check('Keep 5 Freeze rows and columns up to here leaves the cell in view, and nothing moves', header(sheds).includes('%%freeze 4 3%%') && shown().inView && still(before), { header: header(sheds), shown: shown(), before, after: scroll() });
-					await toRow(20);
-					await sideways(700);
-					check('Keep 5 scrolled down and sideways, the cell is in view at the inside corner', shown().inView, shown());
-					await run('unfreeze-table');
-					unpinned = shown();
-					check('Keep 5 Unfreeze table scrolls the note and the table just far enough to show the cell', unpinned.inView && flush(unpinned.gap[0]) && flush(unpinned.gap[1]), unpinned);
-
-					await press(cm, 'Escape');
-					await selectSown();
-					sheds = await frozenTable('Sheds', -60);
-					before = scroll();
-					await run('freeze-rows');
-					check('Keep 6 with the header in view, Freeze rows up to here doesn\'t move the note', shown().inView && still(before), { shown: shown(), before, after: scroll() });
-					await run('unfreeze-table');
-					check('Keep 6 nor does Unfreeze table', shown().inView && still(before), { shown: shown(), before, after: scroll() });
-
-					// A freeze taken out by Sync arrives as a reload, which mustn't move the note.
-					await run('freeze-rows');
-					await toRow(20);
-					before = scroll();
-					const line = cm.state.doc.lineAt(sheds.from);
-					const mark = line.text.indexOf('%%freeze 4 0%% ');
-					cm.dispatch({ changes: { from: line.from + mark, to: line.from + mark + '%%freeze 4 0%% '.length }, userEvent: 'set' });
-					await frames();
-					await sleep(300);
-					check('Keep a freeze taken out by Sync leaves the note where it is', mark > 0 && !sheds.el.classList.contains(FROZEN) && at(cm) === '3,2' && still(before), { mark, at: at(cm), before, after: scroll() });
-
-					await press(cm, 'Escape');
-					await press(cm, 'Escape');
-					await restore(cm, original);
-					check('Keep: the note is as it was', cm.state.doc.toString() === original);
-				}
-
-				// A table Obsidian didn't write keeps its spacing.
-				cm = await open('Cell moves');
-				const cellNote = cm.state.doc.toString();
-				const odd = await tableUnder(cm, 'Uneven rows');
-				await selectTable(cm, odd);
-				await press(cm, 'Enter');
-				await run('freeze-rows');
-				const lines = cellNote.split('\n');
-				const changed = cm.state.doc.toString().split('\n').filter((line, index) => line !== lines[index]);
-				check('Command on a table Obsidian didn\'t write, only its header row changes', changed.length === 1 && changed[0] === '| %%freeze 1 0%% Shelf | Pots | Soil |', changed);
-				await press(cm, 'z', { metaKey: true });
-				await sleep(300);
-				check('Command and Undo takes that back too', cm.state.doc.toString() === cellNote);
-				await press(cm, 'Escape');
-				await press(cm, 'Escape');
-				await restore(cm, cellNote);
-				cm = await open('Frozen tables');
-			}
-
-			// --- Freezing from the right-click menu, with real right-clicks: Obsidian builds its menus from the
-			// browser's own events. A script can't read a native menu, which a Mac shows unless the vault says
-			// otherwise, so Obsidian draws its own here: the setting changes in memory, is never saved, and goes back.
-			{
-				const config = app.vault.config;
-				const hadNative = Object.hasOwn(config, 'nativeMenus');
-				const nativeBefore = config.nativeMenus;
-				const shownMenu = () => Array.from(document.querySelectorAll('.menu')).pop() ?? null;
-				// Escape sent to the menu itself, so the note's editor never hears it.
-				async function closeMenu() {
-					shownMenu()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-					await sleep(200);
-				}
-				try {
-					config.nativeMenus = false;
-					app.updateUseNativeMenu();
-					const SECTION = 'selectable-tables-freeze';
-					const names = ['Freeze rows up to here', 'Freeze columns up to here', 'Freeze rows and columns up to here', 'Unfreeze table'];
-					const header = (t) => cm.state.doc.lineAt(t.from).text;
-					const tableNamed = (heading) => {
-						const start = cm.state.doc.toString().indexOf(`## ${heading}`);
-						const line = cm.state.doc.lineAt(start).number;
-						return tables(cm).find((t) => t.from > start && t.first - line <= 3);
-					};
-					const items = () => Array.from(shownMenu()?.querySelectorAll('.menu-item') ?? []).map((item) => ({ title: item.querySelector('.menu-item-title')?.textContent ?? '', section: item.dataset.section ?? '' }));
-					const freezeItems = () => items().filter((item) => item.section === SECTION).map((item) => item.title);
-					const sections = () => [...new Set(items().map((item) => item.section))];
-					async function rightClick(el, x) {
-						const { left, top, width, height } = el.getBoundingClientRect();
-						const point = { x: x ?? left + width / 2, y: top + height / 2, button: 'right', clickCount: 1 };
-						await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mousePressed' });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' });
-						await sleep(500);
-					}
-					async function choose(title) {
-						const item = Array.from(shownMenu()?.querySelectorAll('.menu-item') ?? []).find((el) => el.querySelector('.menu-item-title')?.textContent === title);
-						if (item) await realClick(item);
-						await sleep(300);
-						return !!item;
-					}
-					const undo = async () => {
-						await press(cm, 'z', { metaKey: true });
-						await sleep(300);
-					};
-
-					// 1. A cell that isn't open, with nothing selected: the caret on the line above the table.
-					let sheds = await frozenTable('Sheds');
-					await caretOnLine(cm, sheds.first - 1);
-					sheds = await frozenTable('Sheds');
-					let heard = null;
-					const hear = (event) => {
-						heard = { prevented: event.defaultPrevented, pointer: event.pointerType };
-					};
-					cm.contentDOM.addEventListener('contextmenu', hear);
-					await rightClick(rowsOf(sheds)[2].cells[1]);
-					cm.contentDOM.removeEventListener('contextmenu', hear);
-					check('relies 21: a right-click on a cell that isn\'t open reaches the note\'s content with its default prevented, by Obsidian\'s Menu.forEvent', heard?.prevented === true && heard.pointer === 'mouse', heard);
-					check('Menu 1 a right-click on a cell shows Obsidian\'s own items for the table, and opens no cell', sections().includes('table') && sections().includes('table-sort') && !openCell(cm), { sections: sections(), open: openAt(cm) });
-					check('Menu 1 the freeze items are in that same menu, after Obsidian\'s, with no Unfreeze on a table with no mark', freezeItems().join() === names.slice(0, 3).join() && sections().at(-1) === SECTION, { freeze: freezeItems(), sections: sections() });
-					check('Menu 1 chose Freeze rows up to here', await choose(names[0]), items());
-					sheds = tableNamed('Sheds');
-					check('Menu 1 Freeze rows up to here freezes rows 1 to 3, up to the right-clicked cell', header(sheds).includes('%%freeze 3 0%%') && frozenRows(sheds).join() === '0,1,2', { header: header(sheds), rows: frozenRows(sheds) });
-					check('Menu 1 the right-clicked cell is selected, over the whole table, with the keyboard in the note', at(cm) === '2,1' && selectsWhole(cm, sheds) && cm.hasFocus && !openCell(cm) && !shownMenu(), { at: at(cm), sel: sel(cm), focus: cm.hasFocus, menu: !!shownMenu() });
-					const frozenText = cm.state.doc.toString();
-					await press(cm, 'ArrowDown');
-					check('Menu 1 the arrows move the cell from there, and change nothing', at(cm) === '3,1' && cm.state.doc.toString() === frozenText, at(cm));
-					await press(cm, 'ArrowUp');
-					await undo();
-					sheds = tableNamed('Sheds');
-					check('Menu 1 Undo takes it back, and the cell stays selected', cm.state.doc.toString() === original && frozenRows(sheds).length === 0 && at(cm) === '2,1', { at: at(cm), header: header(sheds) });
-
-					// 2. An open cell, opened by Enter one cell to the right: a right-click in its text.
-					await press(cm, 'ArrowRight');
-					await press(cm, 'Enter');
-					check('Menu 2 the third row\'s third cell is open', openAt(cm) === '2,2', openAt(cm));
-					let fromMenu = null;
-					const ref = app.workspace.on('editor-menu', (menu, editor, info) => {
-						fromMenu = { cellEditor: editor !== info.editor, noteInfo: info.editor?.cm === cm, own: editor.cm === cellView(cm) };
-					});
-					await rightClick(cellEditor(cm));
-					app.workspace.offref(ref);
-					check('relies 21: a right-click in an open cell fires editor-menu with the cell\'s own editor, and the note\'s view as its info', fromMenu?.cellEditor && fromMenu.noteInfo && fromMenu.own, fromMenu);
-					check('Menu 2 a right-click in an open cell shows the freeze items too, with the editor\'s items and Obsidian\'s own for the table', freezeItems().join() === names.slice(0, 3).join() && sections().includes('table') && sections().some((section) => section !== SECTION && !section.startsWith('table')), { freeze: freezeItems(), sections: sections() });
-					check('Menu 2 chose Freeze columns up to here', await choose(names[1]), items());
-					sheds = tableNamed('Sheds');
-					check('Menu 2 the cell closes and stays selected, and its column and those to its left freeze', !openCell(cm) && at(cm) === '2,2' && header(sheds).includes('%%freeze 0 3%%') && sheds.el.classList.contains(`${FROZEN}-columns-3`), { open: openAt(cm), at: at(cm), header: header(sheds) });
-					check('Menu 2 the keyboard is in the note after', cm.hasFocus && selectsWhole(cm, sheds), { focus: cm.hasFocus, sel: sel(cm) });
-					await undo();
-					check('Menu 2 Undo takes only that back', cm.state.doc.toString() === original, header(tableNamed('Sheds')));
-
-					// 3. Another cell, with one open.
-					await press(cm, 'Enter');
-					check('Menu 3 the cell is open again', openAt(cm) === '2,2', openAt(cm));
-					sheds = tableNamed('Sheds');
-					await rightClick(rowsOf(sheds)[3].cells[0]);
-					check('Menu 3 a right-click on another cell, with one open, offers the freeze items', freezeItems().join() === names.slice(0, 3).join(), { freeze: freezeItems(), sections: sections() });
-					check('Menu 3 chose Freeze rows and columns up to here', await choose(names[2]), items());
-					sheds = tableNamed('Sheds');
-					check('Menu 3 it freezes up to the right-clicked cell, which is selected, and the open cell closes', header(sheds).includes('%%freeze 4 1%%') && frozenRows(sheds).join() === '0,1,2,3' && at(cm) === '3,0' && !openCell(cm) && cm.hasFocus, { header: header(sheds), at: at(cm), open: openAt(cm) });
-					await undo();
-					check('Menu 3 Undo takes it back', cm.state.doc.toString() === original, header(tableNamed('Sheds')));
-
-					// 4. A frozen table offers Unfreeze too.
-					await press(cm, 'Escape');
-					await press(cm, 'Escape');
-					let plants = await frozenTable('Plants');
-					await rightClick(rowsOf(plants)[3].cells[2]);
-					check('Menu 4 on a frozen table, Unfreeze table is offered too', freezeItems().join() === names.join(), freezeItems());
-					check('Menu 4 chose Unfreeze table', await choose(names[3]), items());
-					plants = tableNamed('Plants');
-					check('Menu 4 Unfreeze table takes the mark out, and the right-clicked cell is selected', !header(plants).includes('%%freeze') && !plants.el.classList.contains(FROZEN) && at(cm) === '3,2', { header: header(plants), at: at(cm) });
-					await undo();
-					check('Menu 4 Undo puts the freeze back', cm.state.doc.toString() === original && tableNamed('Plants').el.classList.contains(FROZEN), header(tableNamed('Plants')));
-					await press(cm, 'Escape');
-					await press(cm, 'Escape');
-
-					// 5. A text line, with a cell selected in a table below it, where the commands are offered.
-					sheds = await frozenTable('Sheds', -200);
-					await selectTable(cm, sheds);
-					await press(cm, 'Enter');
-					// Selecting a table taller than the pane scrolls to its end, so the lines above it come back first.
-					cm.scrollDOM.scrollTop += sheds.el.getBoundingClientRect().top - pane().top - 184;
-					await frames();
-					await sleep(150);
-					const textLine = Array.from(cm.contentDOM.querySelectorAll(':scope > .cm-line')).find((el) => {
-						const r = el.getBoundingClientRect();
-						return el.textContent.startsWith('Line ') && r.top > pane().top + 10 && r.bottom < pane().bottom - 10;
-					});
-					check('Menu 5 a text line is on screen, with a cell selected', textLine && at(cm) === '0,0', { line: !!textLine, at: at(cm) });
-					if (textLine) await rightClick(textLine, textLine.getBoundingClientRect().left + 20);
-					check('Menu 5 a right-click on a text line shows Obsidian\'s menu, with no freeze items', items().length > 0 && freezeItems().length === 0, { sections: sections(), freeze: freezeItems() });
-					await closeMenu();
-
-					// 6. A range dragged across cells keeps Obsidian's menu for the range.
-					sheds = await frozenTable('Sheds');
-					const first = rowsOf(sheds)[1].cells[1];
-					await click(first);
-					first.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 4, button: 0, view: window }));
-					await sleep(300);
-					sheds = tableNamed('Sheds');
-					check('Menu 6 a fourth click selects every cell, as a range', sheds.el.classList.contains('has-selection'), sheds.el.className);
-					await rightClick(rowsOf(sheds)[2].cells[2]);
-					check('Menu 6 a right-click in a range shows Obsidian\'s menu for the range, with no freeze items', items().length > 0 && freezeItems().length === 0, { sections: sections(), freeze: freezeItems() });
-					await closeMenu();
-					await closeCell(cm, cm.state.doc.line(sheds.first - 1).from);
-
-					// 7. The handles for dragging a row or a column have menus of their own, for that row or column.
-					sheds = await frozenTable('Sheds');
-					const handle = rowsOf(sheds)[2].cells[0].querySelector('.table-row-drag-handle');
-					if (handle) {
-						const { left, top, width, height } = handle.getBoundingClientRect();
-						handle.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 2, clientX: left + width / 2, clientY: top + height / 2, view: window }));
-						await sleep(300);
-					}
-					check('Menu 7 a row\'s drag handle keeps Obsidian\'s menu for the row, with no freeze items', handle && items().length > 0 && freezeItems().length === 0, { handle: !!handle, sections: sections(), freeze: freezeItems() });
-					await closeMenu();
-					check('Menu: the note is as it was', cm.state.doc.toString() === original);
-				} finally {
-					await closeMenu();
-					if (hadNative) config.nativeMenus = nativeBefore;
-					else delete config.nativeMenus;
-					app.updateUseNativeMenu();
-					await restore(cm, original);
-				}
-			}
-
-			const back = await frozenTable('Plants', 300);
-			cm.scrollDOM.scrollTop = cm.scrollDOM.scrollHeight;
-			await sleep(400);
-			const gone = !back.el.isConnected;
-			const returned = await frozenTable('Plants', 300);
-			await frames();
-			check('Frozen a table that leaves the editor\'s drawn range comes back pinned', gone && returned.el === back.el && Math.abs(topInPane(rowsOf(returned)[0])) <= 1, { gone, same: returned.el === back.el, top: topInPane(rowsOf(returned)[0]) });
-
-			const leafView = app.workspace.getMostRecentLeaf().view;
-			await leafView.setState({ ...leafView.getState(), mode: 'source', source: true }, { history: false });
-			await sleep(400);
-			check('Frozen Source mode leaves the table as text', cm.contentDOM.querySelectorAll(`.${FROZEN}`).length === 0);
-			await leafView.setState({ ...leafView.getState(), mode: 'source', source: false }, { history: false });
-			await sleep(400);
-			const frozenAgain = await frozenTable('Plants');
-			check('Frozen back in Live Preview, it\'s frozen again', frozenAgain.el.classList.contains(FROZEN) && frozenRows(frozenAgain).join() === '0,1', frozenAgain.el.className);
-			await app.plugins.disablePlugin('selectable-tables');
-			await sleep(400);
-			const off = frozenAgain.el;
-			check('Frozen turning the plugin off takes everything off', !off.classList.contains(FROZEN) && !off.querySelector(`.${ROW}`), off.className);
-			await app.plugins.enablePlugin('selectable-tables');
-			await sleep(800);
-			const on = await frozenTable('Plants');
-			check('Frozen turning it on again finds the table', on.el.classList.contains(FROZEN) && frozenRows(on).join() === '0,1', on.el.className);
-			check('Frozen: the note is as it was', cm.state.doc.toString() === original);
-
-			// --- A theme's own borders and colors. An invented theme in the manner of one that draws each cell's top
-			// and start lines with separate borders, paints the table's body, and stripes the body's odd rows on the row.
-			{
-				const BODY = 'rgb(236, 238, 230)', STRIPE = 'rgba(255, 255, 255, 0.5)', COLUMN = 'rgba(0, 0, 255, 0.06)', OWN = 'selectable-tables-own-borders';
-				const style = getComputedStyle;
-				const layersOf = (cell) => style(cell).backgroundImage;
-				const pageOf = (t) => style(t.el).getPropertyValue('--selectable-tables-page').trim();
-				// What 0.2.0 painted frozen cells with, worked out on an element in the note.
-				const primary = () => {
-					const probe = document.body.appendChild(document.createElement('div'));
-					probe.style.backgroundColor = 'var(--background-primary)';
-					const color = style(probe).backgroundColor;
-					probe.remove();
-					return color;
-				};
-				const plainLook = await frozenTable('Plants');
-				// Rows 10 and 11 are the body's 10th and 11th: even, then odd.
-				const [even, odd] = [rowsOf(plainLook)[10].cells[0], rowsOf(plainLook)[11].cells[0]];
-				check('Theme 1 in the default theme, frozen cells are the note\'s color with nothing over it, and the table draws its own borders', plainLook.el.classList.contains(OWN) && layersOf(even) === 'none' && layersOf(odd) === 'none' && style(even).backgroundColor === primary() && pageOf(plainLook) === primary(), { classes: plainLook.el.className, even: layersOf(even), odd: layersOf(odd), color: style(even).backgroundColor, page: pageOf(plainLook), primary: primary() });
-				check('Theme 1 the first column\'s shadow over the strip beside it is the note\'s color too', style(even).boxShadow.startsWith(`${primary()} -16px`), style(even).boxShadow);
-				const theme = document.createElement('style');
-				theme.textContent = `
-					body .markdown-rendered table { border-collapse: separate; border-spacing: 0; }
-					body .markdown-rendered :is(th, td) { border: 0 solid var(--table-border-color); border-top-width: 1px; border-inline-start-width: 1px; }
-					body .markdown-rendered table > tbody { background-color: ${BODY}; }
-					body .markdown-rendered tbody > tr:nth-child(odd) { background-color: ${STRIPE}; }
-					body .markdown-rendered tbody td:nth-child(even) { background-color: ${COLUMN}; }`;
-				document.head.append(theme);
-				app.workspace.trigger('css-change');
-				await frames();
-				const themed = await frozenTable('Plants');
-				const [evenThemed, oddThemed] = [rowsOf(themed)[10].cells[0], rowsOf(themed)[11].cells[0]];
-				check('Theme 2 a theme with separate borders keeps its own lines on frozen cells', !themed.el.classList.contains(OWN) && style(evenThemed).borderTopWidth === '1px' && style(evenThemed).borderLeftWidth === '1px' && style(rowsOf(themed)[0].cells[1]).borderLeftWidth === '1px', { classes: themed.el.className, top: style(evenThemed).borderTopWidth, left: style(evenThemed).borderLeftWidth });
-				check('Theme 3 a frozen cell has the body\'s color behind it, and an odd row\'s stripe over that', layersOf(evenThemed).includes(BODY) && !layersOf(evenThemed).includes(STRIPE) && layersOf(oddThemed).indexOf(STRIPE) > -1 && layersOf(oddThemed).indexOf(STRIPE) < layersOf(oddThemed).indexOf(BODY), { even: layersOf(evenThemed), odd: layersOf(oddThemed) });
-				check('Theme 3 the header, outside the body, doesn\'t take its color, and a frozen body row does', !layersOf(rowsOf(themed)[0].cells[2]).includes(BODY) && layersOf(rowsOf(themed)[1].cells[2]).includes(STRIPE), { header: layersOf(rowsOf(themed)[0].cells[2]), row: layersOf(rowsOf(themed)[1].cells[2]) });
-				const [plainCell, stripedCell] = [layersOf(rowsOf(themed)[1].cells[2]), layersOf(rowsOf(themed)[1].cells[1])];
-				check('Theme 3 an even column\'s own color lies over its row\'s, and an odd column has none', !plainCell.includes(COLUMN) && stripedCell.indexOf(COLUMN) > -1 && stripedCell.indexOf(COLUMN) < stripedCell.indexOf(STRIPE), { odd: plainCell, even: stripedCell });
-				theme.remove();
-				app.workspace.trigger('css-change');
-				await frames();
-				const back = await frozenTable('Plants');
-				check('Theme 4 when the theme changes back, so do frozen tables', back.el.classList.contains(OWN) && layersOf(rowsOf(back)[11].cells[0]) === 'none' && style(rowsOf(back)[10].cells[0]).borderTopWidth === '0px', { classes: back.el.className, odd: layersOf(rowsOf(back)[11].cells[0]) });
-
-				// Light and dark: Obsidian toggles the body's classes, then sends css-change.
-				const scheme = app.vault.getConfig('theme');
-				let changed = 0;
-				const listening = app.workspace.on('css-change', () => changed++);
-				const before = style(rowsOf(back)[0].cells[0]).backgroundColor;
-				app.changeTheme(document.body.classList.contains('theme-dark') ? 'moonstone' : 'obsidian');
-				await sleep(400);
-				const flipped = await frozenTable('Plants');
-				const after = style(rowsOf(flipped)[0].cells[0]).backgroundColor;
-				check('relies 19: switching between light and dark sends css-change', changed > 0, changed);
-				check('Theme 5 frozen cells follow light and dark', after !== before && after === primary(), { before, after, primary: primary() });
-				app.workspace.offref(listening);
-				app.changeTheme(scheme);
-				await sleep(400);
-				check('Theme: the note is as it was', cm.state.doc.toString() === original);
-			}
-
-			// --- A theme that centers tables with flex, as Baseline does with Table width on Auto (Center): its rule, on
-			// the class that setting puts on the body, added after the plugin's styles. A control with one class more than
-			// the plugin's rule puts plain centering back, as it was before `safe`, to show the check can see the fault.
-			{
-				const CENTER = 'table-width-fit-center';
-				const centering = document.createElement('style');
-				centering.textContent = `body.${CENTER} .markdown-source-view.mod-cm6 .cm-table-widget { display: flex; justify-content: center; }`;
-				const control = document.createElement('style');
-				control.textContent = `body.${CENTER} .markdown-source-view.mod-cm6 .cm-editor.selectable-tables .cm-table-widget.cm-table-widget { justify-content: center; }`;
-				// Where a table sits in its box: from the box's start to the table's, and from the table's end to the box's.
-				const placeIn = (t) => {
-					const w = t.el, cs = getComputedStyle(w), wr = w.getBoundingClientRect(), tr = w.querySelector('table').getBoundingClientRect();
-					const start = wr.left + w.clientLeft + parseFloat(cs.paddingLeft), end = wr.left + w.clientLeft + w.clientWidth - parseFloat(cs.paddingRight);
-					return { before: tr.left - start, after: end - tr.right, left: tr.left, overflows: w.scrollWidth > w.clientWidth, display: cs.display, justify: cs.justifyContent };
-				};
-				// Scrolled to its end and back to its start, how far a row's first unfrozen cell sits under its frozen one.
-				const underFrozen = async (t, row) => {
-					t.el.scrollLeft = 100000;
-					await frames();
-					t.el.scrollLeft = 0;
-					await frames();
-					const cells = rowsOf(t)[row].cells;
-					return cells[0].getBoundingClientRect().right - cells[1].getBoundingClientRect().left;
-				};
-				document.head.append(centering);
-				document.body.classList.add(CENTER);
-				app.workspace.trigger('css-change');
-				await frames();
-				try {
-					const wide = await frozenTable('Plants');
-					const at = placeIn(wide);
-					const header = await underFrozen(wide, 0), body = await underFrozen(wide, 2);
-					const bed = rowsOf(wide)[2].cells[1], bedBox = bed.getBoundingClientRect();
-					const shown = document.elementFromPoint(bedBox.left + 3, bedBox.top + 3)?.closest('td, th') === bed;
-					check('Center 1 with a theme centering tables with flex, a frozen table wider than its box starts at the box\'s edge', at.display === 'flex' && at.justify === 'safe center' && at.overflows && Math.abs(at.before) < 0.5, at);
-					check('Center 1 scrolled right and back, Bed shows in full beside the frozen Name column', header <= 0.5 && body <= 0.5 && shown, { header, body, shown });
-					document.head.append(control);
-					await frames();
-					const plainWide = placeIn(wide), hidden = await underFrozen(wide, 2);
-					control.remove();
-					await frames();
-					check('Center 1 control: with plain centering, its start is out of reach and Bed sits under Name', plainWide.justify === 'center' && plainWide.before < -1 && hidden > 1, { ...plainWide, hidden });
-					check('Center: the note is as it was', cm.state.doc.toString() === original);
-
-					cm = await open('Cell moves');
-					const small = await tableUnder(cm, 'Seed trays');
-					const fits = placeIn(small);
-					document.head.append(control);
-					await frames();
-					const plainSmall = placeIn(small);
-					control.remove();
-					await frames();
-					check('Center 2 a table that fits stays centered, just where plain centering puts it', !fits.overflows && fits.justify === 'safe center' && fits.before > 20 && Math.abs(fits.before - fits.after) <= 1 && Math.abs(fits.left - plainSmall.left) < 0.01, { fits, plainSmall });
-				} finally {
-					control.remove();
-					centering.remove();
-					document.body.classList.remove(CENTER);
-					app.workspace.trigger('css-change');
-					await frames();
-				}
-				cm = await open('Frozen tables');
-			}
-
-			// --- A theme that rounds every cell, as Baseline does. A frozen cell is solid only inside its rounding, so rows
-			// passing under a pinned row would show at its corners, unless the row lays what shows there at rest under
-			// its cells. The rows are pinned by a real scroll and read back with capturePage, since page state reads
-			// right even where the compositor draws rows wrong. Loud body rows, added once the table is read, make
-			// anything showing through easy to count. A control takes the rows' shadow off, to show the check sees it.
-			{
-				const RADIUS = 8;
-				const rounding = document.createElement('style');
-				rounding.textContent = `
-					body .markdown-rendered table { border-collapse: separate; border-spacing: 0; }
-					body .markdown-rendered :is(th, td) { border: 1px solid var(--table-border-color); border-radius: ${RADIUS}px; }`;
-				const loud = document.createElement('style');
-				loud.textContent = `.markdown-rendered tbody tr:not(.${ROW}) > td { background: rgb(255, 0, 255) !important; }`;
-				const control = document.createElement('style');
-				control.textContent = `.markdown-source-view .cm-table-widget .${ROW} { box-shadow: none !important; }`;
-				const contents = window.electron.remote.getCurrentWebContents();
-				// Loud pixels as drawn, in a square the rounding's size at each corner of each header cell in the widget's view.
-				const showing = async (t) => {
-					const image = await contents.capturePage();
-					const { width, height } = image.getSize();
-					const scale = width / window.innerWidth, bitmap = image.toBitmap();
-					const view = t.el.getBoundingClientRect();
-					let count = 0;
-					for (const cell of rowsOf(t)[0].cells) {
-						const r = cell.getBoundingClientRect();
-						if (r.left < view.left || r.right > view.right) continue;
-						for (const [left, top] of [[r.left, r.top], [r.right - RADIUS, r.top], [r.left, r.bottom - RADIUS], [r.right - RADIUS, r.bottom - RADIUS]]) {
-							for (let y = Math.round(top * scale); y < Math.round((top + RADIUS) * scale) && y < height; y++) {
-								for (let x = Math.round(left * scale); x < Math.round((left + RADIUS) * scale) && x < width; x++) {
-									// BGRA
-									const i = (y * width + x) * 4;
-									if (bitmap[i + 2] > 200 && bitmap[i + 1] < 80 && bitmap[i] > 200) count++;
-								}
-							}
-						}
-					}
-					return count;
-				};
-				document.head.append(rounding);
-				app.workspace.trigger('css-change');
-				await frames();
-				try {
-					const tools = await frozenTable('Tools', -100);
-					document.head.append(loud);
-					await frames();
-					const box = pane();
-					await cdp.sendCommand('Input.synthesizeScrollGesture', { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2), xDistance: 0, yDistance: -400, speed: 1500, gestureSourceType: 'mouse', preventFling: true });
-					await sleep(300);
-					await frames(4);
-					const header = rowsOf(tools)[0];
-					const pinned = { top: topInPane(header), past: -topInPane(tools.el), radius: getComputedStyle(header.cells[2]).borderTopRightRadius };
-					const leaks = await showing(tools);
-					check('Corners 1 with a theme rounding every cell, rows scrolled under the pinned header don\'t show at its corners', Math.abs(pinned.top) <= 1 && pinned.past > 200 && pinned.radius === `${RADIUS}px` && leaks === 0, { ...pinned, leaks });
-					document.head.append(control);
-					await frames(4);
-					const shown = await showing(tools);
-					check('Corners 1 control: without the rows\' shadow, they do', shown > 0, shown);
-				} finally {
-					control.remove();
-					loud.remove();
-					rounding.remove();
-					app.workspace.trigger('css-change');
-					await frames();
-				}
-				check('Corners: the note is as it was', cm.state.doc.toString() === original);
-			}
-
-			// --- On a phone. Obsidian's own classes on the real editor; emulate-mobile gives a status bar of 59 px.
-			const PHONE = ['is-mobile', 'is-phone', 'is-floating-nav', 'auto-full-screen', 'emulate-mobile'];
-			const STATUS_BAR = 59;
-			const reload = async () => {
-				await app.plugins.disablePlugin('selectable-tables');
-				await sleep(400);
-				await app.plugins.enablePlugin('selectable-tables');
-				await sleep(800);
-			};
-			// A phone shows only tabs marked mod-visible, which a desktop's aren't.
-			const tabs = app.workspace.getMostRecentLeaf().containerEl.closest('.workspace-tabs');
-			try {
-				tabs.classList.add('mod-visible');
-				document.body.classList.add(...PHONE);
-				await sleep(500);
-				// A key pressed with the pane hidden would land in the note's text.
-				if (!pane().height) throw new Error('the pane is hidden, so the phone\'s layout can\'t be checked');
-				const phone = await frozenTable('Plants', 500);
-				const header = app.workspace.getMostRecentLeaf().view.containerEl.closest('.workspace-leaf-content').querySelector('.view-header');
-				const rowTop = () => topInPane(rowsOf(phone)[0]);
-				const headerBottom = () => header.getBoundingClientRect().bottom - pane().top;
-				check('relies 17: on a phone a note runs under the floating header, from the top of the pane', getComputedStyle(header).position === 'fixed' && header.getBoundingClientRect().top >= pane().top && parseFloat(getComputedStyle(cm.scrollDOM).paddingTop) >= STATUS_BAR, { position: getComputedStyle(header).position, padding: getComputedStyle(cm.scrollDOM).paddingTop });
-				check('Phone 1 with the header showing, rows pin just below it', Math.abs(rowTop() - (headerBottom() + 12)) <= 1, { row: rowTop(), header: headerBottom() });
-				const held = rowTop();
-				cm.scrollDOM.scrollTop += 300;
-				await frames();
-				check('Phone 1 they hold there as the note scrolls', Math.abs(rowTop() - held) <= 1, { held, row: rowTop() });
-				document.body.classList.add('is-hidden-nav');
-				await sleep(500);
-				check('Phone 1 with the header hidden, rows pin below the status bar', Math.abs(rowTop() - STATUS_BAR) <= 1, rowTop());
-				cm.scrollDOM.scrollTop += 300;
-				await frames();
-				check('Phone 1 they hold there as the note scrolls', Math.abs(rowTop() - STATUS_BAR) <= 1, rowTop());
-				// The keyboard shrinks the pane, and the rows start their animation again then, still pinned.
-				const running = rowsOf(phone)[0].getAnimations()[0];
-				const fullHeight = pane().height;
-				document.body.style.setProperty('--keyboard-height', '300px');
-				await sleep(300);
-				const shrunk = pane().height;
-				const restarted = rowsOf(phone)[0].getAnimations()[0];
-				cm.scrollDOM.scrollTop += 200;
-				await frames();
-				check('relies 18: on a phone the keyboard shrinks the pane by --keyboard-height', fullHeight - shrunk >= 250, { fullHeight, shrunk });
-				check('Phone 1 a keyboard moving restarts the rows, and they stay pinned', restarted !== running && restarted?.animationName === 'selectable-tables-pin' && !document.querySelector('.selectable-tables-restarting') && Math.abs(rowTop() - STATUS_BAR) <= 1, { restarted: restarted !== running, name: restarted?.animationName, row: rowTop() });
-				document.body.style.removeProperty('--keyboard-height');
-				await sleep(300);
-				const band = getComputedStyle(rowsOf(phone)[0].cells[1], '::before');
-				check('Phone 2 the band above them is filled, and takes no presses', band.height === `${STATUS_BAR}px` && band.pointerEvents === 'none' && band.backgroundColor !== 'rgba(0, 0, 0, 0)', { height: band.height, events: band.pointerEvents, color: band.backgroundColor });
-				cm.scrollDOM.scrollTop = 0;
-				await frames();
-				const arriving = await frozenTable('Plants', -120);
-				const padded = rowsOf(arriving)[0].cells[1].getBoundingClientRect().top - arriving.el.getBoundingClientRect().top;
-				check('Phone 2 with the table not yet pinned, the table\'s box clips the band, so it can\'t cover the text above', padded < STATUS_BAR && getComputedStyle(arriving.el).overflowY === 'hidden' && getComputedStyle(arriving.el).contain.includes('paint'), { padded, overflow: getComputedStyle(arriving.el).overflowY, contain: getComputedStyle(arriving.el).contain });
-
-				const held2 = await frozenTable('Plants', 700);
-				await selectTable(cm, held2);
-				await press(cm, 'Enter');
-				await keys(cm, held2, ...repeat('ArrowDown', 20), 'ArrowRight', 'ArrowRight');
-				await placeBelow(held2, selectedCell());
-				const climbing = [];
-				for (let i = 0; i < 4; i++) {
-					await press(cm, 'ArrowUp');
-					climbing.push(inView(selectedCell()));
-				}
-				check('Phone 3 a selected cell moving ↑ stays clear of rows pinned below the status bar', at(cm) === '16,2' && climbing.every(Boolean), { at: at(cm), climbing });
-				await keys(cm, held2, ...repeat('ArrowUp', 16));
-				await sleep(200);
-				check('Phone 3 ↑ on the top row takes the table back to where rows pin', at(cm) === '0,2' && Math.abs(topInPane(held2.el) - STATUS_BAR) <= 1, { at: at(cm), top: topInPane(held2.el) });
-				await press(cm, 'Escape');
-				await press(cm, 'Escape');
-			} finally {
-				document.body.classList.remove(...PHONE, 'is-hidden-nav');
-				tabs.classList.remove('mod-visible');
-				await sleep(300);
-				await restore(cm, original);
-			}
-			const notPhone = await frozenTable('Plants', 300);
-			check('Phone off a phone, rows pin at the pane\'s top', Math.abs(topInPane(rowsOf(notPhone)[0])) <= 1, topInPane(rowsOf(notPhone)[0]));
-			const desktopRunning = rowsOf(notPhone)[0].getAnimations()[0];
-			const container = document.querySelector('.app-container');
-			container.style.maxHeight = 'calc(100vh - 300px)';
-			await sleep(300);
-			const desktopAfter = rowsOf(notPhone)[0].getAnimations()[0];
-			container.style.removeProperty('max-height');
-			await sleep(300);
-			check('Phone off a phone, a shorter pane doesn\'t restart the rows', desktopAfter === desktopRunning, { same: desktopAfter === desktopRunning });
-
-			// --- A device that can't pin rows
-			const supports = CSS.supports;
-			try {
-				CSS.supports = (...args) => (String(args[0]).includes('animation-timeline') ? false : supports.apply(CSS, args));
-				await reload();
-				const scrolled = await frozenTable('Plants', 300);
-				check('No pinning: nothing is marked, so columns don\'t pin without rows', !scrolled.el.classList.contains(FROZEN) && frozenRows(scrolled).length === 0 && getComputedStyle(rowsOf(scrolled)[1].cells[0]).position === 'relative' && !scrolled.el.querySelector('.selectable-tables-tint-cover'), scrolled.el.className);
-				check('No pinning: the table scrolls as usual, with its usual borders', topInPane(rowsOf(scrolled)[0]) < -100 && getComputedStyle(scrolled.el.querySelector('table')).borderCollapse === 'collapse', { row: topInPane(rowsOf(scrolled)[0]) });
-				check('No pinning: the mark still doesn\'t show', rowsOf(scrolled)[0].cells[0].textContent.trim() === 'Name', rowsOf(scrolled)[0].cells[0].textContent);
-				const squeezed = await squeeze(scrolled);
-				check('No pinning: the mark\'s cell is still marked, and one line in a squeezed column', squeezed && markCells(scrolled) === '0' && linesIn(rowsOf(scrolled)[0].cells[0]) === 1, { squeezed, marked: markCells(scrolled), lines: linesIn(rowsOf(scrolled)[0].cells[0]) });
-				await unsqueeze(scrolled);
-				await selectTable(cm, scrolled);
-				await press(cm, 'Enter');
-				await keys(cm, scrolled, 'ArrowDown', 'ArrowRight');
-				check('No pinning: the table\'s keys still work', at(cm) === '1,1', at(cm));
-				await press(cm, 'Escape');
-				await press(cm, 'Escape');
-			} finally {
-				CSS.supports = supports;
-				await reload();
-				await restore(cm, original);
-			}
-			const pinsAgain = await frozenTable('Plants');
-			check('No pinning: on a device that can, it freezes', pinsAgain.el.classList.contains(FROZEN) && frozenRows(pinsAgain).join() === '0,1', pinsAgain.el.className);
-			check('Phone: the note is as it was', cm.state.doc.toString() === original);
-		}
-		}
-
 		// --- Own table: the plugin draws Live Preview tables itself. Each check that compares against Obsidian's own table
-		// leaves the note's tables to Obsidian for a moment (`use(false)`, as when the plugin can't draw them). Run
-		// alone with window.__checkOwnOnly = true, and its cells' section alone with window.__checkCellsOnly = true too;
+		// leaves the note's tables to Obsidian for a moment (`use(false)`, as when the plugin can't draw them). Its
+		// cells' section runs alone with window.__checkCellsOnly = true;
 		// with window.__checkFrozenCellsOnly as well, only the section on its frozen tables' cells (with
 		// window.__checkCornersOnly too, only its checks against Obsidian's frozen tables, Own 87 to Own 91), with
 		// window.__checkEditsOnly instead, only the section on editing its rows and columns, with
@@ -2713,6 +280,116 @@
 				// Switch off: Obsidian's tables, drawn, against where its parser puts them.
 				preview.use(false);
 				await sleep(400);
+
+				// --- What the plugin's table still relies on in Obsidian itself: items 9, 12, 19, 20 and 21 of the list in
+				// `.claude/rules/obsidian-table.md`. Checked here, on a note's text and Obsidian's own table with the switch off,
+				// since the plugin's table has no check of its own for them: an Obsidian update that changes one fails here.
+				{
+					let cm = await open('Two report tables');
+					const original = cm.state.doc.toString();
+					let [t1] = tables(cm);
+					await caretOnLine(cm, 3);
+					const wordEvents = await eventsDuring(cm, () => real('ArrowRight', option));
+					const lineEvents = await eventsDuring(cm, () => real('ArrowDown', option));
+					check('relies 9a: a word jump and Option+↓ send select', wordEvents.join() === 'select' && lineEvents.join() === 'select', { wordEvents, lineEvents });
+					const textLine = cm.contentDOM.querySelectorAll('.cm-line')[1];
+					const clickEvents = await eventsDuring(cm, () => realClick(textLine));
+					check('relies 9b: a click sends select.pointer', clickEvents.includes('select.pointer') && !clickEvents.includes('select'), clickEvents);
+
+					// The right-click menus, drawn by Obsidian for the check: a Mac's own menus would show over other windows.
+					const config = app.vault.config;
+					const hadNative = Object.hasOwn(config, 'nativeMenus');
+					const nativeBefore = config.nativeMenus;
+					const shownMenu = () => Array.from(document.querySelectorAll('.menu')).pop() ?? null;
+					const menuSections = () => [...new Set(Array.from(shownMenu()?.querySelectorAll('.menu-item') ?? []).map((item) => item.dataset.section ?? ''))];
+					// Escape sent to the menu itself, so the note's editor never hears it.
+					const closeMenu = async () => {
+						shownMenu()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+						await sleep(200);
+					};
+					const rightClick = async (el) => {
+						const { left, top, width, height } = el.getBoundingClientRect();
+						const point = { x: left + width / 2, y: top + height / 2, button: 'right', clickCount: 1 };
+						await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mousePressed' });
+						await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' });
+						await sleep(500);
+					};
+					try {
+						config.nativeMenus = false;
+						app.updateUseNativeMenu();
+						// A cell that isn't open, with the caret on the line above the table.
+						await caretOnLine(cm, t1.first - 1);
+						[t1] = tables(cm);
+						let heard = null;
+						const hear = (event) => {
+							heard = { prevented: event.defaultPrevented, pointer: event.pointerType };
+						};
+						cm.contentDOM.addEventListener('contextmenu', hear);
+						await rightClick(t1.el.querySelector('table').rows[2].cells[1]);
+						cm.contentDOM.removeEventListener('contextmenu', hear);
+						check('relies 21: a right-click on a cell that isn\'t open reaches the note\'s content with its default prevented, by Obsidian\'s Menu.forEvent', heard?.prevented === true && heard.pointer === 'mouse', heard);
+						check('relies 21: it shows Obsidian\'s own items for the table, and opens no cell', menuSections().includes('table') && menuSections().includes('table-sort') && !openCell(cm), { sections: menuSections(), open: openAt(cm) });
+						await closeMenu();
+
+						// One of Obsidian's cells, opened by a click.
+						await realClick(t1.el.querySelector('table').rows[2].cells[0]);
+						check('relies: a click on one of Obsidian\'s cells opens it', openAt(cm) === '2,0' && cm.state.doc.toString() === original, openAt(cm));
+						check('relies 20: with a cell open, an editor command gets the note\'s editor', !!openCell(cm) && app.workspace.activeEditor?.editor?.cm === cm, { open: openAt(cm), type: app.workspace.activeEditor?.getViewType?.() });
+						let fromMenu = null;
+						const ref = app.workspace.on('editor-menu', (menu, editor, info) => {
+							fromMenu = { cellEditor: editor !== info.editor, noteInfo: info.editor?.cm === cm, own: editor.cm === cellView(cm) };
+						});
+						await rightClick(cellEditor(cm));
+						app.workspace.offref(ref);
+						check('relies 21: a right-click in an open cell fires editor-menu with the cell\'s own editor, and the note\'s view as its info', fromMenu?.cellEditor && fromMenu.noteInfo && fromMenu.own, fromMenu);
+						await closeMenu();
+						const betweenCells = await eventsDuring(cm, () => press(cellEditor(cm), 'Tab'));
+						await sleep(200);
+						check('relies 9c: Obsidian\'s own moves between cells send no user event', openAt(cm) === '2,1' && !betweenCells.some((e) => e.startsWith('select')), { open: openAt(cm), betweenCells });
+					} finally {
+						await closeMenu();
+						if (hadNative) config.nativeMenus = nativeBefore;
+						else delete config.nativeMenus;
+						app.updateUseNativeMenu();
+						await closeCell(cm, 0);
+						await restore(cm, original);
+					}
+
+					// Light and dark: Obsidian toggles the body's classes, then sends css-change.
+					const scheme = app.vault.getConfig('theme');
+					let changed = 0;
+					const listening = app.workspace.on('css-change', () => changed++);
+					try {
+						app.changeTheme(document.body.classList.contains('theme-dark') ? 'moonstone' : 'obsidian');
+						await sleep(400);
+						check('relies 19: switching between light and dark sends css-change', changed > 0, changed);
+					} finally {
+						app.workspace.offref(listening);
+						app.changeTheme(scheme);
+						await sleep(400);
+					}
+
+					// Vim. Turning it on writes the vault's tracked app.json, so that goes back exactly as it was, whatever happens here.
+					const fs = window.require('fs');
+					const appConfig = window.require('path').join(app.vault.adapter.basePath, '.obsidian', 'app.json');
+					const savedConfig = fs.readFileSync(appConfig, 'utf8');
+					try {
+						app.vault.setConfig('vimMode', true);
+						await sleep(800);
+						cm = await open('Two report tables');
+						const normal = cm.scrollDOM.classList.contains('cm-vimMode');
+						await press(cm, 'i');
+						await settle();
+						const insert = cm.scrollDOM.classList.contains('cm-vimMode');
+						await press(cm, 'Escape');
+						check('relies 12: Vim puts cm-vimMode on the scroller outside insert mode, and takes it off in insert mode', normal && !insert && cm.scrollDOM.classList.contains('cm-vimMode') && cm.state.doc.toString() === original, { normal, insert, classes: cm.scrollDOM.className });
+					} finally {
+						app.vault.setConfig('vimMode', undefined);
+						await sleep(2500);
+						fs.writeFileSync(appConfig, savedConfig);
+					}
+					check('relies: the note is as it was', (await open('Two report tables')).state.doc.toString() === original);
+				}
 				const reference = {};
 				for (const name of small) {
 					const view = await open(name);
@@ -3863,7 +1540,7 @@
 					await sleep(300);
 				}
 				}
-				// window.__checkEarlierOnly, with __checkOwnOnly, runs only the sections before the cells'.
+				// window.__checkEarlierOnly runs only the sections before the cells'.
 				if (window.__checkEarlierOnly) break ownSections;
 
 				if (!window.__checkFrozenCellsOnly && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly && !window.__checkLinksOnly && !window.__checkDefaultFreezeOnly) {
@@ -4624,7 +2301,7 @@
 				if ((!window.__checkCellsOnly || window.__checkFrozenCellsOnly) && !window.__checkEditsOnly && !window.__checkClicksOnly) {
 					// --- Cells of the plugin's frozen tables (STA-92): selecting, opening and freezing cells where frozen rows and
 					// columns pin, on a computer. Real keys and presses through the window's debugger. Run alone with
-					// window.__checkOwnOnly, __checkCellsOnly and __checkFrozenCellsOnly all true.
+					// window.__checkCellsOnly and __checkFrozenCellsOnly both true.
 					preview.use(true);
 					await sleep(400);
 					const codes = { Escape: 27, Enter: 13, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
@@ -5459,7 +3136,7 @@
 					}
 
 					// --- Where the plugin's frozen table still differed from Obsidian's frozen table (STA-106), each case run with
-					// the switch off first, as the bar, then on. Run alone with window.__checkOwnOnly, __checkCellsOnly,
+					// the switch off first, as the bar, then on. Run alone with window.__checkCellsOnly,
 					// __checkFrozenCellsOnly and __checkCornersOnly all true.
 					{
 						const both = async (run) => {
@@ -5858,7 +3535,7 @@
 				if (!window.__checkCellsOnly || window.__checkEditsOnly) {
 					// --- Editing rows and columns of the plugin's table (STA-97): the right-click menu's Row, Column and Sort items,
 					// the table commands, and Tab and Enter adding a row, each against Obsidian's own table with the switch off. Real
-					// keys and presses through the window's debugger. Run alone with window.__checkOwnOnly, __checkCellsOnly and
+					// keys and presses through the window's debugger. Run alone with window.__checkCellsOnly and
 					// __checkEditsOnly all true.
 					preview.use(true);
 					await sleep(400);
@@ -6378,8 +4055,7 @@
 				if ((!window.__checkCellsOnly || window.__checkDragsOnly) && !window.__checkEditsOnly && !window.__checkClicksOnly) {
 					// --- Drag handles and + buttons on the plugin's table (STA-98): Obsidian's grips on each row and column and its
 					// + buttons, rebuilt, each against Obsidian's own table with the switch off. Real presses and pointer moves
-					// through the window's debugger. Run alone with window.__checkOwnOnly, __checkCellsOnly and __checkDragsOnly all
-					// true.
+					// through the window's debugger. Run alone with window.__checkCellsOnly and __checkDragsOnly both true.
 					const at = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
 					const mouse = (type, p, buttons = 1, button = 'left') => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...at(p), button, buttons, clickCount: 1 });
 					const hoverAt = async (p) => {
@@ -7015,8 +4691,8 @@
 					// --- Shadows under the pinned rows and beside the frozen columns of the plugin's frozen tables (STA-41), on a
 					// computer: each fades by an opacity animation on a timeline the scroll drives. Their opacities come from
 					// computed styles, which follow the timelines, the joins from where each block's shadow lies inside its block,
-					// the look at rest and across joins from the window's own pictures. Run alone with window.__checkOwnOnly,
-					// __checkCellsOnly and __checkShadesOnly all true.
+					// the look at rest and across joins from the window's own pictures. Run alone with
+					// window.__checkCellsOnly and __checkShadesOnly both true.
 					preview.use(true);
 					await sleep(400);
 					const touched = ['Frozen tables', 'Frozen table 2000 by 12'];
@@ -7374,7 +5050,7 @@
 					// cell, it's drawn with Obsidian's classes for its own range on the rows in the page and on the pinned copies, and
 					// Copy puts it on the clipboard as Obsidian copies its own range. Real keys and presses through the window's
 					// debugger. Copy is read from a copy event carrying its own DataTransfer, so the clipboard isn't touched. Run alone
-					// with window.__checkOwnOnly, __checkCellsOnly and __checkRangesOnly all true.
+					// with window.__checkCellsOnly and __checkRangesOnly both true.
 					preview.use(true);
 					await sleep(400);
 					const touched = ['Cell moves', 'Frozen tables', 'Table 2000 by 12', 'Frozen table 2000 by 12'];
@@ -7801,7 +5477,7 @@
 					// --- Dragging across cells on the plugin's table (STA-35): a press that reaches another cell selects a range,
 					// through frozen rows and columns and across blocks of rows, with the note scrolling at the pane's edges and the
 					// table sliding at its sides; Shift with a press extends, and four clicks select every cell. Real presses, pointer
-					// moves and keys through the window's debugger. Run alone with window.__checkOwnOnly, __checkCellsOnly and
+					// moves and keys through the window's debugger. Run alone with window.__checkCellsOnly and
 					// __checkCellDragsOnly all true.
 					preview.use(true);
 					await sleep(400);
@@ -8340,7 +6016,7 @@
 					// a cell or cells copied from a table over the cells there, each against Obsidian's own range doing the same with
 					// the switch off. Real keys, presses and drags through the window's debugger; the clipboard is read and written
 					// through copy, cut and paste events carrying their own DataTransfer, so it isn't touched. Run alone with
-					// window.__checkOwnOnly, __checkCellsOnly and __checkCellEditsOnly all true.
+					// window.__checkCellsOnly and __checkCellEditsOnly both true.
 					preview.use(true);
 					await sleep(400);
 					const touched = ['Cell moves', 'Two report tables', 'Frozen tables', 'Table controls', 'Table 2000 by 12'];
@@ -9020,8 +6696,8 @@
 					// Italic and the rest act on the cells' text, add and take off as Obsidian's own range does, keep a table Obsidian
 					// wrote lined up and a freeze mark where it is, and the line commands still leave a selected cell alone. Each is
 					// compared with Obsidian's own range doing the same with the switch off. Real keys and presses through the window's
-					// debugger, and the palette's commands through `executeCommandById`. Run alone with window.__checkOwnOnly,
-					// __checkCellsOnly and __checkFormattingOnly all true.
+					// debugger, and the palette's commands through `executeCommandById`. Run alone with
+					// window.__checkCellsOnly and __checkFormattingOnly both true.
 					preview.use(true);
 					await sleep(400);
 					const touched = ['Table controls', 'Frozen tables', 'Table 2000 by 12'];
@@ -9460,7 +7136,7 @@
 					// cell already selected opens it, and a drag in an open cell selects only its text. With the plugin's own switch
 					// off, which only the checks use (BMT-137), a click opens a cell, as before. Real presses, releases and keys through
 					// the window's debugger, and taps under a phone's layout. The sections before this one run with the switch off. Run
-					// alone with window.__checkOwnOnly, __checkCellsOnly and __checkClicksOnly all true.
+					// alone with window.__checkCellsOnly and __checkClicksOnly both true.
 					preview.use(true);
 					preview.setClickSelects(true);
 					await sleep(400);
@@ -9891,7 +7567,7 @@
 					// (STA-118): the range's menu against Obsidian's own range's with the switch off, item by item, the Format
 					// submenu's checkmarks included, then the grips. Real presses, right-clicks, drags and keys through the window's
 					// debugger, with Obsidian drawing its menus. The menu's Cut, Copy and Paste reach the system clipboard, so it's
-					// saved first and put back after. Run alone with window.__checkOwnOnly, __checkCellsOnly and
+					// saved first and put back after. Run alone with window.__checkCellsOnly and
 					// __checkRangeMenusOnly all true.
 					preview.use(true);
 					preview.setClickSelects(true);
@@ -10384,7 +8060,7 @@
 					// The cell opens emptied inside the key's own event and the key types there, a dead key's and an input method's
 					// composition included, and one Undo puts the old text back. A table selected whole still types below it. Real
 					// presses and keys through the window's debugger, a simulated composition always finished with Input.insertText.
-					// Run alone with window.__checkOwnOnly, __checkCellsOnly and __checkTypingOnly all true.
+					// Run alone with window.__checkCellsOnly and __checkTypingOnly both true.
 					preview.use(true);
 					preview.setClickSelects(true);
 					await sleep(400);
@@ -10780,8 +8456,7 @@
 					// --- Following links (BMT-59): Obsidian's four link commands on a selected cell of the plugin's table, and in an
 					// open one, through their default hotkeys as real keys through the window's debugger, in Links in cells. Every
 					// open is recorded by spies on app.workspace.openLinkText and window.open, so no tab, split, window or browser
-					// opens. Obsidian draws its menus. Run alone with window.__checkOwnOnly, __checkCellsOnly and __checkLinksOnly
-					// all true.
+					// opens. Obsidian draws its menus. Run alone with window.__checkCellsOnly and __checkLinksOnly both true.
 					preview.use(true);
 					preview.setClickSelects(true);
 					await sleep(400);
@@ -11249,7 +8924,7 @@
 				// --- Freeze tables by default (BMT-140): the settings tab's Freeze tables, read and set through the tab's own
 				// definitions and controls, since Obsidian 1.15 opens Settings in a popout window. A table with no mark of its own
 				// freezes the default; its own mark wins, %%freeze 0 0%% included; Unfreeze and Freeze rows up to here on a table the
-				// default freezes write a mark of its own. Alone with window.__checkOwnOnly, __checkCellsOnly and
+				// default freezes write a mark of its own. Alone with window.__checkCellsOnly and
 				// __checkDefaultFreezeOnly all true.
 				if (!window.__checkCellsOnly || window.__checkDefaultFreezeOnly) {
 					preview.use(true);
@@ -11428,7 +9103,7 @@
 			// every note once the copy of Obsidian's language can't be made, as after an Obsidian update. They draw as
 			// Obsidian draws them without the plugin: its widget, with none of the plugin's keys or freezing. Last, since
 			// it turns the plugin off and on, and the plugin's table has to come back after. Alone with
-			// window.__checkOwnOnly, __checkCellsOnly and __checkFallbackOnly all true.
+			// window.__checkCellsOnly and __checkFallbackOnly both true.
 			// Not in the earlier sections' run (window.__checkEarlierOnly), which ends before the cells'.
 			if ((!window.__checkCellsOnly && !window.__checkEarlierOnly) || window.__checkFallbackOnly) {
 				const CANT_DRAW = "Better Markdown Tables can't draw tables in this version of Obsidian. Tables are Obsidian's own until the plugin is updated.";

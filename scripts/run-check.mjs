@@ -72,10 +72,10 @@ function sectionsFor(choice) {
 
 /** The flags a section runs with. */
 function flagsFor(section) {
-	if (section === 'tables') return ['__checkOwnOnly', '__checkEarlierOnly'];
-	if (section === 'cells') return ['__checkOwnOnly', '__checkCellsOnly'];
-	if (section === 'corners') return ['__checkOwnOnly', '__checkCellsOnly', '__checkFrozenCellsOnly', '__checkCornersOnly'];
-	return ['__checkOwnOnly', '__checkCellsOnly', `__check${section[0].toUpperCase()}${section.slice(1)}Only`];
+	if (section === 'tables') return ['__checkEarlierOnly'];
+	if (section === 'cells') return ['__checkCellsOnly'];
+	if (section === 'corners') return ['__checkCellsOnly', '__checkFrozenCellsOnly', '__checkCornersOnly'];
+	return ['__checkCellsOnly', `__check${section[0].toUpperCase()}${section.slice(1)}Only`];
 }
 
 /**

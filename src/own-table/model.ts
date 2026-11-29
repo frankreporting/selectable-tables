@@ -785,7 +785,26 @@ export class Model implements Span, DrawnTable, DragTable {
 		const row = tr ? this.rowOfOpen() : null;
 		this.pins.openCell(tr, row === null ? null : { row, column });
 		this.paintHandles();
-		if (tr || was === null) return;
+		if (tr) return;
+		// The columns kept their widths while the cell was open: they fit their text again now, once (BMT-162).
+		const fitted = !!wasRow && !!this.metrics && !this.stale && this.refit();
+		// Tab and Enter open the next cell right after: it's shown again once the frozen columns have their new widths, or
+		// it would sit where they were, partly under them.
+		if (fitted) {
+			this.pins.afterPlacing(() =>
+				// After this measure's writes: the next cell's own showing, read before the frozen columns were placed, ends in them.
+				queueMicrotask(() => {
+					const open = this.rowOfOpen();
+					if (open !== null) this.showCell({ row: open, column: this.openColumn });
+				}),
+			);
+		}
+		if (was === null) {
+			if (!fitted) return;
+			this.todo = true;
+			this.refresh();
+			return;
+		}
 		// The cell that closed still shows its text from before it opened, so the row is drawn again, in place if another
 		// of its cells opens before then.
 		if (wasRow) this.drawnFrom.delete(wasRow);
@@ -1290,8 +1309,14 @@ export class Model implements Span, DrawnTable, DragTable {
 		return true;
 	}
 
-	/** Fits the columns again to their cells' sizes, and says whether any width changed. */
+	/**
+	 * Fits the columns again to their cells' sizes, and says whether any width changed. Not while a cell is open
+	 * (BMT-162): the columns keep their widths, so text that outgrows its column wraps in the cell and its row grows, and
+	 * they're fitted once as the cell closes (`holdOpen`), as in a spreadsheet. A column that widened on nearly every key
+	 * had the page lay the whole table out again each time, 30 to 50 ms a key in a 2,000-row table.
+	 */
 	private refit(): boolean {
+		if (this.openRow) return false;
 		const widths = this.fit();
 		if (widths.join(',') === this.widths.join(',')) return false;
 		// Every row's estimate changes, so the blocks are decorated again for CodeMirror to take their heights.

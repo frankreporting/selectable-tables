@@ -1800,6 +1800,60 @@
 					await key('Escape');
 					await key('Escape');
 
+					// While a cell is open, its table's columns keep their widths (BMT-162): text that outgrows its column wraps in
+					// the cell and its row grows, and the columns fit their text once as the cell is left, by Escape, Enter, Tab or
+					// a click on another cell, to the widths the same text gets with no cell open. Shortened, it narrows on leaving.
+					{
+						const extra = ' with a name much longer than its column';
+						const seed = () => colWidths(models(view)[0]);
+						const rowHeight = () => oc(view)?.view.dom.closest('tr')?.getBoundingClientRect().height ?? 0;
+						await restore(view, cellsText);
+						await frames(3);
+						const narrow = seed();
+						const leaves = {
+							Escape: () => key('Escape'),
+							Enter: () => key('Enter'),
+							Tab: () => key('Tab'),
+							click: () => clickAt(endOf(cellNamed(view, 'A1'))),
+						};
+						const runs = {};
+						let longDoc = null;
+						for (const [name, leave] of Object.entries(leaves)) {
+							await restore(view, cellsText);
+							await frames(3);
+							await openText(view, 'Tomato');
+							const low = rowHeight();
+							await realType(extra);
+							await frames(3);
+							const run = { held: seed() === narrow, taller: rowHeight() > low + 4, steady: cellSteadyOk(cellSteady(view)) };
+							longDoc = view.state.doc.toString();
+							await leave();
+							await frames(3);
+							run.left = seed();
+							run.steadyAfter = cellSteadyOk(cellSteady(view));
+							runs[name] = run;
+							await key('Escape');
+							await key('Escape');
+						}
+						// The same text with no cell open, as before this change.
+						await restore(view, cellsText);
+						await restore(view, longDoc);
+						await frames(3);
+						const fresh = seed();
+						const all = Object.values(runs);
+						check('Own 54: typing past a column\'s width in an open cell wraps the text in the cell and grows its row, and no column moves', all.every((run) => run.held && run.taller && run.steady), { narrow, runs });
+						check('Own 54: leaving the cell by Escape, Enter, Tab or a click on another cell fits the columns once, to the widths the same text gets with no cell open', fresh !== narrow && all.every((run) => run.left === fresh && run.steadyAfter), { narrow, fresh, left: Object.fromEntries(Object.entries(runs).map(([name, run]) => [name, run.left])) });
+						const reopened = await openText(view, `Tomato${extra}`);
+						for (let i = 0; i < extra.length; i++) await key('Backspace');
+						await frames(3);
+						const heldWide = seed() === fresh;
+						await key('Escape');
+						await frames(3);
+						const narrowed = seed() === narrow;
+						await key('Escape');
+						check('Own 54: text deleted in an open cell leaves the columns as they were, and they narrow on leaving it', reopened && heldWide && narrowed && view.state.doc.toString() === cellsText, { reopened, heldWide, narrowed, now: seed() });
+					}
+
 					// Tidy table (BMT-144): in Source mode, with the caret in a table, it writes the table as Obsidian does, every
 					// column as wide as its longest text and two spaces, in one step Undo takes back. It isn't offered in Live
 					// Preview, outside a table, or in table-like text in a code block.

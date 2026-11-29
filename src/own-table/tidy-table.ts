@@ -1,11 +1,10 @@
 import { isolateHistory } from '@codemirror/commands';
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { syntaxTree } from '@codemirror/language';
 import { EditorSelection, type EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { NodeProp, Tree } from '@lezer/common';
 import { type Command, editorLivePreviewField } from 'obsidian';
-import { looksLikeTable, type Span } from '../editor/table-text';
-import { OBSIDIAN_ROW } from './hide-rows';
+import { type Span, tableInText } from '../editor/table-text';
 import { tidied } from './tidy';
 import { lineClassProp } from './tree-rows';
 
@@ -17,8 +16,12 @@ import { lineClassProp } from './tree-rows';
  * What it writes is worked out in tidy.ts.
  */
 
-function isRow(tree: Tree, prop: NodeProp<string>, from: number, to: number): boolean {
-	let row = false;
+/** The line class Obsidian's Markdown mode puts on a code block's lines. */
+const CODE_LINE = 'HyperMD-codeblock';
+
+/** Whether Obsidian's parser has read the line at `from` as a code block's. */
+function inCode(tree: Tree, prop: NodeProp<string>, from: number, to: number): boolean {
+	let code = false;
 	tree.iterate({
 		from,
 		to,
@@ -26,38 +29,29 @@ function isRow(tree: Tree, prop: NodeProp<string>, from: number, to: number): bo
 			const classes = node.type.prop(prop);
 			// A node with no line classes holds the lines' nodes: look inside it.
 			if (classes === undefined) return undefined;
-			if (node.from === from && ` ${classes} `.includes(` ${OBSIDIAN_ROW} `)) row = true;
+			if (node.from === from && ` ${classes} `.includes(` ${CODE_LINE} `)) code = true;
 			return false;
 		},
 	});
-	return row;
+	return code;
 }
 
-/** How long reading a note up to a table's end may take, for a table Obsidian hasn't read yet. */
-const PARSE_MS = 200;
-
 /**
- * The table holding the whole main selection, in Source mode: the lines Obsidian's own parser reads as one table's
- * rows, so table-like text in a code block isn't one. Null in Live Preview, where the command isn't offered.
+ * The table holding the whole main selection, in Source mode, read from the text: the lines with pipes around it, when
+ * they start as a table does. Null in Live Preview, where the command isn't offered, and on a line Obsidian's parser
+ * has read as a code block's. The parser's own table rows can't say where a table is here: scrolled deep into a long
+ * note in Source mode it starts reading from near the screen, past the table's header, and marks no row there (seen
+ * on a 2,000-row table in 1.15.1).
  */
 export function sourceTable(state: EditorState): Span | null {
-	const prop = lineClassProp;
-	if (!prop || state.field(editorLivePreviewField, false) !== false) return null;
+	if (state.field(editorLivePreviewField, false) !== false) return null;
 	const { doc } = state;
 	const { main } = state.selection;
+	const table = tableInText(doc, main.from);
+	if (!table || main.to > table.to) return null;
 	const at = doc.lineAt(main.from);
-	const tree = at.to <= syntaxTree(state).length ? syntaxTree(state) : ensureSyntaxTree(state, at.to, PARSE_MS);
-	if (!tree || !isRow(tree, prop, at.from, at.to)) return null;
-	let first = at.number;
-	while (first > 1 && isRow(tree, prop, doc.line(first - 1).from, doc.line(first - 1).to)) first--;
-	// Down to where the text could still be the table, read to there if it isn't yet.
-	let end = at.number;
-	while (end < doc.lines && doc.line(end + 1).text.includes('|')) end++;
-	const whole = doc.line(end).to <= tree.length ? tree : (ensureSyntaxTree(state, doc.line(end).to, PARSE_MS) ?? tree);
-	let last = at.number;
-	while (last < end && doc.line(last + 1).to <= whole.length && isRow(whole, prop, doc.line(last + 1).from, doc.line(last + 1).to)) last++;
-	const span = { from: doc.line(first).from, to: doc.line(last).to };
-	return main.to <= span.to && looksLikeTable(doc, span) ? span : null;
+	const tree = syntaxTree(state);
+	return lineClassProp && at.to <= tree.length && inCode(tree, lineClassProp, at.from, at.to) ? null : table;
 }
 
 /** Tidies the table at the selection, in one step that Undo takes back alone. Says whether there was a table. */

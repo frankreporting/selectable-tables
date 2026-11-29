@@ -4110,14 +4110,14 @@
 					// lines it up as it was (BMT-144).
 					await restore(view, cellsText);
 					await openText(view, 'Tomato');
-					await realType(' with a long name');
+					await realType(' with a name much longer than its column');
 					const longLines = view.state.doc.toString().split('\n');
 					const longOver = longLines.filter((line, index) => line !== cellsText.split('\n')[index]);
-					const longAlone = longLines.length === cellsText.split('\n').length && longOver.length === 1 && longOver[0].includes('| Tomato with a long name |') && cellSteadyOk(cellSteady(view));
+					const longAlone = longLines.length === cellsText.split('\n').length && longOver.length === 1 && longOver[0].includes('| Tomato with a name much longer than its column |') && cellSteadyOk(cellSteady(view));
 					await key('Escape');
 					await key('Escape');
-					const reopened54 = await openText(view, 'Tomato with a long name');
-					for (let i = 0; i < ' with a long name'.length; i++) await key('Backspace');
+					const reopened54 = await openText(view, 'Tomato with a name much longer than its column');
+					for (let i = 0; i < ' with a name much longer than its column'.length; i++) await key('Backspace');
 					const shrunkBack = view.state.doc.toString() === cellsText;
 					check('Own 54: typing past a column\'s width changes only the cell\'s line, and Backspace to its old text, the cell opened again, leaves the table as it was', longAlone && reopened54 && shrunkBack && cellSteadyOk(cellSteady(view)), { longOver, reopened54, shrunkBack, line: lineOf(view, '| B1'), steady: cellSteady(view) });
 					await key('Escape');
@@ -4129,7 +4129,7 @@
 					{
 						await restore(view, cellsText);
 						await openText(view, 'Tomato');
-						await realType(' with a long name');
+						await realType(' with a name much longer than its column');
 						await key('Escape');
 						const tidyCommand = app.commands.commands['selectable-tables:tidy-table'];
 						const offeredTidy = (md) => tidyCommand?.editorCheckCallback?.(true, md.editor, md) === true;
@@ -4158,15 +4158,15 @@
 						const outside = offeredTidy(md);
 						caretIn(src, '| 1 | 2 |');
 						const inCode = offeredTidy(md);
-						caretIn(src, 'Tomato with a long name');
+						caretIn(src, 'Tomato with a name much longer than its column');
 						const inTable = offeredTidy(md);
 						const ragged = src.state.doc.toString();
 						runTidy(md);
 						await settle();
 						const trays = tableLines(src, '| Tray');
 						const caretKept = src.state.sliceDoc(src.state.selection.main.head - 2, src.state.selection.main.head + 4) === 'Tomato';
-						const otherLines = (text) => text.split('\n').filter((line) => !/^\| (Tray|-|A1|A2|B1|B2) /.test(line)).join('\n');
-						const tidyRight = trays.length === 6 && new Set(trays.map((line) => line.length)).size === 1 && trays[0].startsWith('| Tray | Seed                        | Notes') && trays[1].startsWith('| ---- | --------------------------- | ---') && trays[4].includes('| Tomato with a long name |') && otherLines(src.state.doc.toString()) === otherLines(ragged);
+						const otherLines = (text) => text.split('\n').filter((line) => !/^\| (Tray|-+|A1|A2|B1|B2) /.test(line)).join('\n');
+						const tidyRight = trays.length === 6 && new Set(trays.map((line) => line.length)).size === 1 && trays[0].startsWith('| Tray | Seed ') && /^\| ---- \| -{46} \| -/.test(trays[1]) && trays[4].includes('| Tomato with a name much longer than its column |') && trays[5].startsWith('| B2   | #seed/late ') && otherLines(src.state.doc.toString()) === otherLines(ragged);
 						src.focus();
 						await key('z', { meta: true });
 						const tidyUndone = src.state.doc.toString() === ragged;
@@ -4217,6 +4217,322 @@
 						await restore(view, bigText);
 						view = await open('Cell moves');
 					}
+					await key('Escape');
+					await restore(view, cellsText);
+
+					// Tab held runs along the rows and stops at the table's last cell, adding no row. With the setting Tab and Enter add a
+					// row on, its default (BMT-138), a fresh Tab there adds a row and opens its first cell, and a fresh Enter on that row
+					// adds another and opens the cell below. With it off, they do nothing, and the cell stays open.
+					const rowsTab = app.setting.pluginTabs.find((each) => each.id === 'selectable-tables');
+					const addsRowsWere = rowsTab?.getControlValue?.('addsRows');
+					if (rowsTab && addsRowsWere !== true) await rowsTab.setControlValue('addsRows', true);
+					await tableUnder(view, 'Tall table');
+					const tall = models(view).find((model) => view.state.doc.sliceString(model.from, model.from + 7) === '| Row |');
+					const tallLines = view.state.doc.lines;
+					const lastRow = tall.count;
+					const toLastCell = async () => {
+						await openText(view, '1');
+						for (let i = 0; i < lastRow * 3 + 6; i++) await key('Tab', { repeat: i > 0 });
+					};
+					const atEnd = async (name) => {
+						await key(name);
+						await sleep(300);
+						await frames(3);
+						return { at: where(view), lines: view.state.doc.lines };
+					};
+					await toLastCell();
+					const lastCell = `${lastRow},2`;
+					const heldStops = where(view)?.startsWith(lastCell) && view.state.doc.lines === tallLines;
+					const tabbed = await atEnd('Tab');
+					const entered = await atEnd('Enter');
+					check('Own 55: a held Tab runs along the rows and stops at the table\'s last cell, adding no row', heldStops, { at: where(view), lastCell, heldStops });
+					check('Own 55: with Tab and Enter add a row on, a fresh Tab there adds a row and opens its first cell, and Enter on it adds another and opens the cell below', tabbed.lines === tallLines + 1 && !!tabbed.at?.startsWith(`${lastRow + 1},0`) && entered.lines === tallLines + 2 && !!entered.at?.startsWith(`${lastRow + 2},0`), { tabbed, entered, tallLines, lastRow });
+					await key('Escape');
+					await key('Escape');
+					await restore(view, cellsText);
+					if (rowsTab) await rowsTab.setControlValue('addsRows', false);
+					await toLastCell();
+					const tabbedOff = await atEnd('Tab');
+					const enteredOff = await atEnd('Enter');
+					check('Own 55: with it off, a fresh Tab or Enter there does nothing: no row is added, and the cell stays open', !!rowsTab && tabbedOff.lines === tallLines && !!tabbedOff.at?.startsWith(lastCell) && enteredOff.lines === tallLines && !!enteredOff.at?.startsWith(lastCell), { tab: !!rowsTab, tabbedOff, enteredOff, tallLines });
+					if (rowsTab) await rowsTab.setControlValue('addsRows', addsRowsWere ?? true);
+					await key('Escape');
+					await key('Escape');
+					await restore(view, cellsText);
+
+					// Escape in two steps, Enter back in; clicking out.
+					await openText(view, 'Tomato');
+					await key('Escape');
+					const first = !oc(view) && outlined(view) === '3,1' && whole(view, models(view)[0]);
+					await key('Escape');
+					const second = !oc(view) && !outlined(view) && whole(view, models(view)[0]);
+					await key('Enter');
+					await key('Enter');
+					const reopened = where(view) === '3,1 6';
+					check('Own 56: Escape closes the cell and selects it, Escape again selects the table, and Enter, Enter opens the cell again with the caret at its end', first && second && reopened, { first, second, at: where(view) });
+					const lineBelow = Array.from(view.contentDOM.querySelectorAll('.cm-line')).find((line) => line.textContent.startsWith('A line of text below'));
+					const below = lineBelow.getBoundingClientRect();
+					await clickAt({ x: below.left + 40, y: below.top + below.height / 2 });
+					const out = !oc(view) && view.hasFocus && view.state.doc.lineAt(view.state.selection.main.head).text.startsWith('A line of text below');
+					await openText(view, 'Seed');
+					const top = view.scrollDOM.scrollTop;
+					const header = firstBox(models(view)[0]).querySelector('thead tr').getBoundingClientRect();
+					const strip = firstBox(models(view)[0]).getBoundingClientRect();
+					await clickAt({ x: strip.left + 4, y: header.top + header.height / 2 });
+					const besideOk = !oc(view) && whole(view, models(view)[0]) && firstBox(models(view)[0]).classList.contains('is-selected') && Math.abs(view.scrollDOM.scrollTop - top) <= 1;
+					check('Own 56: a click on the line below closes the cell with the caret there, and a click beside the cells selects the whole table, tinted, the note still', out && besideOk, { out, besideOk, moved: view.scrollDOM.scrollTop - top });
+					await key('Escape');
+
+					// Undo and redo: from the cell, the cell stays open; from the note, the cell is selected; Enter opens it.
+					await openText(view, 'Tomato');
+					await realType(' red');
+					await sleep(700);
+					await key('z', { meta: true });
+					const undoneInCell = where(view) === '3,1 6' && lineOf(view, '| B1').includes('| Tomato ');
+					await key('z', { meta: true, shift: true });
+					const redoneInCell = !!oc(view) && oc(view).view.state.doc.toString() === 'Tomato red';
+					await key('Escape');
+					await key('Escape');
+					await caretOnLine(view, belowSeed);
+					await key('z', { meta: true });
+					await sleep(100);
+					const undoneFromNote = !oc(view) && outlined(view) === '3,1' && lineOf(view, '| B1').includes('| Tomato ');
+					await key('Enter');
+					const openedAfter = where(view) === '3,1 6';
+					await key('z', { meta: true, shift: true });
+					const redoneAfter = oc(view)?.view.state.doc.toString() === 'Tomato red';
+					check('Own 57: Undo and Redo in a cell keep it open, Undo from the note selects the cell instead of opening it, and Enter then opens it', undoneInCell && redoneInCell && undoneFromNote && openedAfter && redoneAfter, { undoneInCell, redoneInCell, undoneFromNote, openedAfter, redoneAfter });
+					await key('Escape');
+					await key('Escape');
+					await restore(view, cellsText);
+
+					// Edits from elsewhere reach the open cell, its caret kept: another plugin's write, a second pane in Source
+					// mode, a write to the file on disk, and a rewrite of the whole table.
+					await openText(view, 'Tomato');
+					const tomatoLine = () => view.state.doc.line(view.state.doc.lineAt(seed.from).number + 4);
+					editor.replaceRange('X', { line: tomatoLine().number - 1, ch: 4 });
+					await settle();
+					const pluginWrite = where(view) === '3,1 6' && cellNamed(view, 'B1X') !== null && oc(view).view.hasFocus;
+					const file = app.workspace.activeLeaf.view.file;
+					const ownLeaf = app.workspace.activeLeaf;
+					const otherLeaf = app.workspace.getLeaf('split', 'vertical');
+					await otherLeaf.openFile(file, { state: { mode: 'source', source: true } });
+					await sleep(400);
+					const otherCm = otherLeaf.view.editor.cm;
+					const otherAt = otherCm.state.doc.toString().indexOf('Tomato') + 'Tomato'.length;
+					otherCm.dispatch({ changes: { from: otherAt, insert: 'es' }, userEvent: 'input.type' });
+					await sleep(300);
+					const fromPane = oc(view)?.view.state.doc.toString() === 'Tomatoes' && where(view) === '3,1 6';
+					otherLeaf.detach();
+					app.workspace.setActiveLeaf(ownLeaf, { focus: false });
+					await sleep(300);
+					await ownLeaf.view.save();
+					const onDisk = view.state.doc.toString().replace('Tomatoes', 'Tomatoes and beans');
+					await app.vault.modify(file, onDisk);
+					await sleep(800);
+					const fromDisk = oc(view)?.view.state.doc.toString() === 'Tomatoes and beans';
+					// The second pane took the keyboard: the cell takes it back, as a click in it would.
+					oc(view)?.view.focus();
+					await settle();
+					const rewritten = view.state.doc.sliceString(seed.from, models(view)[0].to).replace('Tomatoes and beans', 'Tomatillo');
+					view.dispatch({ changes: { from: models(view)[0].from, to: models(view)[0].to, insert: rewritten } });
+					await sleep(300);
+					const throughRewrite = where(view)?.startsWith('3,1') && oc(view)?.view.state.doc.toString() === 'Tomatillo' && oc(view).view.hasFocus;
+					const table = models(view)[0];
+					view.dispatch({ changes: { from: table.from, to: table.to, insert: view.state.doc.sliceString(table.from, view.state.doc.line(view.state.doc.lineAt(table.from).number + 2).to) } });
+					await sleep(300);
+					const goneCloses = !oc(view) && view.hasFocus;
+					check('Own 58: another plugin\'s write, a second pane in Source mode and a write to the file on disk reach the open cell, its caret kept, and a rewrite of the whole table keeps it open, while one that takes its row closes it with the note keeping the keys', pluginWrite && fromPane && fromDisk && throughRewrite && goneCloses, { pluginWrite, fromPane, fromDisk, throughRewrite, goneCloses });
+					await restore(view, cellsText);
+					await app.vault.modify(file, cellsText);
+					await sleep(500);
+
+					// A space typed at a cell's end is only padding to the note. A change from elsewhere then, the parser's on a long
+					// note (a transaction with no text), or another plugin's write to another line, keeps the caret after it.
+					await openText(view, 'Tomato');
+					await realType(' ');
+					view.dispatch({});
+					await settle();
+					const spaceKept = where(view) === '3,1 7';
+					await realType('x ');
+					editor.replaceRange('z', { line: view.state.doc.lineAt(seed.from).number - 5, ch: 0 });
+					await settle();
+					await realType('y');
+					const spacesText = oc(view)?.view.state.doc.toString();
+					const spacesLine = lineOf(view, '| Tomato');
+					check('Own 58: a space typed at a cell\'s end stays before the next letter through a change from elsewhere, with no text or on another line', spaceKept && spacesText === 'Tomato x y' && spacesLine?.includes('| Tomato x y ') && cellSteadyOk(cellSteady(view)), { spaceKept, spacesText, spacesLine, steady: cellSteady(view) });
+					await key('Escape');
+					await key('Escape');
+					await restore(view, cellsText);
+					await app.vault.modify(file, cellsText);
+					await sleep(500);
+
+					// An input method in a cell: a composition finishes, and an edit from elsewhere during it waits for its end.
+					await openText(view, 'Tomato');
+					await realCompose({ key: 'n', code: 'KeyN' }, ['n', 'に'], 'に');
+					const composed = oc(view)?.view.state.doc.toString() === 'Tomatoに';
+					const remote = view.state.update({}).constructor.remote;
+					const event = { key: 'k', code: 'KeyK', windowsVirtualKeyCode: 229 };
+					let waited = false;
+					try {
+						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
+						await cdp.sendCommand('Input.imeSetComposition', { text: 'k', selectionStart: 1, selectionEnd: 1 });
+						const b1 = view.state.doc.toString().indexOf('| B1') + 4;
+						view.dispatch({ changes: { from: b1, insert: 'Q' }, annotations: remote.of(true) });
+						await settle();
+						waited = oc(view)?.view.composing === true;
+					} finally {
+						await cdp.sendCommand('Input.insertText', { text: 'か' });
+						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+					}
+					await sleep(300);
+					const after = oc(view)?.texts();
+					const composeOk = composed && waited && after?.cell === 'Tomatoにか' && after.note === after.cell && !oc(view).view.composing && lineOf(view, '| B1Q') !== null;
+					await key('Escape');
+					await key('Escape');
+					await restore(view, cellsText);
+					view = await open('Table 50 by 8');
+					// The note may open at its top, where its table is past the drawn range.
+					if (models(view)[0]) view.dispatch({ effects: view.constructor.scrollIntoView(models(view)[0].from, { y: 'start' }) });
+					await sleep(400);
+					const drawsAfter = ownBoxes(view).length > 0;
+					check('Own 59: a composition in a cell finishes, an edit from elsewhere during it comes in after it ends, and tables still draw afterwards', composeOk && drawsAfter, { composed, waited, after, drawsAfter });
+
+					// With a cell open, scroll 20,000 px away and type: the letter goes in the cell, and the note comes back to it.
+					view = await open('Table 2000 by 12');
+					const bigText = view.state.doc.toString();
+					await openText(view, 'Row 5');
+					view.scrollDOM.scrollTop += 20000;
+					await sleep(500);
+					const keptAway = !!oc(view)?.view.dom.isConnected && oc(view).view.hasFocus;
+					await realType('q');
+					await sleep(300);
+					const cellRect = oc(view)?.view.dom.getBoundingClientRect();
+					const pane = view.scrollDOM.getBoundingClientRect();
+					const back = !!cellRect && cellRect.bottom > pane.top && cellRect.top < pane.bottom;
+					// Past row 100, the cell's block moves into the box CodeMirror makes anew as the first block drawn changes: the
+					// cell keeps the keyboard.
+					await key('Escape');
+					await key('Escape');
+					await openText(view, 'Row 150');
+					for (const dy of [-6000, 3000, 3000]) {
+						view.scrollDOM.scrollTop += dy;
+						await sleep(300);
+					}
+					await realType('k');
+					await sleep(300);
+					const farKept = oc(view)?.view.state.doc.toString() === 'Row 150k';
+					check('Own 60: a cell open past row 100 keeps the keyboard as the note scrolls up past the table\'s start and back', farKept, { text: oc(view)?.view.state.doc.toString(), active: document.activeElement?.className });
+					await key('z', { meta: true });
+					await restore(view, bigText);
+					await openText(view, 'Row 5');
+					view.scrollDOM.scrollTop += 20000;
+					await sleep(500);
+					await realType('q');
+					await sleep(300);
+					check('Own 60: an open cell stays in the page while the note scrolls 20,000 px away, a letter typed goes in it, and the note comes back to it', keptAway && back && oc(view)?.view.state.doc.toString() === 'Row 5q' && lineOf(view, '| Row 5q') !== null && cellSteadyOk(cellSteady(view)), { keptAway, back, text: oc(view)?.view.state.doc.toString(), steady: cellSteady(view) });
+					await key('Escape');
+					await key('Escape');
+					await restore(view, bigText);
+
+					// Switching notes, or turning the switch off, closes the cell, and nothing typed is lost.
+					view = await open('Cell moves');
+					await openText(view, 'Tomato');
+					await realType('w');
+					view = await open('Watering schedule');
+					view = await open('Cell moves');
+					const switched = !oc(view) && lineOf(view, '| Tomatow') !== null;
+					await openText(view, 'Tomatow');
+					preview.use(false);
+					await sleep(500);
+					const offCloses = obsidianBoxes(view).length > 0 && !view.contentDOM.querySelector('.selectable-tables-own');
+					preview.use(true);
+					await sleep(500);
+					view = await open('Cell moves');
+					check('Own 61: switching notes closes the cell and keeps what was typed, and turning the switch off closes it, the tables Obsidian\'s again', switched && offCloses, { switched, offCloses });
+					await restore(view, cellsText);
+
+					// The plain editor: forced, cells open in it, write, undo and close, and Toggle checkbox leaves the row alone.
+					preview.forcePlain(true);
+					await openText(view, 'Tomato');
+					const plain = oc(view);
+					await realType(' **b**');
+					const plainShown = plain?.view.contentDOM.textContent;
+					const plainAnswer = editor.inTableCell === true;
+					const plainBefore = view.state.doc.toString();
+					app.commands.executeCommandById('editor:toggle-checklist-status');
+					await settle();
+					const plainQuiet = view.state.doc.toString() === plainBefore;
+					await key('Escape');
+					const drawnBold = !!cellNamed(view, 'Tomato b')?.querySelector('strong');
+					await key('Enter');
+					await key('z', { meta: true });
+					const plainUndo = lineOf(view, '| B1').includes('| Tomato ');
+					await key('Escape');
+					await key('Escape');
+					preview.forcePlain(false);
+					check('Own 62: forced, cells open in the plain editor, its Markdown shown as text, written to the note, drawn once it closes, with Toggle checkbox leaving the row alone and Undo working', plain && !plain.editor.borrowed && plainShown === 'Tomato **b**' && plainAnswer && plainQuiet && drawnBold && plainUndo, { borrowed: plain?.editor.borrowed, plainShown, plainAnswer, plainQuiet, drawnBold, plainUndo });
+					await restore(view, cellsText);
+					// The plain editor has the same keys: they stay in its text, and with Tab and Enter add a row off, Enter and Tab stop
+					// at the table's end (STA-9). The setting's on side is the same code, which Own 55 checks.
+					const plainRowsTab = app.setting.pluginTabs.find((each) => each.id === 'selectable-tables');
+					const plainRowsWere = plainRowsTab?.getControlValue?.('addsRows');
+					await plainRowsTab?.setControlValue('addsRows', false);
+					preview.forcePlain(true);
+					await openText(view, 'Tomato');
+					const plainKeys = [where(view)];
+					for (const [name, mods] of [['ArrowRight'], ['ArrowUp'], ['ArrowLeft'], ['PageDown'], ['PageUp'], ['ArrowDown', { meta: true }], ['Tab'], ['Enter'], ['Enter'], ['Tab']]) {
+						await key(name, mods);
+						plainKeys.push(where(view));
+					}
+					const plainStays = !oc(view)?.editor.borrowed && plainKeys.join(' | ') === '3,1 6 | 3,1 6 | 3,1 0 | 3,1 0 | 3,1 6 | 3,1 0 | 3,1 6 | 3,2 0-5 | 4,2 0-11 | 4,2 0-11 | 4,2 0-11' && view.state.doc.toString() === cellsText;
+					await key('Escape');
+					await key('Escape');
+					preview.forcePlain(false);
+					await plainRowsTab?.setControlValue('addsRows', plainRowsWere ?? true);
+					check('Own 62: in the plain editor too, the arrows and Page Up and Down stay in the cell\'s text, and with Tab and Enter add a row off, Enter and Tab stop at the table\'s end', plainStays, plainKeys.join(' | '));
+					await restore(view, cellsText);
+					// Each private piece the borrowed editor needs, taken away in turn, is named.
+					const ownerNow = app.workspace.activeLeaf.view;
+					const suggest = app.workspace.editorSuggest;
+					suggest.isShowingSuggestion = undefined;
+					const noSuggest = preview.missingPiece(view);
+					delete suggest.isShowingSuggestion;
+					const pieces = {
+						all: preview.missingPiece(view),
+						base: preview.missingPieceOf({ editMode: {}, editor: ownerNow.editor }),
+						tableCell: preview.missingPieceOf({ editMode: Object.assign(Object.create(ownerNow.editMode), { editor: {} }), editor: ownerNow.editor }),
+						suggest: noSuggest,
+					};
+					check('Own 62: the borrowed editor finds every private piece it needs, and names each one taken away', pieces.all === null && pieces.base === 'the base Markdown editor class' && pieces.tableCell === "the editor's inTableCell" && pieces.suggest === 'editorSuggest.isShowingSuggestion', pieces);
+
+					// The right-click menu in an open cell is Obsidian's editor menu, drawn by Obsidian for the check.
+					const config = app.vault.config;
+					const hadNative = Object.hasOwn(config, 'nativeMenus');
+					const nativeBefore = config.nativeMenus;
+					let menuItems = [];
+					try {
+						config.nativeMenus = false;
+						app.updateUseNativeMenu();
+						await openText(view, 'Tomato');
+						const r = oc(view).view.contentDOM.getBoundingClientRect();
+						const point = { x: r.left + 8, y: r.top + r.height / 2, button: 'right', clickCount: 1 };
+						await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mousePressed' });
+						await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' });
+						await sleep(500);
+						const menu = Array.from(document.querySelectorAll('.menu')).pop();
+						menuItems = Array.from(menu?.querySelectorAll('.menu-item-title') ?? []).map((item) => item.textContent);
+						menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+						await sleep(200);
+					} finally {
+						if (hadNative) config.nativeMenus = nativeBefore;
+						else delete config.nativeMenus;
+						app.updateUseNativeMenu();
+					}
+					check('Own 63: a right-click in an open cell shows Obsidian\'s editor menu, and the cell stays open', menuItems.includes('Paste') && !!oc(view), { menuItems, open: !!oc(view) });
+					await key('Escape');
+					await key('Escape');
+					await restore(view, cellsText);
 
 					// Three seeded runs of 200 random steps each: typing, line breaks, pipes, emptying a cell, Undo, Redo, Tab,
 					// Enter, Escape, Bold, clicks, scrolling away and edits from elsewhere.

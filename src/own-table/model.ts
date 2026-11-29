@@ -788,7 +788,17 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (tr) return;
 		// The columns kept their widths while the cell was open: they fit their text again now, once (BMT-162).
 		const fitted = !!wasRow && !!this.metrics && !this.stale && this.refit();
-		if (fitted) this.pins.measure();
+		// Tab and Enter open the next cell right after: it's shown again once the frozen columns have their new widths, or
+		// it would sit where they were, partly under them.
+		if (fitted) {
+			this.pins.afterPlacing(() =>
+				// After this measure's writes: the next cell's own showing, read before the frozen columns were placed, ends in them.
+				queueMicrotask(() => {
+					const open = this.rowOfOpen();
+					if (open !== null) this.showCell({ row: open, column: this.openColumn });
+				}),
+			);
+		}
 		if (was === null) {
 			if (!fitted) return;
 			this.todo = true;

@@ -22,7 +22,7 @@ import { Swipes, wheelStep } from './sideways';
 import { linesOf } from './shape';
 import { lineClassProp, treeRows } from './tree-rows';
 import { FIND_CLASS, FLASH_CLASS, type Match } from './matches';
-import { type CellSetup, OpenCell } from './open-cell';
+import { type CellSetup, holdFor, OpenCell } from './open-cell';
 import { forcePlain, missingPiece, plainBecause, resetFallback } from './cell-editor';
 
 /**
@@ -181,7 +181,7 @@ function retire(models: Iterable<Model>): void {
 
 /** The tables field, the editor plugin and the rest, for one copy of the plugin. */
 export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, 'app'>) {
-	const setup: CellSetup = { app, ...cells };
+	const setup: CellSetup = { app, ...cells, draws: (note, model) => !!note.state.field(tables, false)?.models.includes(model) };
 	const open = (model: Model, cell: Cell, at: Click | 'replace' | null, focus = true) => OpenCell.open(setup, model, cell, at ?? 'end', focus) !== null;
 	const select = (model: Model) => {
 		const view = model.view;
@@ -496,6 +496,16 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			lookChanged();
 			for (const editor of editors) editor.resize(editor.view, true);
 		},
+		/**
+		 * Typing held in an open cell is written to its note (BMT-163): before the plugin's table is turned off or the
+		 * plugin unloads, which take the cell away inside an update of the note's editor, where nothing can be written.
+		 */
+		writeHeld() {
+			for (const editor of editors) {
+				const cell = openCells.get(editor.view);
+				if (cell instanceof OpenCell) cell.flush();
+			}
+		},
 		/** The setting *Freeze tables* changed: every table reads its freeze again, and pins what it now freezes (BMT-140). */
 		freezeChanged() {
 			for (const editor of editors) for (const model of editor.view.state.field(tables, false)?.models ?? []) model.refresh();
@@ -510,6 +520,8 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			},
 			/** The note's open cell, its editor, and why cells open in the plain editor, if they do. */
 			openCell: (view: EditorView) => openCells.get(view) ?? null,
+			/** The pause that writes a cell's held typing, in ms, for cells opened from now on: 0 writes every change at once, and no number puts the default back. */
+			holdFor,
 			plainBecause,
 			forcePlain,
 			resetFallback,

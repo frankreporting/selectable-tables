@@ -28,16 +28,7 @@ export interface Drawing {
 	widgets?: Span[];
 	/** Obsidian's parser hasn't reached the tables, so they're still lines of text. */
 	undrawn?: boolean;
-	/** The plugin draws the tables itself, with its own rules for the keys beside them. */
-	own?: boolean;
 }
-
-/**
- * How every test's tables are drawn: whole, each one block, as Obsidian draws them, or split into a block at every
- * row, as the plugin's own table draws a large one in blocks. Split, the keys read the plugin's list of whole tables,
- * and CodeMirror's blocks only for the lines beside them, so they must give the same answers.
- */
-export const drawn = { split: false };
 
 /**
  * Finds tables the way Obsidian's parser does: a row with a pipe after a blank line, a heading, the
@@ -61,25 +52,11 @@ export function tablesIn(doc: Text): Span[] {
 	return tables;
 }
 
+/** The layout the keys read: the plugin's list of whole tables, and CodeMirror's blocks for the lines beside them. */
 export function layoutOf(state: EditorState, drawing: Drawing = {}): Layout {
 	const tables = drawing.undrawn ? [] : tablesIn(state.doc);
 	const hidden: Span[] = [...(drawing.widgets ?? [])];
 	const fmEnd = frontmatterEnd(state.doc);
 	if (drawing.properties && fmEnd >= 0) hidden.push({ from: 0, to: fmEnd });
-	const within = (spans: Span[], pos: number) => spans.find((span) => span.from <= pos && pos <= span.to) ?? null;
-	if (!drawn.split && !drawing.own) {
-		return {
-			tableAt: (pos) => within(tables, pos),
-			isTextLine: (pos) => !within(tables, pos) && !within(hidden, pos),
-		};
-	}
-	// CodeMirror's blocks: the header and the delimiter, then a block for each row.
-	const blocks = tables.flatMap(({ from, to }) => {
-		const first = state.doc.lineAt(from).number;
-		const last = state.doc.lineAt(to).number;
-		const parts = [{ from, to: state.doc.line(Math.min(first + 1, last)).to }];
-		for (let n = first + 2; n <= last; n++) parts.push({ from: state.doc.line(n).from, to: state.doc.line(n).to });
-		return parts;
-	});
-	return { ...spansLayout(tables, { isTextLine: (pos) => !within(blocks, pos) && !within(hidden, pos) }), ownTables: drawing.own === true };
+	return spansLayout(tables, { isTextLine: (pos) => !hidden.some((span) => span.from <= pos && pos <= span.to) });
 }

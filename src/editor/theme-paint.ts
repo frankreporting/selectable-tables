@@ -3,7 +3,7 @@
  * them, so each is painted with what shows there unfrozen: its own color, over its row's, its header's or
  * body's, the table's, the widget's and the note's. This reads those from the page, so it follows whatever
  * a theme does, with no list of themes. It only reads: styles.css paints frozen cells over the theme's own
- * colors, so freeze.ts reads a table before marking it. It also reads what shows at the cells' corners, for
+ * colors, so pins.ts reads a table before anything pins. It also reads what shows at the cells' corners, for
  * the pinned rows to lay under their cells, since a theme can round them. And it reads how body rows look, for the
  * plugin's empty rows (`readRowLook`).
  */

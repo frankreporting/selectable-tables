@@ -73,6 +73,8 @@ With Vim mode on, Vim's own keys come first in normal mode.
 
 Obsidian's own table controls work as before: the right-click menus for a cell and a range of cells, the drag handles, the **+** buttons and the table commands.
 
+Typing in a cell changes only that cell's line in the note, so typing stays quick in a long table. In Source mode, a line whose text has outgrown its column runs past the others. To line a table's text up again, put the caret in it in Source mode and run **Tidy table** from the command palette (Cmd+P): it pads every column to its longest text, as Obsidian writes a table, and one Undo takes it back. Adding, moving, deleting or sorting rows and columns lines the table up too.
+
 A link in a cell shows its preview on hover only with Cmd held, as a link in the note's text does, or as **Settings › Page preview › Editing view** says.
 
 ## Freeze rows and columns

@@ -148,7 +148,11 @@ function written(shape: Shape): string[] {
  * ignores them too and rewrites that line whole.
  */
 export function writtenByObsidian(doc: Text, table: Span): boolean {
-	const lines = linesOf(doc, table);
+	return linesWrittenByObsidian(linesOf(doc, table));
+}
+
+/** The same, for a table's lines. */
+export function linesWrittenByObsidian(lines: string[]): boolean {
 	const shape = shapeOf(lines);
 	return shape !== null && written(shape).every((line, index) => index === 1 || line === lines[index]);
 }

@@ -4092,20 +4092,131 @@
 					check('Own 53: the cell Tab leaves in the same row is drawn with what was typed in it', leftDrawn, { leftDrawn, at: where(view) });
 					await restore(view, cellsText);
 
-					// Shift+Enter makes a line break, written <br>; a pipe is written \|; a dead key finishes. A table Obsidian
-					// wrote stays written that way, its rows as long as each other.
+					// Shift+Enter makes a line break, written <br>; a pipe is written \|; a dead key finishes. The text outgrows its
+					// column, and only its own line changes (BMT-144): Obsidian's cell would pad the column again on every row.
 					await openText(view, 'a | b');
 					await realType(' c | d');
 					await key('Enter', { shift: true });
 					await realType('e');
 					await realCompose({ key: 'Dead', code: 'KeyE', altKey: true }, ['´'], 'é');
 					const typedLine = lineOf(view, '| B1');
-					const seedNow = models(view)[0];
-					const seedLines = [];
-					for (let n = view.state.doc.lineAt(seedNow.from).number; n <= view.state.doc.lineAt(seedNow.to).number; n++) seedLines.push(view.state.doc.line(n).text.length);
-					check('Own 54: a pipe, a line break and a dead key typed in a cell are written as Obsidian\'s cell writes them, the column padded again in every row', typedLine?.includes('| a \\| b c \\| d<br>eé |') && new Set(seedLines).size === 1 && !oc(view)?.view.composing && cellSteadyOk(cellSteady(view)), { typedLine, seedLines: [...new Set(seedLines)], steady: cellSteady(view) });
+					const typedLines = view.state.doc.toString().split('\n');
+					const typedOver = typedLines.filter((line, index) => line !== cellsText.split('\n')[index]);
+					check('Own 54: a pipe, a line break and a dead key typed in a cell are written as Obsidian\'s cell writes them, and the text outgrowing its column changes only its own line', typedLine?.includes('| a \\| b c \\| d<br>eé |') && typedLines.length === cellsText.split('\n').length && typedOver.length === 1 && typedOver[0] === typedLine && !oc(view)?.view.composing && cellSteadyOk(cellSteady(view)), { typedLine, typedOver, steady: cellSteady(view) });
 					await key('z', { meta: true });
 					await key('Escape');
+
+					// Typing past a column's width changes only the cell's line, and with the cell opened again, shortening the text
+					// lines it up as it was (BMT-144).
+					await restore(view, cellsText);
+					await openText(view, 'Tomato');
+					await realType(' with a name much longer than its column');
+					const longLines = view.state.doc.toString().split('\n');
+					const longOver = longLines.filter((line, index) => line !== cellsText.split('\n')[index]);
+					const longAlone = longLines.length === cellsText.split('\n').length && longOver.length === 1 && longOver[0].includes('| Tomato with a name much longer than its column |') && cellSteadyOk(cellSteady(view));
+					await key('Escape');
+					await key('Escape');
+					const reopened54 = await openText(view, 'Tomato with a name much longer than its column');
+					for (let i = 0; i < ' with a name much longer than its column'.length; i++) await key('Backspace');
+					const shrunkBack = view.state.doc.toString() === cellsText;
+					check('Own 54: typing past a column\'s width changes only the cell\'s line, and Backspace to its old text, the cell opened again, leaves the table as it was', longAlone && reopened54 && shrunkBack && cellSteadyOk(cellSteady(view)), { longOver, reopened54, shrunkBack, line: lineOf(view, '| B1'), steady: cellSteady(view) });
+					await key('Escape');
+					await key('Escape');
+
+					// Tidy table (BMT-144): in Source mode, with the caret in a table, it writes the table as Obsidian does, every
+					// column as wide as its longest text and two spaces, in one step Undo takes back. It isn't offered in Live
+					// Preview, outside a table, or in table-like text in a code block.
+					{
+						await restore(view, cellsText);
+						await openText(view, 'Tomato');
+						await realType(' with a name much longer than its column');
+						await key('Escape');
+						const tidyCommand = app.commands.commands['selectable-tables:tidy-table'];
+						const offeredTidy = (md) => tidyCommand?.editorCheckCallback?.(true, md.editor, md) === true;
+						const runTidy = (md) => tidyCommand.editorCheckCallback(false, md.editor, md);
+						const toSource = async (source) => {
+							const md = app.workspace.activeLeaf.view;
+							await md.setState({ ...md.getState(), mode: 'source', source }, { history: false });
+							await sleep(500);
+							return md;
+						};
+						const caretIn = (cm, text, offset = 2) => cm.dispatch({ selection: { anchor: cm.state.doc.toString().indexOf(text) + offset } });
+						const tableLines = (cm, start) => {
+							const lines = cm.state.doc.toString().split('\n');
+							const first = lines.findIndex((line) => line.startsWith(start));
+							let last = first;
+							while (last + 1 < lines.length && lines[last + 1].includes('|')) last++;
+							return lines.slice(first, last + 1);
+						};
+						let md = app.workspace.activeLeaf.view;
+						const inLivePreview = offeredTidy(md);
+						md = await toSource(true);
+						let src = md.editor.cm;
+						src.dispatch({ changes: { from: src.state.doc.length, insert: '\n\n```\n| a | b |\n| - | - |\n| 1 | 2 |\n```\n' } });
+						await sleep(500);
+						caretIn(src, 'A line of text below the table');
+						const outside = offeredTidy(md);
+						caretIn(src, '| 1 | 2 |');
+						const inCode = offeredTidy(md);
+						caretIn(src, 'Tomato with a name much longer than its column');
+						const inTable = offeredTidy(md);
+						const ragged = src.state.doc.toString();
+						runTidy(md);
+						await settle();
+						const trays = tableLines(src, '| Tray');
+						const caretKept = src.state.sliceDoc(src.state.selection.main.head - 2, src.state.selection.main.head + 4) === 'Tomato';
+						const otherLines = (text) => text.split('\n').filter((line) => !/^\| (Tray|-+|A1|A2|B1|B2) /.test(line)).join('\n');
+						const tidyRight = trays.length === 6 && new Set(trays.map((line) => line.length)).size === 1 && trays[0].startsWith('| Tray | Seed ') && /^\| ---- \| -{46} \| -/.test(trays[1]) && trays[4].includes('| Tomato with a name much longer than its column |') && trays[5].startsWith('| B2   | #seed/late ') && otherLines(src.state.doc.toString()) === otherLines(ragged);
+						src.focus();
+						await key('z', { meta: true });
+						const tidyUndone = src.state.doc.toString() === ragged;
+						check('Own 54: Tidy table, in Source mode, pads every column to its longest text and two spaces, the delimiter\'s dashes too, with the caret kept in its text, and one Undo takes it back', inTable && tidyRight && caretKept && tidyUndone, { inTable, tidyRight, caretKept, tidyUndone, trays });
+						check('Own 54: Tidy table isn\'t offered in Live Preview, outside a table, or in table-like text in a code block', !!tidyCommand && !inLivePreview && !outside && !inCode, { command: !!tidyCommand, inLivePreview, outside, inCode });
+						await toSource(false);
+						await restore(view, cellsText);
+
+						// A table spaced by hand, its centered column kept, and a tidy table left as it is.
+						view = await open('Table controls');
+						const controlsText = view.state.doc.toString();
+						md = await toSource(true);
+						src = md.editor.cm;
+						caretIn(src, '|Hoe|');
+						runTidy(md);
+						await settle();
+						const hand = tableLines(src, '| Tool');
+						const handRight = hand.join('\n') === ['| Tool | Shed  |', '| ---- | :---: |', '| Rake | North |', '| Hoe  | South |'].join('\n');
+						const tidyText = src.state.doc.toString();
+						runTidy(md);
+						await settle();
+						const tidyStays = src.state.doc.toString() === tidyText;
+						check('Own 54: Tidy table lines up a table spaced by hand, its centered column still centered, and leaves a tidy table as it is', handRight && tidyStays, { hand, tidyStays });
+						await toSource(false);
+						await restore(view, controlsText);
+
+						// A 2,000-row table with one long cell near its end: under a second, and Undo takes it back.
+						view = await open('Table 2000 by 12');
+						const bigText = view.state.doc.toString();
+						md = await toSource(true);
+						src = md.editor.cm;
+						const rowAt = src.state.doc.toString().indexOf('| Row 1990 ');
+						src.dispatch({ changes: { from: rowAt + '| Row 1990'.length, insert: ' with a sentence typed well past the width of its column' }, selection: { anchor: rowAt + 4 }, scrollIntoView: true });
+						await sleep(800);
+						const bigRagged = src.state.doc.toString();
+						const bigOffered = offeredTidy(md);
+						const tidyStart = performance.now();
+						runTidy(md);
+						await frames(2);
+						const tidyMs = Math.round(performance.now() - tidyStart);
+						const bigLines = tableLines(src, '| Name ').map((line) => line.length);
+						const bigRight = bigLines.length > 1990 && new Set(bigLines).size === 1 && src.state.doc.toString() !== bigRagged;
+						src.focus();
+						await key('z', { meta: true });
+						const bigUndone = src.state.doc.toString() === bigRagged;
+						check('Own 54: Tidy table lines up Table 2000 by 12 around one long cell near its end within a second, and one Undo takes it back', bigOffered && bigRight && bigUndone && tidyMs < 1000, { bigOffered, bigRight, bigUndone, tidyMs, lines: bigLines.length });
+						await toSource(false);
+						await restore(view, bigText);
+						view = await open('Cell moves');
+					}
 					await key('Escape');
 					await restore(view, cellsText);
 

@@ -1,15 +1,14 @@
 import { EditorSelection, EditorState, Extension, Prec, SelectionRange, Transaction, TransactionSpec } from '@codemirror/state';
 import { EditorView, KeyBinding, keymap, ViewPlugin } from '@codemirror/view';
-import { type Editor, editorEditorField, editorInfoField, editorLivePreviewField, Notice, Platform } from 'obsidian';
-import { cellFollowsCaret, cellSelected, cellSelection, TABLE_CLASS } from './cells';
-import { Action, arrow, backspace, blankLinesAbove, caretInTable, clearCells, Context, copied, deleteForward, Direction, enter, escape, Landing, landing, noCells, noteEnd, opensCell, option, page, rowEnd, selectedTable, shifted, shiftedRowEnd, stay, stopsEdit, tab, typeBelow, typeOn, typesText, writesCell, composes } from './decide';
-import { frozenTables } from './freeze';
-import { inOwnCell, openCells, type OwnCell, ownSpans, ownTables, viewLayout } from './layout';
+import { type Editor, editorEditorField, editorInfoField, editorLivePreviewField, Platform } from 'obsidian';
+import { cellSelected, cellSelection, TABLE_CLASS } from './cells';
+import { Action, arrow, backspace, blankLinesAbove, caretInTable, clearCells, Context, copied, deleteForward, Direction, enter, escape, Landing, landing, noCells, noteEnd, option, page, rowEnd, selectedTable, shifted, shiftedRowEnd, stay, stopsEdit, tab, typeBelow, typeOn, typesText, writesCell, composes } from './decide';
+import { openCells, type OwnCell, ownSpans, ownTables, viewLayout } from './layout';
 import type { Cell, Span } from './table-text';
 
 /** On the editor while a table is selected; styles.css hides the caret then, as Obsidian does for images. */
 export const SELECTED_CLASS = 'selectable-tables-selected';
-/** On every editor while the plugin is on; styles.css scopes what it changes in Obsidian's tables to it. */
+/** On every editor while the plugin is on; styles.css scopes what it changes in tables to it. */
 const ACTIVE_CLASS = 'selectable-tables';
 /** On the scroller while Vim is driving: in its normal and visual modes, and off in insert mode. */
 const VIM_CLASS = 'cm-vimMode';
@@ -17,7 +16,7 @@ const VIM_CLASS = 'cm-vimMode';
 /** Where Ctrl+Option types nothing, so Ctrl+Alt isn't AltGr; and where Cmd, not Ctrl, goes with Shift to the table's edge. */
 const APPLE = Platform.isMacOS || Platform.isIosApp;
 
-/** The editor Obsidian opens inside a table cell. */
+/** The table around a cell's editor: an open cell of the plugin's table, or of Obsidian's where Obsidian draws its own. */
 function cellWidget(view: EditorView): HTMLElement | null {
 	return view.dom.parentElement?.closest<HTMLElement>(`.${TABLE_CLASS}`) ?? null;
 }
@@ -39,7 +38,7 @@ function context(view: EditorView): Context {
 		state: view.state,
 		layout,
 		cells: view.plugin(cellSelection) ?? noCells,
-		stops: layout.ownTables === true && !keyRepeat && !vimDriving(view),
+		stops: !keyRepeat && !vimDriving(view),
 		leavesLine(forward) {
 			const range = view.state.selection.main;
 			const line = view.state.doc.lineAt(range.head);
@@ -103,8 +102,8 @@ function selecting(table: Span, fromAbove: boolean, goal?: number): TransactionS
 }
 
 /**
- * What Backspace, Delete, Cut and Paste do to a selected cell or a range of cells of the plugin's own table, set by
- * tables.ts (src/own-table/table-commands.ts).
+ * What Backspace, Delete, Cut and Paste do to a selected cell or a range of cells, set by tables.ts
+ * (src/own-table/table-commands.ts).
  */
 export interface CellEdits {
 	/** Empties the selected cell or the range's cells, or deletes the range's rows or columns: Delete is `forward`. */
@@ -151,18 +150,12 @@ function run(view: EditorView, action: Action | null): boolean {
 			return true;
 		case 'cell':
 			view.plugin(cellSelection)?.select(action.cell, action.toward);
-			if (action.toward) view.plugin(frozenTables)?.backToStart(action.toward);
 			return true;
 		case 'range':
 			view.plugin(cellSelection)?.selectRange(action.anchor, action.cell, action.toward);
 			return true;
 		case 'table':
 			view.plugin(cellSelection)?.climb();
-			return true;
-		case 'open':
-			view.plugin(cellSelection)?.opening();
-			// Obsidian scrolls the cell into view as it opens. Scrolling to a caret in a tall table wouldn't.
-			view.dispatch({ selection: EditorSelection.cursor(action.pos), userEvent: 'select', annotations: opensCell.of(true) });
 			return true;
 		case 'edit': {
 			const table = selectedTable(view.state, viewLayout(view));
@@ -177,10 +170,6 @@ function run(view: EditorView, action: Action | null): boolean {
 			return true;
 		case 'replace':
 			return typeOver(view, action.cell) !== null;
-		case 'refuse':
-			view.plugin(cellSelection)?.refuse();
-			new Notice('This table can\'t open from the keyboard. Click a cell to edit it.');
-			return true;
 		case 'below':
 			// The cell goes first, so the edit guard sees a selected table. The edit has no user event, which
 			// the guard lets through where the table ends the note and the line breaks go right after it.
@@ -193,10 +182,10 @@ function run(view: EditorView, action: Action | null): boolean {
 }
 
 /**
- * Typing on a selected cell of the plugin's own table: the cell opens emptied, as a spreadsheet's does, and its editor takes
+ * Typing on a selected cell: the cell opens emptied, as a spreadsheet's does, and its editor takes
  * the keyboard right away, inside the key's own event, so the browser types the key in the cell (`now`). A cell whose row
  * isn't in the page opens once it's drawn (`later`), and the key is lost. With `focus` false, the editor takes the keyboard
- * later (`handOver`), and the key is lost too. Null where it isn't the plugin's table after all.
+ * later (`handOver`), and the key is lost too. Null with no table selected after all.
  */
 function typeOver(view: EditorView, cell: Cell, focus = true): 'now' | 'later' | null {
 	const table = selectedTable(view.state, viewLayout(view));
@@ -277,43 +266,16 @@ export function wholeTable({ from, to }: Span, fromAbove: boolean, goal?: number
 /**
  * Escape in a cell closes it and selects that cell, the way Escape in an image's link selects the image.
  * A table whose cell Enter opened keeps the side it was selected from. Gives the note's editor, or null
- * when this isn't a cell's editor.
+ * when this isn't the editor of an open cell of the plugin's table.
  */
 export function escapeCell(view: EditorView): EditorView | null {
 	const own = openCells.get(view);
-	if (own && own.view === view) return escapeOwnCell(own);
-	const widget = cellWidget(view);
-	const outer = widget?.parentElement?.closest<HTMLElement>('.cm-editor');
-	const main = outer ? EditorView.findFromDOM(outer) : null;
-	if (!widget || !main || main.state.field(editorLivePreviewField, false) !== true) return null;
-	const table = viewLayout(main).tableAt(main.posAtDOM(widget));
-	if (!table) return null;
-	const cell = view.dom.closest<HTMLTableCellElement>('td, th');
-	const row = cell?.closest<HTMLTableRowElement>('tr');
-	const cells = main.plugin(cellSelection);
-	const fromAbove = cells?.fromAbove(table) ?? false;
-	// A range dragged across cells goes only when the selection leaves the table, so it leaves first.
-	if (widget.classList.contains('has-selection')) {
-		const beside = table.from > 0 ? table.from - 1 : table.to < main.state.doc.length ? table.to + 1 : null;
-		if (beside !== null) main.dispatch({ selection: EditorSelection.cursor(beside), userEvent: 'select' });
-	}
-	main.dispatch({ selection: wholeTable(table, fromAbove), userEvent: 'select' });
-	// Obsidian closes the cell when its note's editor takes the focus back. If anything in that moves
-	// the table's end, the whole table is selected again from what's there now.
-	main.focus();
-	const now = viewLayout(main).tableAt(main.state.selection.main.from);
-	if (!now) return main;
-	if (main.state.selection.main.from !== now.from || main.state.selection.main.to !== now.to) {
-		main.dispatch({ selection: wholeTable(now, fromAbove), userEvent: 'select' });
-	}
-	if (cell && row) cells?.select({ row: row.rowIndex, column: cell.cellIndex });
-	return main;
+	return own && own.view === view ? escapeOwnCell(own) : null;
 }
 
 /**
- * The same for an open cell of the plugin's own table: it closes, and the cell is selected, with its table selected
- * whole from the side it was selected from. The note takes the keyboard first, or CodeMirror would read the browser's
- * old selection back right after.
+ * The cell closes, and is selected, with its table selected whole from the side it was selected from. The note takes
+ * the keyboard first, or CodeMirror would read the browser's old selection back right after.
  */
 function escapeOwnCell(own: OwnCell): EditorView {
 	const main = own.note;
@@ -345,23 +307,14 @@ function jumpKey(keys: Keys, jump: Jump, shift: Jump): KeyBinding {
 }
 
 /**
- * The same, for a key that also jumps out of an open cell of Obsidian's table. Obsidian binds these in a
- * cell's editor as plain keys that hand over to the note, and this runs first. It's Escape and the jump
- * in one press, which leaves a cell selected: opening the next one takes a caret, and a caret right after
- * a cell is trimmed is what can eat a table's pipes, so Enter opens it, through Enter's check. An open
- * cell of the plugin's own table keeps these keys in its text, with its own bindings, so this stands aside there.
+ * The same, for a big jump up or down the note. Left to Obsidian, the check on key moves reads which way it went, for a
+ * table the parser hasn't reached. An open cell keeps these keys in its text, with its own bindings.
  */
-function cellJumpKey(keys: Keys, jump: (context: Context, forward: boolean) => Action | null, forward: boolean): KeyBinding {
+function bigJumpKey(keys: Keys, jump: (context: Context, forward: boolean) => Action | null, forward: boolean): KeyBinding {
 	const go: Jump = (c) => jump(c, forward);
 	return {
 		...jumpKey(keys, go, (c) => shifted(c, forward ? 'down' : 'up')),
-		run(view) {
-			if (active(view)) return run(view, go(context(view))) || leaveToObsidian(view, forward ? 'jump down' : 'jump up');
-			if (view.state.facet(inOwnCell)) return false;
-			const main = view.hasFocus && !view.compositionStarted ? escapeCell(view) : null;
-			if (main) run(main, go(context(main)));
-			return main !== null;
-		},
+		run: (view) => active(view) && (run(view, go(context(view))) || leaveToObsidian(view, forward ? 'jump down' : 'jump up')),
 	};
 }
 
@@ -401,14 +354,14 @@ const bindings: KeyBinding[] = [
 	jumpKey({ mac: 'Cmd-ArrowLeft' }, (c) => rowEnd(c, false), (c) => shiftedRowEnd(c, false)),
 	jumpKey({ key: 'End' }, (c) => rowEnd(c, true), (c) => shiftedRowEnd(c, true)),
 	jumpKey({ mac: 'Cmd-ArrowRight' }, (c) => rowEnd(c, true), (c) => shiftedRowEnd(c, true)),
-	cellJumpKey({ key: 'PageUp' }, page, false),
-	cellJumpKey({ mac: 'Ctrl-ArrowUp' }, page, false),
-	cellJumpKey({ key: 'PageDown' }, page, true),
-	cellJumpKey({ mac: 'Ctrl-ArrowDown' }, page, true),
-	cellJumpKey({ key: 'Mod-Home' }, noteEnd, false),
-	cellJumpKey({ mac: 'Cmd-ArrowUp' }, noteEnd, false),
-	cellJumpKey({ key: 'Mod-End' }, noteEnd, true),
-	cellJumpKey({ mac: 'Cmd-ArrowDown' }, noteEnd, true),
+	bigJumpKey({ key: 'PageUp' }, page, false),
+	bigJumpKey({ mac: 'Ctrl-ArrowUp' }, page, false),
+	bigJumpKey({ key: 'PageDown' }, page, true),
+	bigJumpKey({ mac: 'Ctrl-ArrowDown' }, page, true),
+	bigJumpKey({ key: 'Mod-Home' }, noteEnd, false),
+	bigJumpKey({ mac: 'Cmd-ArrowUp' }, noteEnd, false),
+	bigJumpKey({ key: 'Mod-End' }, noteEnd, true),
+	bigJumpKey({ mac: 'Cmd-ArrowDown' }, noteEnd, true),
 	// On Windows and Linux, Ctrl+Shift with an arrow stretches a range of cells to the table's edge, as in a spreadsheet, as
 	// Shift+Cmd does on a Mac. Option+Shift with an arrow does nothing on a Mac.
 	jumpKey({ key: 'Mod-ArrowLeft', mac: 'Alt-ArrowLeft' }, (c) => option(c, false), APPLE ? shiftStays : (c) => shifted(c, 'left')),
@@ -435,20 +388,20 @@ const markSelectedTable = EditorView.editorAttributes.of((view) => {
 });
 
 /**
- * Whether typing on a selected table or cell can start a paragraph below it now. Vim's normal mode has its
- * own letters. This runs on every key that types, so the cheapest test comes first.
+ * Whether typing on a selected table or cell goes to the cell, or to a paragraph below the table, now. Vim's normal
+ * mode has its own letters. This runs on every key that types, so the cheapest test comes first.
  */
 function typesBelow(view: EditorView): boolean {
 	return selectedTables.has(view.state) && active(view) && !vimDriving(view);
 }
 
 /**
- * A key that types on a selected cell of the plugin's own table replaces the cell's text: the cell opens emptied, and the
+ * A key that types on a selected cell replaces the cell's text: the cell opens emptied, and the
  * key types there (`typeOver`). A cell that can't open in the key's own event, its row not in the page, would leave the key,
  * or an input method's composition, on the selected table, so the note lets the keyboard go for it. So does an accent key
  * or an input method's first key, which opens the cell and is lost (`composes`).
  *
- * Elsewhere, a key that types on a selected table or cell starts a new paragraph below the table, and its text goes
+ * A key that types on a table selected whole starts a new paragraph below the table, and its text goes
  * there. The caret moves on the key's keydown, which comes before the text, and the browser then types at
  * the new caret, so Obsidian's own handling of typed text, such as closing brackets, still runs. An input
  * method left alone replaces a selected table with its first letter and puts the rest elsewhere; its
@@ -459,8 +412,8 @@ function typesBelow(view: EditorView): boolean {
  * Text the keydown didn't see, such as from the emoji picker or dictation, goes where a key's would, into the cell or
  * below the table, and other text input on a selected table stays stopped, since the browser's caret can't sit across the
  * table. On a selected cell, no other input goes through. Copy gives the cell, not the table underneath
- * it. On the plugin's own table, Cut copies, then empties the cell or deletes the range as Backspace does,
- * and Paste writes over them (`cellEdits`); on Obsidian's table they do nothing.
+ * it. Cut copies, then empties the cell or deletes the range as Backspace does, and Paste writes over them
+ * (`cellEdits`).
  */
 const selectedEvents = EditorView.domEventHandlers({
 	keydown(event, view) {
@@ -509,17 +462,17 @@ const selectedEvents = EditorView.domEventHandlers({
 	copy: (event, view) => copyCells(view, event.clipboardData),
 	cut(event, view) {
 		if (!cellSelected(view.state)) return false;
-		if (viewLayout(view).ownTables && cellEdits && copyCells(view, event.clipboardData)) cellEdits.clear(view, false);
+		if (cellEdits && copyCells(view, event.clipboardData)) cellEdits.clear(view, false);
 		return true;
 	},
 	paste(event, view) {
 		if (!cellSelected(view.state)) return false;
-		if (viewLayout(view).ownTables && event.clipboardData) cellEdits?.paste(view, event.clipboardData);
+		if (event.clipboardData) cellEdits?.paste(view, event.clipboardData);
 		return true;
 	},
 });
 
-/** Copies a selected cell's text, or a range of the plugin's own table as a table, to `data`. Says whether there was one. */
+/** Copies a selected cell's text, or a range of cells as a table, to `data`. Says whether there was one. */
 function copyCells(view: EditorView, data: DataTransfer | null): boolean {
 	const what = copied(context(view));
 	if (!what) return false;
@@ -554,7 +507,7 @@ const keepCellsClosed = EditorState.transactionFilter.of((tr) => {
 });
 
 /**
- * The blank line above the plugin's own table stays: an edit that leaves text right against the table, such as typing
+ * The blank line above a table stays: an edit that leaves text right against the table, such as typing
  * on that line, puts a line break back at the table's start, in the same step, so one Undo takes both back. Obsidian
  * does this for its own table only. Undo, Redo, Sync and a second pane put back text as it was, and a running
  * composition is never touched.
@@ -566,8 +519,8 @@ const keepLineAbove = EditorState.transactionFilter.of((tr) => {
 	return breaks.length ? [tr, { changes: breaks.map((from) => ({ from, insert: '\n' })), sequential: true }] : tr;
 });
 
-/** A move that comes with its own rule: a press, Enter's caret that opens a cell, and an open cell's write. */
-const ownRule = (tr: Transaction) => tr.isUserEvent('select.pointer') || tr.annotation(opensCell) === true || tr.annotation(writesCell) === true;
+/** A move that comes with its own rule: a press, and an open cell's write. */
+const ownRule = (tr: Transaction) => tr.isUserEvent('select.pointer') || tr.annotation(writesCell) === true;
 
 /** Whether the note's selection is in its open cell's text, where the open cell takes it, as an undo puts it back. */
 function inOpenCell(view: EditorView): boolean {
@@ -576,7 +529,7 @@ function inOpenCell(view: EditorView): boolean {
 }
 
 /**
- * The caret rule, with its decision in decide.ts: a selection put inside the plugin's own table by anything but a key
+ * The caret rule, with its decision in decide.ts: a selection put inside a table by anything but a key
  * or a press selects the table and the cell holding it. Keys have their rule in the check on key moves. It runs right
  * after the update, as its own step, and never during a composition or while Vim is driving.
  */
@@ -617,11 +570,9 @@ export function noteView(editor: Editor): EditorView | null {
 }
 
 /**
- * The whole feature, for Plugin.registerEditorExtension. Obsidian adds it to cell editors too. On the plugin's own
- * table, its tables pin frozen rows and columns themselves (src/own-table/pins.ts), so
- * `frozen` is off.
+ * The keys, the selected cell and the edit guard, for Plugin.registerEditorExtension, which adds it to every editor,
+ * and for an open cell's plain editor. The tables pin their frozen rows and columns themselves (src/own-table/pins.ts).
  */
-export function selectableTables({ frozen = true }: { frozen?: boolean } = {}): Extension {
-	const freezing = frozen ? [cellFollowsCaret, frozenTables] : [];
-	return [Prec.highest(keymap.of(bindings)), Prec.highest(selectedEvents), keepSelectedTable, keepCellsClosed, keepLineAbove, markSelectedTable, cellSelection, cellsFromCarets, knownViews, ...freezing, EditorView.editorAttributes.of({ class: ACTIVE_CLASS })];
+export function selectableTables(): Extension {
+	return [Prec.highest(keymap.of(bindings)), Prec.highest(selectedEvents), keepSelectedTable, keepCellsClosed, keepLineAbove, markSelectedTable, cellSelection, cellsFromCarets, knownViews, EditorView.editorAttributes.of({ class: ACTIVE_CLASS })];
 }

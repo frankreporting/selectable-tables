@@ -164,7 +164,7 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 	let on = false;
 	let given = false;
 
-	const keys = selectableTables({ frozen: false });
+	const keys = selectableTables();
 	// Obsidian's link commands on a selected cell or an open one (links.ts).
 	const links = followLinks(app);
 	const own = ownTables(

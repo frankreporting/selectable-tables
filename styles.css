@@ -14,8 +14,8 @@
 }
 
 /*
- * A selected table also gets the thick border Obsidian draws around selected cells, on the tint
- * Obsidian already lays over a selected table, so it reads as one selected block. Obsidian's own
+ * A selected table gets the thick border Obsidian draws around selected cells, on the tint
+ * Obsidian lays over a selected table, so it reads as one selected block. Obsidian's own
  * variables set its color, width and corners, so themes that restyle cell selection restyle this too.
  */
 .markdown-source-view.mod-cm6 .cm-editor.selectable-tables-selected .cm-table-widget.is-selected table::after {
@@ -50,44 +50,11 @@
 	scroll-margin: var(--size-4-4);
 }
 
-/* A frozen cell can't draw over the frozen cells beside it, or an unfrozen one over a frozen one, so in a frozen table the frame sits inside its cell. */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen :is(th, td).selectable-tables-cell::after {
-	inset: 0;
-}
-
-/* A pinned row sits at the pane's top and stays there, so a margin above a cell in it would scroll the note on every move, or as it opens. */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-rows .selectable-tables-frozen-row > :is(th, td) {
-	scroll-margin-block: -1px;
-}
-
-/* Enter can't open a cell of this table: the frame turns red until the selection moves on. */
-.markdown-source-view.mod-cm6 .cm-table-widget th.selectable-tables-refused::after,
-.markdown-source-view.mod-cm6 .cm-table-widget td.selectable-tables-refused::after {
-	border-color: var(--text-error);
-}
-
 .markdown-source-view.mod-cm6 .cm-editor.selectable-tables-selected .cm-table-widget.is-selected table.selectable-tables-holds-cell::after {
 	display: none;
 }
 
-/*
- * An open cell keeps its width, and only its height changes. Table layout reads each cell's narrowest and
- * preferred widths, and Obsidian hides the rendered text as the cell opens, so width-copy.ts puts an unseen
- * copy of it in the box holding the cell's editor, and marks that box. The copy holds the width the text set,
- * and the editor adds none, so all its text wraps inside the cell. An empty cell gets no copy, and grows as
- * you type, since otherwise it would wrap every word. The box is already padded, so the copy isn't.
- */
-.markdown-source-view.mod-cm6 .cm-editor.selectable-tables .cm-table-widget .selectable-tables-width-copy {
-	visibility: hidden;
-	height: 0;
-	padding: 0;
-	overflow: hidden;
-}
-
-.markdown-source-view.mod-cm6 .cm-editor.selectable-tables .cm-table-widget .selectable-tables-holds-width .cm-content {
-	width: 0;
-}
-
+/* An open cell's text wraps inside the cell, keeping its spaces. */
 .markdown-source-view.mod-cm6 .cm-editor.selectable-tables .cm-table-widget .table-cell-wrapper .cm-content.cm-lineWrapping {
 	white-space: break-spaces;
 	overflow-wrap: anywhere;
@@ -96,9 +63,8 @@
 /*
  * A table's start can always be scrolled to. A theme that centers tables in their box with flex, as Baseline
  * does with Table width on Auto (Center), pushes a table wider than its box out on both sides, and the part
- * out at the start can't be scrolled to: it stays hidden, or under the frozen columns, which stick at the
- * box's start. `safe` keeps a table that fits centered, and starts a wider one at the box's edge. On a box
- * that isn't flex or grid, as in Obsidian's own theme, it does nothing.
+ * out at the start can't be scrolled to. `safe` keeps a table that fits centered, and starts a wider one at the
+ * box's edge. On a box that isn't flex or grid, as in Obsidian's own theme, it does nothing.
  */
 .markdown-source-view.mod-cm6 .cm-editor.selectable-tables .cm-table-widget {
 	justify-content: safe center;
@@ -107,7 +73,7 @@
 /*
  * A freeze mark draws nothing, but the space typed beside it stays in its header cell, and Obsidian's cells
  * keep every space (`--table-white-space: break-spaces`). In a column only as wide as the cell's first word,
- * that space takes a line of its own. freeze.ts marks the header cells holding a mark, and they drop spaces
+ * that space takes a line of its own. The table marks the header cells holding a mark, and they drop spaces
  * at a line's start and end, and show two in a row as one, as many themes already have every cell do. How
  * the text wraps stays as the theme set it, and an open cell's editor keeps its own spacing.
  */
@@ -116,11 +82,10 @@
 }
 
 /*
- * Frozen rows and columns. Collapsed borders belong to the table and stay behind when cells move, so when a
- * theme collapses them, freeze.ts marks the table and its cells draw their own, with Obsidian's variables, to
- * look the same. A theme with separate borders already has its cells draw them, and they're left alone. On
- * the plugin's own table, the same class goes on its box, since collapsed borders repaint the whole table
- * for every row it adds.
+ * Collapsed borders repaint the whole table for every row it adds, and they belong to the table, so they'd stay
+ * behind when pinned cells move. So when a theme collapses them, the table's box is marked and its cells draw their
+ * own, with Obsidian's variables, to look the same. A theme with separate borders already has its cells draw them,
+ * and they're left alone.
  */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own-borders table {
 	border-collapse: separate;
@@ -141,250 +106,9 @@
 }
 
 /*
- * Frozen cells need to be solid, since cells pass under them, so each is painted with what shows behind it
- * unfrozen, which freeze.ts reads from the theme: the note's color, and the cell's, its row's, its header's or
- * body's and the table's laid over it, as layers. It reads them for the header's odd and even cells, and the
- * body's odd and even rows', and these hand them to the rows that have frozen cells.
- */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen thead > tr {
-	--selectable-tables-odd-cell: var(--selectable-tables-head-odd-cell);
-	--selectable-tables-even-cell: var(--selectable-tables-head-even-cell);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns tbody > tr:nth-child(odd),
-.markdown-source-view.mod-cm6 .cm-table-widget tbody > tr.selectable-tables-frozen-row:nth-child(odd) {
-	--selectable-tables-odd-cell: var(--selectable-tables-odd-row-odd-cell);
-	--selectable-tables-even-cell: var(--selectable-tables-odd-row-even-cell);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns tbody > tr:nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget tbody > tr.selectable-tables-frozen-row:nth-child(even) {
-	--selectable-tables-odd-cell: var(--selectable-tables-even-row-odd-cell);
-	--selectable-tables-even-cell: var(--selectable-tables-even-row-even-cell);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-frozen-row > :is(th, td),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-1 :is(th, td):nth-child(-n + 1),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-2 :is(th, td):nth-child(-n + 2),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-3 :is(th, td):nth-child(-n + 3),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-4 :is(th, td):nth-child(-n + 4),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-5 :is(th, td):nth-child(-n + 5),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-6 :is(th, td):nth-child(-n + 6),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-7 :is(th, td):nth-child(-n + 7),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-8 :is(th, td):nth-child(-n + 8),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-9 :is(th, td):nth-child(-n + 9) {
-	background-color: var(--selectable-tables-page, var(--background-primary));
-	background-image: var(--selectable-tables-odd-cell, none);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-frozen-row > :is(th, td):nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-2 :is(th, td):nth-child(-n + 2):nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-3 :is(th, td):nth-child(-n + 3):nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-4 :is(th, td):nth-child(-n + 4):nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-5 :is(th, td):nth-child(-n + 5):nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-6 :is(th, td):nth-child(-n + 6):nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-7 :is(th, td):nth-child(-n + 7):nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-8 :is(th, td):nth-child(-n + 8):nth-child(even),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-9 :is(th, td):nth-child(-n + 9):nth-child(even) {
-	background-image: var(--selectable-tables-even-cell, none);
-}
-
-/*
- * Frozen columns stick where they sit, past the widget's padding, so they don't move as scrolling starts.
- * Cells pass through that padding, so the first column's shadow covers it. The handles Obsidian draws
- * there are the cells' children, so they stay above it.
- */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-1 :is(th, td):nth-child(-n + 1),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-2 :is(th, td):nth-child(-n + 2),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-3 :is(th, td):nth-child(-n + 3),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-4 :is(th, td):nth-child(-n + 4),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-5 :is(th, td):nth-child(-n + 5),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-6 :is(th, td):nth-child(-n + 6),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-7 :is(th, td):nth-child(-n + 7),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-8 :is(th, td):nth-child(-n + 8),
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns-9 :is(th, td):nth-child(-n + 9) {
-	position: sticky;
-	z-index: 2;
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(1) {
-	inset-inline-start: 0;
-	box-shadow: var(--selectable-tables-strip, calc(-1 * var(--table-drag-handle-size)) 0 0 var(--background-primary));
-}
-
-/* The shadow's colors are what's behind the widget, as freeze.ts reads them; this is which side it falls on. */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen {
-	--selectable-tables-strip-offset: calc(-1 * var(--table-drag-handle-size));
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen:dir(rtl) {
-	--selectable-tables-strip-offset: var(--table-drag-handle-size);
-}
-
-/* A column's place is set only while that column is frozen, so these do nothing on other cells. */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(2) {
-	inset-inline-start: var(--selectable-tables-column-2);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(3) {
-	inset-inline-start: var(--selectable-tables-column-3);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(4) {
-	inset-inline-start: var(--selectable-tables-column-4);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(5) {
-	inset-inline-start: var(--selectable-tables-column-5);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(6) {
-	inset-inline-start: var(--selectable-tables-column-6);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(7) {
-	inset-inline-start: var(--selectable-tables-column-7);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(8) {
-	inset-inline-start: var(--selectable-tables-column-8);
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns :is(th, td):nth-child(9) {
-	inset-inline-start: var(--selectable-tables-column-9);
-}
-
-/*
- * Where frozen rows pin, down from the pane's top. On a phone a note runs to the top of the screen, under the
- * status bar and Obsidian's floating header, and hiding the header as you scroll leaves only the status bar.
- * These are the selectors and sizes Obsidian lays that out with. It's registered so script can read it in
- * pixels. The rows can't glide with the header: a transition can't drive an animation's range, so they move
- * at once, as Obsidian's fade does. Obsidian changes a variable on the body each time the header moves, so
- * one here costs nothing more.
- */
-@property --selectable-tables-pin-top {
-	syntax: "<length>";
-	inherits: true;
-	initial-value: 0px;
-}
-
-.is-phone.is-floating-nav .mod-root .workspace-leaf-content[data-type="markdown"],
-.is-phone.auto-full-screen .mod-root .workspace-leaf-content[data-type="markdown"] {
-	--selectable-tables-pin-top: calc(var(--view-header-top-offset) + var(--view-header-height) + var(--size-4-3));
-}
-
-.is-phone.is-hidden-nav .mod-root .workspace-leaf-content[data-type="markdown"] {
-	--selectable-tables-pin-top: var(--safe-area-inset-top);
-}
-
-/*
- * Frozen rows can't stick to the note's scroll: the widget scrolls sideways, so it's the box sticky binds to.
- * So the browser moves them with a scroll-driven animation that follows the table through the pane: it runs
- * where the scrolling does, and no script runs as the note moves. It starts when the table's top reaches
- * where rows pin. The rows reach the table's end at --selectable-tables-pin-end, and rest there. The animation
- * goes on 4000 px past the pane's top, the reach freeze.ts allows for, because a finished animation isn't
- * kept where scrolling runs: coming back into it, the rows would stay put until the page caught up. The
- * pin's offset moves both ends of the range, so the range keeps the length freeze.ts works from.
- */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-rows {
-	view-timeline: --selectable-tables-table block;
-	view-timeline-inset: -4000px 0;
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-rows .selectable-tables-frozen-row {
-	position: relative;
-	z-index: 3;
-	will-change: transform;
-	animation: selectable-tables-pin linear(0, 1 var(--selectable-tables-pin-end), 1) both;
-	animation-timeline: --selectable-tables-table;
-	animation-range: exit-crossing calc(var(--table-drag-handle-size) - var(--selectable-tables-pin-top) - 4000px) exit-crossing calc(100% - var(--selectable-tables-pin-top));
-}
-
-/*
- * A frozen cell is solid only inside its shape, so where a theme rounds its cells, as Baseline does, rows passing
- * under would show at a pinned cell's corners. So each pinned row lays what shows there at rest under its cells,
- * as freeze.ts reads it: the table's color, over what's behind the table. Only the row's shadow can, since the
- * browser draws a row's color inside each cell's rounding. Elsewhere the cells cover it. WebKit draws no shadow
- * on a table row, so on iPhone and iPad the corners still show what passes.
- */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-rows .selectable-tables-frozen-row {
-	box-shadow: var(--selectable-tables-corners, inset 0 0 0 100vmax var(--background-primary));
-}
-
-/*
- * Pinned below the pane's top, the rows leave a band above them that the table's other rows pass through. The
- * header's cells fill it, and the widget's box clips that, so nothing shows until the rows have moved.
- */
-.is-phone .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-rows thead .selectable-tables-frozen-row > :is(th, td)::before {
-	content: "";
-	position: absolute;
-	bottom: calc(100% + var(--table-header-border-width));
-	inset-inline: -1px;
-	height: var(--selectable-tables-pin-top);
-	background-color: var(--selectable-tables-page, var(--background-primary));
-	background-image: var(--selectable-tables-behind, none);
-	pointer-events: none;
-}
-
-/* For a moment, while `restartRows` in freeze.ts starts the rows' animation again on a new timeline. */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-rows.selectable-tables-restarting {
-	view-timeline-name: none;
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-rows .selectable-tables-frozen-row.selectable-tables-restarting {
-	animation-name: none;
-}
-
-@keyframes selectable-tables-pin {
-	from {
-		transform: translateY(0);
-	}
-
-	to {
-		transform: translateY(var(--selectable-tables-travel));
-	}
-}
-
-/* The selected table's tint lies over everything in the table, frozen cells included. */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen.is-selected table::after {
-	z-index: 4;
-}
-
-/*
- * The tint belongs to the table, which slides left under the frozen columns and takes the tint into the
- * strip beside them. So a cover sticks over that strip, the way the columns stick, which keeps it with them
- * at any speed. It stops short of the column by the frame's width, to leave the frame's left edge.
- */
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-tint-cover {
-	display: none;
-	position: sticky;
-	inset-inline-start: 0;
-	width: 0;
-	height: 0;
-	z-index: 5;
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-frozen-columns.is-selected .selectable-tables-tint-cover {
-	display: block;
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-tint-cover::before {
-	content: "";
-	position: absolute;
-	top: calc(-1 * var(--table-selection-border-width));
-	inset-inline-start: calc(-1 * var(--table-drag-handle-size));
-	width: calc(var(--table-drag-handle-size) - var(--table-selection-border-width));
-	height: calc(var(--selectable-tables-table-height) + 2 * var(--table-selection-border-width));
-	background-color: var(--selectable-tables-page, var(--background-primary));
-	background-image: var(--selectable-tables-behind, none);
-	pointer-events: none;
-}
-
-/*
  * The plugin's own table, which every Live Preview note's tab gets. The table's box carries Obsidian's classes for its
- * own table, so Obsidian's look and a theme's land on it. The rules above are older: they style the plugin's selected
- * table and cell, and frozen rows and columns as they were pinned in Obsidian's own table before the relaunch, which
- * BMT-135 takes out where the plugin's table doesn't use them.
+ * own table, so Obsidian's look and a theme's land on it. The rules above style its selected table and cell, an open
+ * cell's text, a freeze mark's cell and its borders.
  */
 
 /*

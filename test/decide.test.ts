@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorSelection, EditorState, Transaction } from '@codemirror/state';
-import { Action, arrow, Cells, copied, deleteForward, Direction, enter, escape, Grid, landing, noCells, noteEnd, opensCell, option, page, rowEnd, selectedTable, shifted, shiftedRowEnd, showsCellAfter, stay, stopsEdit, tab, typeBelow, typeOn, typesText, writesTable, composes } from '../src/editor/decide';
+import { Action, arrow, Cells, copied, deleteForward, Direction, enter, escape, Grid, landing, noCells, noteEnd, option, page, rowEnd, selectedTable, shifted, shiftedRowEnd, showsCellAfter, stay, stopsEdit, tab, typeBelow, typeOn, typesText, writesTable, composes } from '../src/editor/decide';
 import { Drawing, layoutOf, note } from './notes';
 import type { Cell } from '../src/editor/table-text';
 
@@ -147,11 +147,9 @@ describe('Delete above a table', () => {
 		return deleteForward(state, layoutOf(state));
 	};
 
-	test('at the end of the line above, it selects the table, as Backspace does from below', () => {
-		const blank = `Intro\n‸\n${TABLE}\n`;
-		assert.deepEqual(run(blank), { type: 'select', table: spanOf(blank), fromAbove: true });
-		const text = `# Intro‸\n${TABLE}\n`;
-		assert.deepEqual(run(text), { type: 'select', table: spanOf(text), fromAbove: true });
+	test('at the end of the line above, it does nothing', () => {
+		assert.deepEqual(run(`Intro\n‸\n${TABLE}\n`), { type: 'stay' });
+		assert.deepEqual(run(`# Intro‸\n${TABLE}\n`), { type: 'stay' });
 	});
 
 	test('anywhere else it is left to Obsidian', () => {
@@ -295,10 +293,6 @@ describe('a selected cell', () => {
 		assert.deepEqual(tab(on(state(), cells), true), to(1, 1));
 	});
 
-	test('Shift with an arrow is taken, and does nothing', () => {
-		for (const direction of ['up', 'down', 'left', 'right'] as const) assert.deepEqual(go(1, 1, direction, true), { type: 'stay' });
-	});
-
 	test('Tab goes to the next cell, wrapping to the next row', () => {
 		assert.deepEqual(tab(on(state(), cellAt(1, 1)), true), to(1, 2));
 		assert.deepEqual(tab(on(state(), cellAt(1, 2)), true), to(2, 0, 'left'));
@@ -317,14 +311,13 @@ describe('a selected cell', () => {
 		assert.deepEqual(tab(on(state(), cellAt(0, 0)), false), to(0, 0, 'left'));
 	});
 
-	test('Enter opens the cell with the caret at the end of its text', () => {
-		const start = note(`\n⟨${BIG}⟩\n`).doc.toString().indexOf('| d');
-		assert.deepEqual(enter(on(state(), cellAt(1, 1))), { type: 'open', pos: start + '| d   | e'.length });
+	test('Enter opens the cell', () => {
+		assert.deepEqual(enter(on(state(), cellAt(1, 1))), { type: 'edit', cell: { row: 1, column: 1 } });
 	});
 
-	test('Enter refuses a table Obsidian did not write, and opens nothing', () => {
+	test('Enter opens a cell of a table Obsidian did not write', () => {
 		const shortRow = '| a   | b   |\n| --- | --- |\n| c   |';
-		assert.deepEqual(enter(on(note(`\n⟨${shortRow}⟩\n`), cellAt(1, 0))), { type: 'refuse' });
+		assert.deepEqual(enter(on(note(`\n⟨${shortRow}⟩\n`), cellAt(1, 0))), { type: 'edit', cell: { row: 1, column: 0 } });
 	});
 
 	test('a table Obsidian did not write can still have its cells selected', () => {
@@ -352,14 +345,14 @@ describe('a selected cell', () => {
 	});
 });
 
-describe('a range of cells, on the plugin\'s own table', () => {
+describe('a range of cells', () => {
 	const BIG = '| a   | b   | c   |\n| --- | --- | --- |\n| d   | e   | f   |\n| g   | h   | i   |';
 	const grid: Grid = { rows: 3, columns: () => 3 };
 	const state = () => note(`\n⟨${BIG}⟩\n`);
 	const cell = (row: number, column: number) => ({ row, column });
 	/** The cell moved to last, and where the range started, if it's a range. */
 	const cells = (selected: Cell, anchor: Cell | null = null): Cells => ({ selected, anchor, left: null, grid });
-	const own = (at: Cells) => ({ ...on(state(), at, { own: true }), leavesLine: () => true });
+	const own = (at: Cells) => ({ ...on(state(), at), leavesLine: () => true });
 	const range = (anchor: Cell, to: Cell, toward?: 'up' | 'left'): Action => ({ type: 'range', anchor, cell: to, ...(toward && { toward }) });
 	const one = (row: number, column: number, toward?: 'up' | 'left'): Action => ({ type: 'cell', cell: cell(row, column), ...(toward && { toward }) });
 
@@ -415,42 +408,38 @@ describe('a range of cells, on the plugin\'s own table', () => {
 		assert.deepEqual(tab(own(cells(cell(1, 1), cell(0, 0))), true), one(1, 2));
 	});
 
-	test('Copy takes the range, for the plugin\'s table to copy as a table', () => {
+	test('Copy takes the range, for the table to copy as a table', () => {
 		const state = note(`\n⟨${BIG}⟩\n`);
 		const table = { from: 1, to: 1 + BIG.length };
-		assert.deepEqual(copied(on(state, cells(cell(2, 2), cell(0, 1)), { own: true })), { table, anchor: cell(0, 1), head: cell(2, 2) });
-		assert.deepEqual(copied(on(state, cells(cell(2, 2)), { own: true })), { text: 'i' }, 'one cell copies its text');
+		assert.deepEqual(copied(on(state, cells(cell(2, 2), cell(0, 1)))), { table, anchor: cell(0, 1), head: cell(2, 2) });
+		assert.deepEqual(copied(on(state, cells(cell(2, 2)))), { text: 'i' }, 'one cell copies its text');
 	});
 
 	test('typing replaces the cell moved to last, the one Enter opens', () => {
-		assert.deepEqual(typeOn(on(state(), cells(cell(2, 2), cell(0, 0)), { own: true })), { type: 'replace', cell: cell(2, 2) });
-		assert.deepEqual(typeOn(on(state(), cells(cell(0, 1), cell(2, 2)), { own: true })), { type: 'replace', cell: cell(0, 1) });
+		assert.deepEqual(typeOn(on(state(), cells(cell(2, 2), cell(0, 0)))), { type: 'replace', cell: cell(2, 2) });
+		assert.deepEqual(typeOn(on(state(), cells(cell(0, 1), cell(2, 2)))), { type: 'replace', cell: cell(0, 1) });
 	});
 });
 
-describe('typing on a selected cell of the plugin\'s table', () => {
+describe('typing on a selected cell', () => {
 	const grid = { rows: 3, columns: () => 2 };
 	const at = (row: number, column: number): Cells => ({ selected: { row, column }, anchor: null, left: null, grid });
 
 	test('it replaces the cell\'s text', () => {
-		assert.deepEqual(typeOn(on(note(selected('Intro\n\n', '\n\nAfter')), at(1, 1), { own: true })), { type: 'replace', cell: { row: 1, column: 1 } });
-		assert.deepEqual(typeOn(on(note(selected('Intro\n\n', '\n\nAfter', false)), at(0, 0), { own: true })), { type: 'replace', cell: { row: 0, column: 0 } });
+		assert.deepEqual(typeOn(on(note(selected('Intro\n\n', '\n\nAfter')), at(1, 1))), { type: 'replace', cell: { row: 1, column: 1 } });
+		assert.deepEqual(typeOn(on(note(selected('Intro\n\n', '\n\nAfter', false)), at(0, 0))), { type: 'replace', cell: { row: 0, column: 0 } });
 	});
 
 	test('a table selected whole still starts a paragraph below it', () => {
-		assert.equal(typeOn(on(note(selected('Intro\n\n', '\n\nAfter')), noCells, { own: true }))?.type, 'below');
-	});
-
-	test('Obsidian\'s table still starts a paragraph below it, from a selected cell too', () => {
-		assert.equal(typeOn(on(note(selected('Intro\n\n', '\n\nAfter')), at(1, 1)))?.type, 'below');
+		assert.equal(typeOn(on(note(selected('Intro\n\n', '\n\nAfter')), noCells))?.type, 'below');
 	});
 
 	test('with no table selected, it steps aside', () => {
-		assert.equal(typeOn(on(note(`Intro\n‸\n${TABLE}\n\nAfter`), at(1, 1), { own: true })), null);
+		assert.equal(typeOn(on(note(`Intro\n‸\n${TABLE}\n\nAfter`), at(1, 1))), null);
 	});
 });
 
-describe('typing on a selected table or cell', () => {
+describe('typing on a selected table', () => {
 	const PARAGRAPH = `Intro\n\n${TABLE}\n\n‸\n\nAfter`;
 	const AT_END = `Intro\n\n${TABLE}\n\n‸`;
 
@@ -507,11 +496,6 @@ describe('typing on a selected table or cell', () => {
 
 	test('selected from below, the paragraph still goes below', () => {
 		assert.equal(typed(selected('Intro\n\n', '\n\nAfter', false)), PARAGRAPH);
-	});
-
-	test('from a selected cell, the paragraph goes below the table too', () => {
-		const cell: Cells = { selected: { row: 1, column: 1 }, left: null, grid: { rows: 2, columns: () => 2 } };
-		assert.equal(typed(selected('Intro\n\n', '\n\nAfter'), cell), PARAGRAPH);
 	});
 
 	test('with no table selected, it steps aside', () => {
@@ -792,11 +776,6 @@ describe('a selected cell and the keys that jump', () => {
 		assert.deepEqual(option(on3(1, 1), false), { type: 'stay' });
 	});
 
-	test('Shift with a jump is taken, and does nothing', () => {
-		for (const direction of ['up', 'down', 'left', 'right'] as const) assert.deepEqual(shifted(on3(1, 1), direction), { type: 'stay' });
-		assert.deepEqual(shiftedRowEnd(on3(1, 1), true), { type: 'stay' });
-		assert.deepEqual(shiftedRowEnd(on3(1, 1), false), { type: 'stay' });
-	});
 });
 
 describe('a selected table and the keys that jump', () => {
@@ -998,11 +977,6 @@ describe('the check on key moves', () => {
 
 		test('for a move with no user event, such as another plugin\'s setCursor', () => {
 			assert.equal(landing(state.update({ selection: { anchor: inside } }), editor(state)), null);
-		});
-
-		test('for Enter\'s caret, which is meant to open a cell', () => {
-			const opening = state.update({ selection: { anchor: inside }, userEvent: 'select', annotations: opensCell.of(true) });
-			assert.equal(landing(opening, editor(state)), null);
 		});
 
 		test('in an editor without the keyboard, in a composition, or in a cell\'s editor', () => {

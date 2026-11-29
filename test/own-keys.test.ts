@@ -7,9 +7,8 @@ import { cellAt } from '../src/editor/table-text';
 import { count, matchSpans } from '../src/own-table/matches';
 import { layoutOf, note } from './notes';
 
-// The rules that are new on the plugin's own table, drawn here as a block per row.
+// The keys' rules beside a table, on a selected cell and for a caret put in a table's text.
 const TABLE = '| Plant  | Room |\n| ------ | ---- |\n| Fern   | Hall |\n| Ivy    | Desk |';
-const own = { own: true };
 
 function spanOf(marked: string) {
 	const text = marked.replace(/[‸⟨⟩]/g, '');
@@ -23,10 +22,10 @@ function press(marked: string, direction: Direction, { stops = true, leaves = tr
 		const { anchor, head } = state.selection.main;
 		state = state.update({ selection: EditorSelection.create([EditorSelection.range(anchor, head, goal)]) }).state;
 	}
-	return arrow({ state, layout: layoutOf(state, own), leavesLine: () => leaves, cells: noCells, stops }, direction, false);
+	return arrow({ state, layout: layoutOf(state), leavesLine: () => leaves, cells: noCells, stops }, direction, false);
 }
 
-describe('↑ and ↓ on the plugin\'s table', () => {
+describe('↑ and ↓ beside a table', () => {
 	test('a tap of ↓ on the line above stops on the table and selects it', () => {
 		const text = `Intro\n‸\n${TABLE}\n\nAfter`;
 		assert.deepEqual(press(text, 'down'), { type: 'stop', table: spanOf(text), fromAbove: true });
@@ -63,51 +62,49 @@ describe('↑ and ↓ on the plugin\'s table', () => {
 	});
 });
 
-describe('Enter, Delete and Backspace beside the plugin\'s table', () => {
+describe('Enter, Delete and Backspace beside a table', () => {
 	const cells = (selected: Cells['selected']): Cells => ({ selected, left: null, grid: { rows: 3, columns: () => 2 } });
 
 	test('Enter on a selected table selects its first cell, and on a selected cell opens it', () => {
 		const state = note(`Intro\n\n⟨${TABLE}⟩\n\nAfter`);
-		assert.deepEqual(enter({ state, layout: layoutOf(state, own), cells: noCells }), { type: 'cell', cell: { row: 0, column: 0 } });
-		assert.deepEqual(enter({ state, layout: layoutOf(state, own), cells: cells({ row: 1, column: 1 }) }), { type: 'edit', cell: { row: 1, column: 1 } });
+		assert.deepEqual(enter({ state, layout: layoutOf(state), cells: noCells }), { type: 'cell', cell: { row: 0, column: 0 } });
+		assert.deepEqual(enter({ state, layout: layoutOf(state), cells: cells({ row: 1, column: 1 }) }), { type: 'edit', cell: { row: 1, column: 1 } });
 	});
 
 	test('Enter opens a cell of a table Obsidian did not write, which the plugin writes itself', () => {
 		const state = note(`Intro\n\n⟨|a|b|\n|-|-|\n|1|⟩\n\nAfter`);
-		assert.deepEqual(enter({ state, layout: layoutOf(state, own), cells: cells({ row: 1, column: 1 }) }), { type: 'edit', cell: { row: 1, column: 1 } });
+		assert.deepEqual(enter({ state, layout: layoutOf(state), cells: cells({ row: 1, column: 1 }) }), { type: 'edit', cell: { row: 1, column: 1 } });
 	});
 
 	test('Delete at the end of the line above does nothing', () => {
 		const state = note(`Intro\n‸\n${TABLE}\n\nAfter`);
-		assert.deepEqual(deleteForward(state, layoutOf(state, own)), { type: 'stay' });
+		assert.deepEqual(deleteForward(state, layoutOf(state)), { type: 'stay' });
 	});
 
 	test('Backspace at the start of the line below selects the table from below', () => {
 		const text = `Intro\n\n${TABLE}\n‸\nAfter`;
 		const state = note(text);
-		assert.deepEqual(backspace(state, layoutOf(state, own)), { type: 'select', table: spanOf(text), fromAbove: false });
+		assert.deepEqual(backspace(state, layoutOf(state)), { type: 'select', table: spanOf(text), fromAbove: false });
 	});
 
 	test('Backspace on the blank line above, under text, moves the caret up and deletes nothing', () => {
 		const state = note(`Intro\n‸\n${TABLE}\n\nAfter`);
-		assert.deepEqual(backspace(state, layoutOf(state, own)), { type: 'caret', pos: 'Intro'.length });
+		assert.deepEqual(backspace(state, layoutOf(state)), { type: 'caret', pos: 'Intro'.length });
 	});
 
-	test('Backspace elsewhere is Obsidian\'s: on a second blank line, inside a line, or beside Obsidian\'s table', () => {
+	test('Backspace elsewhere is Obsidian\'s: on a second blank line, or inside a line', () => {
 		for (const text of [`Intro\n\n‸\n${TABLE}`, `Intro\n\n${TABLE}\n\nAf‸ter`, `Intro\n\n${TABLE}\nA‸`]) {
 			const state = note(text);
-			assert.equal(backspace(state, layoutOf(state, own)), null, text);
+			assert.equal(backspace(state, layoutOf(state)), null, text);
 		}
-		const state = note(`Intro\n\n${TABLE}\n‸\nAfter`);
-		assert.equal(backspace(state, layoutOf(state)), null);
 	});
 });
 
-describe('a selection put inside the plugin\'s table', () => {
+describe('a selection put inside a table', () => {
 	const text = `Intro\n\n${TABLE}\n\nAfter`;
 	const at = (from: number, to = from) => {
 		const state = EditorState.create({ doc: text, selection: EditorSelection.single(from, to) });
-		return caretInTable(state, layoutOf(state, own));
+		return caretInTable(state, layoutOf(state));
 	};
 	const table = spanOf(text);
 	const ivy = text.indexOf('Ivy');
@@ -131,11 +128,6 @@ describe('a selection put inside the plugin\'s table', () => {
 		assert.equal(at(table.to), null);
 		assert.equal(at(ivy, table.to + 2), null);
 		assert.equal(at(1), null);
-	});
-
-	test('on Obsidian\'s table nothing changes: a caret there opens a cell', () => {
-		const state = EditorState.create({ doc: text, selection: EditorSelection.single(ivy) });
-		assert.equal(caretInTable(state, layoutOf(state)), null);
 	});
 });
 

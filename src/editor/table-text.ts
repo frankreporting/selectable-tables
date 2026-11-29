@@ -187,16 +187,6 @@ export function onlyDashes(text: string): boolean {
 }
 
 /**
- * Where Enter puts the caret to open a cell: the end of its text. Obsidian draws empty cells to fill a
- * short row, and those have no text, so the caret goes to the last cell the row has.
- */
-export function cellCaret(doc: Text, table: Span, { row, column }: Cell): number {
-	const line = rowLine(doc, table, row);
-	const cells = cellsIn(line.text);
-	return line.from + (cells[Math.min(column, cells.length - 1)]?.to ?? line.length);
-}
-
-/**
  * The cell holding a place in a table's text: its row, the delimiter line counting as the header's, and the cell
  * between whose pipes it sits, a pipe counting as the cell before it.
  */

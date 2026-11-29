@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Text } from '@codemirror/state';
-import { cellCaret, cellSource, frontmatterEnd, looksLikeTable, rewrittenWith, tableInText, writtenByObsidian } from '../src/editor/table-text';
+import { cellSource, frontmatterEnd, looksLikeTable, rewrittenWith, tableInText, writtenByObsidian } from '../src/editor/table-text';
 
 const doc = (...lines: string[]) => Text.of(lines);
 const whole = (text: Text) => ({ from: 0, to: text.length });
@@ -21,60 +21,8 @@ test('callouts, rows without a delimiter row, and single lines are not tables', 
 	assert.ok(!looksLikeTable(single, whole(single)));
 });
 
-test('Enter lands at the end of the first cell text', () => {
-	const caret = (text: Text) => cellCaret(text, whole(text), { row: 0, column: 0 });
-	const padded = doc('| Plant  | Room |', '| ------ | ---- |');
-	assert.equal(caret(padded), '| Plant'.length);
-	const bare = doc('Plant | Room', '--- | ---');
-	assert.equal(caret(bare), 'Plant'.length);
-	const escaped = doc('| a \\| b | c |', '| - | - |');
-	assert.equal(caret(escaped), '| a \\| b'.length);
-	const empty = doc('|    | c |', '| - | - |');
-	assert.equal(caret(empty), 1);
-	const indented = doc('  | x | y |', '  | - | - |');
-	assert.equal(caret(indented), '  | x'.length);
-});
-
 const lines = ['| Plant | Room |', '| ----- | ---- |', '| Fern  | Hall |', '| a \\| b |  |', '| Ivy |', '| 1 | 2 | 3 | 4 |'];
 const table = doc(...lines);
-/** The position of `column` characters into a line of `table`. */
-const at = (line: number, column: number) => table.line(line + 1).from + column;
-
-test('a row below the header skips the delimiter line', () => {
-	assert.equal(cellCaret(table, whole(table), { row: 1, column: 0 }), at(2, '| Fern'.length));
-	assert.equal(cellCaret(table, whole(table), { row: 1, column: 1 }), at(2, '| Fern  | Hall'.length));
-});
-
-test('an escaped pipe stays inside its cell', () => {
-	assert.equal(cellCaret(table, whole(table), { row: 2, column: 0 }), at(3, '| a \\| b'.length));
-});
-
-test('an empty cell takes the caret right after its pipe', () => {
-	assert.equal(cellCaret(table, whole(table), { row: 2, column: 1 }), at(3, '| a \\| b |'.length));
-});
-
-test('a cell past the end of a short row lands in the last cell the row has', () => {
-	assert.equal(cellCaret(table, whole(table), { row: 3, column: 1 }), at(4, '| Ivy'.length));
-});
-
-test('a cell beyond the header is found in a long row', () => {
-	assert.equal(cellCaret(table, whole(table), { row: 4, column: 3 }), at(5, '| 1 | 2 | 3 | 4'.length));
-});
-
-test('a row with no outer pipes has its cells at the line\'s ends', () => {
-	const bare = doc('Plant | Room', '--- | ---', 'Fern | Hall');
-	assert.equal(cellCaret(bare, whole(bare), { row: 1, column: 0 }), bare.line(3).from + 'Fern'.length);
-	assert.equal(cellCaret(bare, whole(bare), { row: 1, column: 1 }), bare.line(3).to);
-});
-
-test('a row past the table\'s end lands on its last line', () => {
-	assert.equal(cellCaret(table, whole(table), { row: 9, column: 0 }), at(5, '| 1'.length));
-});
-
-test('a line holding only a pipe gives a caret on that line', () => {
-	const stub = doc('| a | b |', '| - | - |', '|');
-	assert.equal(cellCaret(stub, whole(stub), { row: 1, column: 0 }), stub.length);
-});
 
 test('a cell\'s source is its text without padding', () => {
 	assert.equal(cellSource(table, whole(table), { row: 1, column: 1 }), 'Hall');

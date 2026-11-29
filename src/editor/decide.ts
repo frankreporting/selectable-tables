@@ -1,7 +1,7 @@
 import { Annotation, EditorState, Line, MapMode, Transaction } from '@codemirror/state';
 import { withoutMark } from './freeze-mark';
 import type { Layout } from './layout';
-import { Cell, cellAt, cellCaret, cellSource, frontmatterEnd, Span, tableInText, writtenByObsidian } from './table-text';
+import { Cell, cellAt, cellSource, frontmatterEnd, Span, tableInText } from './table-text';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
 
@@ -23,19 +23,15 @@ export type Action =
 	| { type: 'stay' }
 	/** Selects a cell of the selected table. `toward` says when the key moved up or left, toward the table's start. */
 	| { type: 'cell'; cell: Cell; toward?: 'up' | 'left' }
-	/** Selects a range of cells of the plugin's own table, from `anchor`, where it started, to `cell`, the one moved to last. */
+	/** Selects a range of cells, from `anchor`, where it started, to `cell`, the one moved to last. */
 	| { type: 'range'; anchor: Cell; cell: Cell; toward?: 'up' | 'left' }
 	/** Back from a selected cell to the selected table. */
 	| { type: 'table' }
-	/** A caret at `pos`, in a selected cell's text, so that Obsidian opens the cell. */
-	| { type: 'open'; pos: number }
-	/** Enter can't safely open a cell of this table, and shows that. */
-	| { type: 'refuse' }
-	/** Opens a selected cell of the plugin's own table for editing. */
+	/** Opens a selected cell for editing. */
 	| { type: 'edit'; cell: Cell }
-	/** Empties a selected cell or a range of cells of the plugin's own table, or deletes the range's rows or columns: Delete is `forward`. */
+	/** Empties a selected cell or a range of cells, or deletes the range's rows or columns: Delete is `forward`. */
 	| { type: 'clear'; forward: boolean }
-	/** A key that types on a selected cell of the plugin's own table: the cell opens emptied, and the key's text goes into it. */
+	/** A key that types on a selected cell: the cell opens emptied, and the key's text goes into it. */
 	| { type: 'replace'; cell: Cell }
 	/**
 	 * A key that types starts a new paragraph below the table: the text from `from` to `to` becomes `insert`,
@@ -43,16 +39,15 @@ export type Action =
 	 */
 	| { type: 'below'; from: number; to: number; insert: string; pos: number };
 
-/** A rendered table's shape. Obsidian fills short rows, but a row's own length is what counts. */
+/** A table's shape. A short row is drawn filled, but a row's own length is what counts. */
 export interface Grid {
 	rows: number;
 	columns(row: number): number;
 }
 
 /**
- * The selected cell of the selected table, held on the editor, not in its state. On the plugin's own table it can be one
- * end of a range of cells: the one moved to last, which the note keeps in view, and Enter, Escape, Tab and the commands
- * start from.
+ * The selected cell of the selected table, held on the editor, not in its state. It can be one end of a range of cells:
+ * the one moved to last, which the note keeps in view, and Enter, Escape, Tab and the commands start from.
  */
 export interface Cells {
 	selected: Cell | null;
@@ -94,7 +89,7 @@ export interface Context extends TableContext {
 	leavesLine: (forward: boolean) => boolean;
 	/**
 	 * Whether ↑ and ↓ stop on a table beside the caret and select it, rather than pass it: a tap, not a held key's
-	 * repeat, on the plugin's own table, with Vim not driving. Selecting a table in Vim's normal mode starts Visual mode.
+	 * repeat, with Vim not driving. Selecting a table in Vim's normal mode starts Visual mode.
 	 */
 	stops?: boolean;
 }
@@ -154,8 +149,8 @@ function beyond(state: EditorState, layout: Layout, table: Span, forward: boolea
 export function arrow(context: Context, direction: Direction, shift: boolean): Action | null {
 	const { cells } = context;
 	if (cells.selected) {
-		// Shift grows or shrinks a range of cells, on the plugin's own table only: Obsidian's has its own, from an open cell.
-		if (shift) return context.layout.ownTables ? extendCells(cells, moveCell(cells.grid, cells.selected, direction), direction) : { type: 'stay' };
+		// Shift grows or shrinks a range of cells.
+		if (shift) return extendCells(cells, moveCell(cells.grid, cells.selected, direction), direction);
 		const from = cells.anchor ? rangeCorner(cells.anchor, cells.selected, direction) : moveCell(cells.grid, cells.selected, direction);
 		return selectCell(from, direction);
 	}
@@ -308,19 +303,14 @@ function extend({ state, layout, leavesLine }: Context, direction: Direction): A
 }
 
 /**
- * Enter on a selected table selects a cell: the one Escape left, or else the first. On a selected cell,
- * it puts the caret at the end of the cell's text, and Obsidian opens that cell, as long as Obsidian wrote
- * the table. It refuses any other. A press still opens a cell there, and tidies a malformed table. The
- * plugin's own table opens any of its cells, writing the cell's text itself.
+ * Enter on a selected table selects a cell: the one Escape left, or else the first. On a selected cell, it opens
+ * the cell. The plugin's table opens any of its cells, however the table is written, writing the cell's text itself.
  */
 export function enter({ state, layout, cells }: TableContext): Action | null {
 	const table = selectedTable(state, layout);
 	if (!table) return null;
 	if (!cells.selected) return { type: 'cell', cell: cells.left ?? { row: 0, column: 0 } };
-	// The plugin's own table opens its cells itself, writing their text, so any table can open.
-	if (layout.ownTables) return { type: 'edit', cell: cells.selected };
-	if (!writtenByObsidian(state.doc, table)) return { type: 'refuse' };
-	return { type: 'open', pos: cellCaret(state.doc, table, cells.selected) };
+	return { type: 'edit', cell: cells.selected };
 }
 
 /**
@@ -351,30 +341,27 @@ function escapeOntoTable(state: EditorState, layout: Layout): Action | null {
 }
 
 /**
- * Delete at the end of the line above a table selects the table, as Obsidian does for Backspace from the
- * line below. Otherwise it would pull the table's first row up, or delete a blank line and open a cell.
- * On the plugin's own table it does nothing, as Obsidian's own table looks without the plugin: Obsidian lets
- * the Delete happen there and puts the blank line straight back. Delete at the end of a blank line usually
- * means that line, not the table.
+ * Delete at the end of the line above a table does nothing, as Obsidian's own table looks without the plugin:
+ * Obsidian lets the Delete happen there and puts the blank line straight back. Otherwise it would pull the table's
+ * first row up.
  */
 export function deleteForward(state: EditorState, layout: Layout): Action | null {
 	const { ranges, main } = state.selection;
 	if (ranges.length !== 1 || !main.empty) return null;
 	const line = state.doc.lineAt(main.head);
 	const table = main.head === line.to ? tableBelow(state, layout, line) : null;
-	if (table && layout.ownTables) return { type: 'stay' };
-	return table && { type: 'select', table, fromAbove: true };
+	return table && { type: 'stay' };
 }
 
 /**
- * Backspace beside the plugin's own table keeps Obsidian's rules for its own table, which look only for that one.
- * At the start of the line below, it selects the table, exactly, with no caret (STA-50); a second Backspace then
- * removes it. At the start of a blank line above a table, under a line of text, the caret moves up and nothing is
- * deleted: the text would otherwise end up against the table. Obsidian's table keeps Obsidian's rules.
+ * Backspace beside a table keeps Obsidian's rules for its own table, which look only for that one. At the start of
+ * the line below, it selects the table, exactly, with no caret (STA-50); a second Backspace then removes it. At the
+ * start of a blank line above a table, under a line of text, the caret moves up and nothing is deleted: the text
+ * would otherwise end up against the table.
  */
 export function backspace(state: EditorState, layout: Layout): Action | null {
 	const { ranges, main } = state.selection;
-	if (!layout.ownTables || ranges.length !== 1 || !main.empty) return null;
+	if (ranges.length !== 1 || !main.empty) return null;
 	const line = state.doc.lineAt(main.head);
 	if (main.head !== line.from) return null;
 	const above = tableAbove(layout, line);
@@ -384,11 +371,11 @@ export function backspace(state: EditorState, layout: Layout): Action | null {
 }
 
 /**
- * Backspace and Delete on a selected cell or a range of cells of the plugin's own table empty it, or delete the range's
- * rows or columns, as Obsidian's range does. On Obsidian's table, the edit guard keeps them doing nothing.
+ * Backspace and Delete on a selected cell or a range of cells empty it, or delete the range's rows or columns, as
+ * Obsidian's range does.
  */
-export function clearCells({ cells, layout }: TableContext, forward: boolean): Action | null {
-	return cells.selected && layout.ownTables ? { type: 'clear', forward } : null;
+export function clearCells({ cells }: TableContext, forward: boolean): Action | null {
+	return cells.selected ? { type: 'clear', forward } : null;
 }
 
 /** A key that would put a line break or a tab over a selected table does nothing, so it can't change it. */
@@ -398,7 +385,7 @@ export function stay(state: EditorState, layout: Layout): Action | null {
 
 
 /**
- * A key that types on a selected table or cell starts a new paragraph below the table, whichever side it
+ * A key that types on a selected table starts a new paragraph below the table, whichever side it
  * was selected from, and the key's text goes there. The table keeps its blank line below, and the
  * paragraph gets one before whatever follows it. Line breaks are added only where those are missing,
  * after the first blank line below the table so the caret's line is a new, empty one. With the lines
@@ -428,14 +415,13 @@ export function typeBelow({ state, layout }: TableContext): Action | null {
 }
 
 /**
- * A key that types on a selected cell of the plugin's own table replaces the cell's text, as a spreadsheet does (Brian,
- * 11/24): the cell opens emptied, a header cell keeping its freeze mark, and the key's text goes into it. On a range of
- * cells, it's the cell moved to last, the one Enter opens, and the range ends. A table selected whole, and Obsidian's
- * table, still start a paragraph below the table.
+ * A key that types on a selected cell replaces the cell's text, as a spreadsheet does (Brian, 11/24): the cell opens
+ * emptied, a header cell keeping its freeze mark, and the key's text goes into it. On a range of cells, it's the cell
+ * moved to last, the one Enter opens, and the range ends. A table selected whole starts a paragraph below the table.
  */
 export function typeOn(context: TableContext): Action | null {
 	const { state, layout, cells } = context;
-	if (layout.ownTables && cells.selected && selectedTable(state, layout)) return { type: 'replace', cell: cells.selected };
+	if (cells.selected && selectedTable(state, layout)) return { type: 'replace', cell: cells.selected };
 	return typeBelow(context);
 }
 
@@ -521,13 +507,9 @@ export function option(context: TableContext, forward: boolean): Action | null {
 	return context.cells.selected ? { type: 'stay' } : leave(context, forward);
 }
 
-/**
- * Shift with a jump stretches a range of cells to the table's edge that way, along its row or column, as a spreadsheet
- * does, on the plugin's own table. On Obsidian's table it does nothing on a selected cell, as it does with an arrow.
- */
-export function shifted({ cells, layout }: TableContext, direction: Direction): Action | null {
-	if (!cells.selected) return null;
-	return layout.ownTables ? extendCells(cells, edgeCell(cells.grid, cells.selected, direction), direction) : { type: 'stay' };
+/** Shift with a jump stretches a range of cells to the table's edge that way, along its row or column, as a spreadsheet does. */
+export function shifted({ cells }: TableContext, direction: Direction): Action | null {
+	return cells.selected ? extendCells(cells, edgeCell(cells.grid, cells.selected, direction), direction) : null;
 }
 
 /**
@@ -538,12 +520,9 @@ export function shiftedRowEnd(context: TableContext, forward: boolean): Action |
 	return shifted(context, forward ? 'right' : 'left') ?? stay(context.state, context.layout);
 }
 
-/** On Enter's caret: the one key move that means to open a cell. */
-export const opensCell = Annotation.define<boolean>();
-
 /**
- * On an open cell's write to the note, of the plugin's own table: its text, and the note's selection put where the
- * cell's caret is. The keys' checks and the caret rule leave it alone.
+ * On an open cell's write to the note: its text, and the note's selection put where the cell's caret is. The keys'
+ * checks and the caret rule leave it alone.
  */
 export const writesCell = Annotation.define<boolean>();
 
@@ -587,7 +566,7 @@ function keyMove(tr: Transaction): boolean {
  * as it was: it enters a table with no line beyond it.
  */
 export function landing(tr: Transaction, { layout, active, vim, left, cellSelected }: Landing): Action | null {
-	if (!tr.selection || tr.docChanged || !keyMove(tr) || tr.annotation(opensCell) || tr.annotation(writesCell)) return null;
+	if (!tr.selection || tr.docChanged || !keyMove(tr) || tr.annotation(writesCell)) return null;
 	if (!active || vim || left === 'arrow') return null;
 	const { ranges, main } = tr.selection;
 	if (ranges.length !== 1 || !main.empty) return null;
@@ -608,22 +587,21 @@ export function tab({ state, layout, cells }: TableContext, forward: boolean): A
 
 /**
  * What Copy takes: a selected cell's Markdown, a header cell's freeze mark left out, since it belongs to the table; or a
- * range of cells, which the plugin's own table copies as a table, in the forms Obsidian copies its own range in.
+ * range of cells, which the table copies as a table, in the forms Obsidian copies its own range in.
  */
 export type Copied = { text: string } | { table: Span; anchor: Cell; head: Cell };
 
 export function copied({ state, layout, cells }: TableContext): Copied | null {
 	const table = selectedTable(state, layout);
 	if (!table || !cells.selected) return null;
-	if (cells.anchor && layout.ownTables) return { table, anchor: cells.anchor, head: cells.selected };
+	if (cells.anchor) return { table, anchor: cells.anchor, head: cells.selected };
 	const source = cellSource(state.doc, table, cells.selected);
 	return { text: cells.selected.row === 0 ? withoutMark(source) : source };
 }
 
 /**
- * On a command's write to a table, which the edit guard lets through: a freeze mark, a Row or Column edit of the plugin's
- * own table (`rows`), which shows its cell itself, or a write to its selected cells (`cells`): Backspace, Delete, Cut and
- * Paste.
+ * On a command's write to a table, which the edit guard lets through: a freeze mark, a Row or Column edit (`rows`),
+ * which shows its cell itself, or a write to the selected cells (`cells`): Backspace, Delete, Cut and Paste.
  */
 export const writesTable = Annotation.define<'freeze' | 'rows' | 'cells'>();
 
@@ -657,14 +635,14 @@ export function stopsEdit(tr: Transaction, table: Span, cellSelected: boolean): 
 }
 
 /**
- * The caret rule, on the plugin's own table: a selection put inside a table's text by anything but a key or a press,
+ * The caret rule: a selection put inside a table's text by anything but a key or a press,
  * such as closing Find on a match, a search result, Undo or another plugin's command, would sit there unseen, and
  * typing would change the table. So the table is selected, with the cell holding the selection's start. A caret on
  * a table's edge, as a paste leaves it, keeps the keys' rules, and several selections are left as they are.
  */
 export function caretInTable(state: EditorState, layout: Layout): { table: Span; cell: Cell } | null {
 	const { ranges, main } = state.selection;
-	if (!layout.ownTables || ranges.length !== 1) return null;
+	if (ranges.length !== 1) return null;
 	const table = layout.tableAt(main.from);
 	if (!table || main.to > table.to || (main.from === table.from && main.to === table.to)) return null;
 	if (main.empty && (main.head === table.from || main.head === table.to)) return null;

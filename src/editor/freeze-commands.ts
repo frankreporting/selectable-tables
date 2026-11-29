@@ -1,10 +1,9 @@
 import { isolateHistory } from '@codemirror/commands';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { type Command, type Editor, type IconName, type MarkdownFileInfo, type MarkdownView, Menu, Notice } from 'obsidian';
-import { cellSelection, TABLE_CLASS } from './cells';
+import { cellSelection } from './cells';
 import { boundsOf, selectedTable, writesTable } from './decide';
 import { escapeCell, noteView, wholeTable } from './extension';
-import { canFreeze } from './freeze';
 import { defaultFreeze, freezeOf, hasMark, MAX_FROZEN_COLUMNS } from './freeze-mark';
 import { FreezeCommand, freezeAt, freezeChanges } from './freeze-write';
 import { openCells, ownTables, viewLayout } from './layout';
@@ -21,15 +20,10 @@ const FREEZES: { id: string; name: string; icon: IconName; command: FreezeComman
 /** The right-click menu's own section for them, which keeps them together. */
 const MENU_SECTION = 'selectable-tables-freeze';
 
-/** On a table's widget while a range of cells is dragged across. */
-const RANGE_CLASS = 'has-selection';
-/** Obsidian's handles for dragging a row or a column, inside a cell, with menus of their own. */
+/** The handles for dragging a row or a column, inside a cell, with menus of their own. */
 const HANDLES = '.table-row-drag-handle, .table-col-drag-handle';
 
-/**
- * A cell of one of a note's tables, and where that table is now: Obsidian's by its widget, which Obsidian keeps when it
- * builds the table anew, and the plugin's own by the plugin's list of the note's tables.
- */
+/** A cell of one of a note's tables, and where that table is now, by the plugin's list of the note's tables. */
 export interface Place {
 	table(): Span | null;
 	cell: Cell;
@@ -42,36 +36,10 @@ export interface Target {
 	open: EditorView | null;
 }
 
-/**
- * The cell an element is in, in one of the note's own tables. A cell can hold an embedded note with a table of
- * its own, whose cells aren't the table's, so the cell is the one whose table is the widget's.
- */
-function placeOf(view: EditorView, element: Element): (Place & { widget: HTMLElement }) | null {
-	const widget = element.closest<HTMLElement>(`.${TABLE_CLASS}`);
-	const table = widget?.parentElement === view.contentDOM ? widget.querySelector('table') : null;
-	let cell = element.closest<HTMLTableCellElement>('td, th');
-	while (cell && cell.closest('table') !== table) cell = cell.parentElement?.closest<HTMLTableCellElement>('td, th') ?? null;
-	const row = cell?.parentElement as HTMLTableRowElement | null | undefined;
-	if (!widget || !cell || !row) return null;
-	return { widget, table: () => tableOf(view, widget), cell: { row: row.rowIndex, column: cell.cellIndex } };
-}
-
-/**
- * The note's open cell: the plugin's own table's, or else an editor in the box Obsidian builds beside the cell's
- * rendered text.
- */
-function openCell(view: EditorView): { place: Place; editor: EditorView | null } | null {
+/** The note's open cell. */
+function openCell(view: EditorView): { place: Place; editor: EditorView } | null {
 	const own = openCells.get(view);
-	if (own && own.note === view) return { place: { table: () => own.table(), cell: own.cell }, editor: own.view };
-	if (view.state.facet(ownTables)?.spans(view.state)) return null;
-	const editor = view.contentDOM.querySelector<HTMLElement>(`:scope > .${TABLE_CLASS} .table-cell-wrapper .cm-editor`);
-	const place = editor && placeOf(view, editor);
-	return editor && place ? { place, editor: EditorView.findFromDOM(editor) } : null;
-}
-
-/** The table a widget draws, while the widget is still in the note. */
-function tableOf(view: EditorView, widget: HTMLElement): Span | null {
-	return widget.parentElement === view.contentDOM ? viewLayout(view).tableAt(view.posAtDOM(widget)) : null;
+	return own && own.note === view ? { place: { table: () => own.table(), cell: own.cell }, editor: own.view } : null;
 }
 
 /** The note's selected cell, or else its open one. */
@@ -84,13 +52,9 @@ export function targetIn(view: EditorView): Target | null {
 	return open && span ? { table: span, cell: open.place.cell, open: open.editor } : null;
 }
 
-/**
- * Whether this note's tables can pin rows: the plugin's own pin only on a computer, and Obsidian's wherever the browser
- * runs scroll-driven animations.
- */
+/** Whether this note's tables can pin rows: only on a computer. */
 function pins(view: EditorView): boolean {
-	const own = view.state.facet(ownTables);
-	return own?.spans(view.state) ? own.pins(view) : canFreeze();
+	return view.state.facet(ownTables)?.pins(view) ?? false;
 }
 
 /** Whether a command does anything on a table: Unfreeze needs a mark, or a table the default freezes (BMT-140). */
@@ -103,8 +67,7 @@ function offered(command: FreezeCommand, view: EditorView, table: Span): boolean
 
 /**
  * Writes a table's new freeze mark, in one step that Undo takes back alone. An open cell closes first, as Escape
- * closes it, and is selected: Obsidian would otherwise route the change to the cell's text through the cell's
- * own editor. The selected cell stays selected, and the whole table stays selected underneath it.
+ * closes it, and is selected. The selected cell stays selected, and the whole table stays selected underneath it.
  */
 function run(view: EditorView, command: FreezeCommand) {
 	const found = targetIn(view);
@@ -132,12 +95,12 @@ function run(view: EditorView, command: FreezeCommand) {
 /**
  * A menu item, on the cell that was right-clicked. An open cell closes first, that one or another, and the
  * right-clicked cell is selected, as Escape leaves a cell, so the command runs from there and leaves it
- * selected, with the keyboard in the note. A table Obsidian has since taken away does nothing. Says whether
+ * selected, with the keyboard in the note. A table that has since gone does nothing. Says whether
  * the cell is selected.
  */
 export function selectAt(view: EditorView, place: Place): boolean {
 	const open = openCell(view);
-	if (open && !(open.editor && escapeCell(open.editor))) return false;
+	if (open && !escapeCell(open.editor)) return false;
 	const table = place.table();
 	const { cell } = place;
 	if (!table) return false;
@@ -149,7 +112,7 @@ export function selectAt(view: EditorView, place: Place): boolean {
 }
 
 /**
- * Items tables.ts puts before the freeze items, on the plugin's own table: Obsidian's Row, Column and Sort, which
+ * Items tables.ts puts before the freeze items: Obsidian's Row, Column and Sort, which
  * its own table menu has over its own table (src/own-table/table-commands.ts). A drag handle's menu is its row's or
  * its column's, and a right-click inside a range of cells gets the range's menu (src/own-table/range-menu.ts), with no
  * freeze items, as Obsidian's range has none.
@@ -162,10 +125,10 @@ export function setTableItems(items: TableItems | null): void {
 	tableItems = items;
 }
 
-/** The items for a right-clicked cell: the plugin's own table's Row, Column and Sort, then the freeze items, in a section of their own. */
+/** The items for a cell: the table's Row, Column and Sort, then the freeze items, in a section of their own. */
 function addItems(menu: Menu, view: EditorView, place: Place) {
 	if (!place.table()) return;
-	if (tableItems && view.state.facet(ownTables)?.spans(view.state)) tableItems(menu, view, place);
+	if (tableItems) tableItems(menu, view, place);
 	addFreezeItems(menu, view, place);
 }
 
@@ -193,20 +156,18 @@ export function cellMenu(menu: Menu, editor: Editor, info: MarkdownView | Markdo
 }
 
 /**
- * Obsidian's own menu for a cell that isn't open. It comes from Menu.forEvent, which prevents the event's
- * default and gives the same menu to a later listener on that event: this one, on the note's content, hears it
- * after the cell does. A right-click inside an open cell is left to `editor-menu`. A range dragged across cells
- * keeps Obsidian's menu for the range, where no one cell is "here", and so do the handles for dragging a row or a
- * column, whose menus are for that row or column.
+ * The menu for a cell that isn't open. It comes from Menu.forEvent, which prevents the event's default and gives the
+ * same menu to a later listener on that event. A right-click inside an open cell is left to `editor-menu`. Where
+ * Obsidian draws its own table, its menu is left as it is.
  */
 export const tableMenus = ViewPlugin.define((view) => {
-	/** A right-clicked cell of the plugin's own table, or of a copy of a pinned one; null inside an open cell, left to `editor-menu`. */
+	/** A right-clicked cell of a table, or of a copy of a pinned one; null inside an open cell, left to `editor-menu`; undefined where the plugin draws no tables. */
 	const ownPlace = (target: Element) => {
 		const own = view.state.facet(ownTables);
 		if (!own?.spans(view.state)) return undefined;
 		return target.closest('.cm-editor') === view.dom ? own.cellAt(view, target) : null;
 	};
-	// The plugin's own table has no menu of Obsidian's: a right-click on a cell makes one, which stops the editor's own
+	// The plugin's table has no menu of Obsidian's: a right-click on a cell makes one, which stops the editor's own
 	// menu as Obsidian's table menu does. Its Row, Column and Sort items go in as the event starts, as a cell's own
 	// listener adds them in Obsidian's table, so they come before a link's items, which Obsidian's editor adds from the
 	// note's content, and the menu orders sections it doesn't know by when their items came.
@@ -241,14 +202,8 @@ export const tableMenus = ViewPlugin.define((view) => {
 		const target = event.target as Element;
 		const place = caught?.event === event ? caught.place : ownPlace(target);
 		caught = null;
-		if (place !== undefined) {
-			// The freeze items come last, on the plugin's table as on Obsidian's.
-			if (place) addFreezeItems(Menu.forEvent(event), view, place);
-			return;
-		}
-		if (target.closest('.cm-editor') !== view.dom || !event.defaultPrevented || target.closest(HANDLES)) return;
-		const at = placeOf(view, target);
-		if (at && !at.widget.classList.contains(RANGE_CLASS)) addItems(Menu.forEvent(event), view, at);
+		// The freeze items come last.
+		if (place) addFreezeItems(Menu.forEvent(event), view, place);
 	};
 	view.contentDOM.addEventListener('contextmenu', onOwnMenu, true);
 	view.contentDOM.addEventListener('contextmenu', onMenu);

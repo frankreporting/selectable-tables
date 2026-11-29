@@ -9,11 +9,6 @@ export interface Layout {
 	tableAt(pos: number): Span | null;
 	/** Whether the line holding `pos` is drawn as text, not replaced by a block widget or hidden. */
 	isTextLine(pos: number): boolean;
-	/**
-	 * Whether the plugin draws these tables itself, not Obsidian: ↑ and ↓ stop on them, Enter opens no cell of theirs
-	 * yet, and the plugin keeps Obsidian's rules for the lines beside them, which Obsidian keeps only for its own.
-	 */
-	ownTables?: boolean;
 }
 
 /** One of the plugin's own tables, for its selected cell: the plugin's table draws it, whenever its row is drawn. */
@@ -119,14 +114,12 @@ export function spansLayout(spans: readonly Span[], drawn: Pick<Layout, 'isTextL
 	return {
 		tableAt: (pos) => spanAt(spans, pos),
 		isTextLine: (pos) => !spanAt(spans, pos) && drawn.isTextLine(pos),
-		ownTables: true,
 	};
 }
 
 /**
  * The block that holds `pos`, from a line block that may be made of several. A block widget whose
- * start is exclusive comes with an empty text part at its start, and Obsidian draws a table that way
- * at a note's start or right below the frontmatter, so a widget part wins over a text part.
+ * start is exclusive comes with an empty text part at its start, so a widget part wins over a text part.
  */
 export function partAt(line: BlockInfo, pos: number): BlockInfo {
 	const parts: BlockType | readonly BlockInfo[] = line.type;

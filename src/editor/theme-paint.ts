@@ -4,8 +4,11 @@
  * body's, the table's, the widget's and the note's. This reads those from the page, so it follows whatever
  * a theme does, with no list of themes. It only reads: styles.css paints frozen cells over the theme's own
  * colors, so freeze.ts reads a table before marking it. It also reads what shows at the cells' corners, for
- * the pinned rows to lay under their cells, since a theme can round them.
+ * the pinned rows to lay under their cells, since a theme can round them. And it reads how body rows look, for the
+ * plugin's empty rows (`readRowLook`).
  */
+
+import type { Line, RowLook } from '../own-table/empty-rows';
 
 /**
  * On the widget, what odd and even cells are painted with: the header's, and the body's odd and even rows'.
@@ -172,4 +175,61 @@ export function readPaint(widget: HTMLElement, table: HTMLTableElement, drawn: (
 	});
 	const typical = rows.every((row) => row && row.cells.length > 2 && quiet(row)) && [odd, even].every((row) => row?.nextElementSibling);
 	return { collapsed: getComputedStyle(table).borderCollapse === 'collapse', variables, typical };
+}
+
+/** What `readRowLook` reads: how rows look, and what's behind the table's body, as layers down to a solid color. */
+export interface RowRead {
+	look: RowLook;
+	base: string;
+	/** Whether none of the rows read was under the pointer or holding an open cell, which a theme can paint differently. */
+	quiet: boolean;
+}
+
+/** A cell's line above or below it. */
+function lineOf(style: CSSStyleDeclaration, side: 'top' | 'bottom'): Line {
+	const kind = style.getPropertyValue(`border-${side}-style`);
+	const width = kind === 'none' || kind === 'hidden' ? 0 : parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0;
+	return { width, color: style.getPropertyValue(`border-${side}-color`) };
+}
+
+/**
+ * Reads how the theme paints the body rows of `table`, for the plugin's empty rows (BMT-149): the colors of the
+ * first two cells of an odd and an even row and of their rows, and the lines above and below a row in the middle
+ * of those drawn, where no rule for a first or last row reaches. Only rows `drawn` count. Null until a row is drawn.
+ */
+export function readRowLook(table: HTMLTableElement, drawn: (row: HTMLTableRowElement) => boolean): RowRead | null {
+	const body = table.tBodies[0];
+	if (!body) return null;
+	const [odd, even] = bodyRows(table, drawn);
+	if (!odd?.cells[0]) return null;
+	const colors = (cell: HTMLTableCellElement | undefined) => {
+		const found: string[] = [];
+		if (cell) stack(cell, body, found);
+		return found;
+	};
+	const kinds = (row: HTMLTableRowElement) => [colors(row.cells[0]), colors(row.cells[1] ?? row.cells[0])] as const;
+	const oddCells = kinds(odd);
+	const evenCells = even?.cells[0] ? kinds(even) : oddCells;
+	// The lines from a row with a drawn row on each side, passing over any under the pointer.
+	let middle: HTMLTableRowElement | undefined;
+	for (const row of Array.from(body.rows)) {
+		if (!drawn(row)) continue;
+		const before = row.previousElementSibling;
+		const after = row.nextElementSibling;
+		if (!before?.instanceOf(HTMLTableRowElement) || !after?.instanceOf(HTMLTableRowElement) || !drawn(before) || !drawn(after)) continue;
+		middle ??= row;
+		if (quiet(row)) {
+			middle = row;
+			break;
+		}
+	}
+	const lines = middle ?? odd;
+	const style = getComputedStyle(lines.cells[1] ?? lines.cells[0]!);
+	const behind: string[] = [];
+	if (!stack(body, null, behind)) behind.push(PAGE_FALLBACK);
+	return {
+		look: { cells: [oddCells, evenCells], top: lineOf(style, 'top'), bottom: lineOf(style, 'bottom') },
+		base: layers(behind),
+		quiet: [odd, even, lines].every((row) => !row || quiet(row)),
+	};
 }

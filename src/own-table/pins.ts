@@ -5,6 +5,7 @@ import { canFreeze } from '../editor/freeze';
 import { type Freeze, freezeOf } from '../editor/freeze-mark';
 import type { Cell } from '../editor/table-text';
 import { type Paint, readPaint } from '../editor/theme-paint';
+import { EMPTY_EVEN, EMPTY_ODD } from './empty-rows';
 import { usesBars } from './bar';
 import { type LineMatch, paintMatches } from './matches';
 import { carryRange, frozenIn, pinsFit, railOf, stickyTops, stripWidth } from './pin-sums';
@@ -303,13 +304,22 @@ function rowCopy(tr: HTMLTableRowElement, columns: number, row: number | null): 
 	return copy;
 }
 
-/** A spacer row's copy, as tall, across `columns`. */
+/**
+ * A spacer row's copy, as tall, across `columns`: a cell for each, as the spacer has, where it stands for rows drawn
+ * empty, and a hidden filler when the table has more columns, as a drawn row's copy has.
+ */
 function spacerCopy(tr: HTMLTableRowElement, columns: number): HTMLTableRowElement {
 	const copy = createEl('tr', { cls: Array.from(tr.classList) });
-	const td = copy.createEl('td');
-	td.colSpan = Math.max(1, columns);
+	const cells = Math.max(1, columns);
+	if (tr.cells.length > 1) {
+		for (let column = 0; column < cells; column++) copy.createEl('td');
+		if (cells < tr.cells.length) copy.append(filler());
+	} else copy.createEl('td').colSpan = cells;
 	return copy;
 }
+
+/** The empty rows a spacer is drawn as, for its copy to draw the same. */
+const EMPTY_VARIABLES = [EMPTY_ODD, EMPTY_EVEN];
 
 /**
  * Where a row is laid out on the screen, down the page, leaving out its own move: a carried row's, as its animation has
@@ -1319,6 +1329,7 @@ export class Pins {
 					mirror.height = height;
 					(mirror.tr.firstElementChild as HTMLElement).style.height = height;
 				}
+				for (const name of EMPTY_VARIABLES) setStyle(mirror.tr, name, tr.style.getPropertyValue(name) || null);
 			}
 			want.push(mirror.tr);
 		}

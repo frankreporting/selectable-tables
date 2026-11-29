@@ -5,11 +5,13 @@ import { CELL_CLASS, HOLDS_CELL_CLASS } from '../editor/cells';
 import { type Bounds, boundsOf, type Grid, sameCell, writesCell } from '../editor/decide';
 import { OWN_BORDERS_CLASS } from '../editor/freeze';
 import { markedCells } from '../editor/freeze-mark';
+import { readRowLook, type RowRead } from '../editor/theme-paint';
 import { type DrawnTable, openCells } from '../editor/layout';
 import { type Cell, rowCells, type Span } from '../editor/table-text';
 import { fitColumns, measureCell, type Metrics, rowHeight, type Words } from './estimate';
 import { Bar, SLIDE_VARIABLE, SLIDES_CLASS, TIMELINE_VARIABLE, usesBars } from './bar';
 import { blockCount, blockHeight, blockOf, blockRows, blockSpans, bodyLayout, topInBlock } from './blocks';
+import { EMPTY_BASE, EMPTY_EVEN, EMPTY_ODD, emptyRows } from './empty-rows';
 import { domOf, looseDiv } from './dom';
 import { BOX_CLASS, BOX_ID, turned } from './boxes';
 import { covers, Heights, type RowRange, type Visible, wanted } from './heights';
@@ -39,6 +41,17 @@ const HTML_MARK = '<!-- obsidian -->';
  */
 const OVER = 1500;
 const MARGIN = 1300;
+/**
+ * How far past the pane rows are drawn, and drawn again, for now: OVER and MARGIN, unless the debug switch holds rows
+ * back (`drawAhead`), so empty rows can be looked at with the table still. Less than 0 leaves part of the pane to them.
+ */
+let over = OVER;
+let margin = MARGIN;
+/** For checks: draws rows only to `px` past the pane, or as usual with null. Each model draws again on its next draw. */
+export function drawAhead(px: number | null): void {
+	over = px ?? OVER;
+	margin = px ?? MARGIN;
+}
 /** A table of no more rows than this is drawn whole, as Obsidian draws it: no rows come in as it scrolls. */
 const WHOLE = 100;
 /** Rows that leave the page are kept, to put back without rendering again; past this many, the oldest go. */
@@ -55,6 +68,8 @@ const SPACER_CLASS = 'selectable-tables-spacer';
 const PARITY_CLASS = 'selectable-tables-parity';
 /** On a block's hidden first and last rows, which only count for a theme's rules for a table's first and last rows. */
 const EDGE_CLASS = 'selectable-tables-edge';
+/** On rows painted over the theme's colors where they pin, or carry or lift an open cell: pins.ts's. */
+const PAINTED_ROWS = ['selectable-tables-pinned-row', 'selectable-tables-carried', 'selectable-tables-lifted-row'];
 
 /** What draws with a size the text can't tell: pictures and players. */
 const MEDIA = 'img, video, audio, iframe';
@@ -153,12 +168,29 @@ function cellBox(owner: Document, content: Node[] = []): HTMLDivElement {
 	return box;
 }
 
-/** A spacer row: one cell across the table. */
+/** A spacer row: one cell across the table, or one per column for one that stands in for rows (`standIn`). */
 function spacer(...classes: string[]): HTMLTableRowElement {
 	// Only room for rows not drawn, so screen readers skip it: the rows' own numbers say where each one is.
 	const tr = createEl('tr', { cls: [SPACER_CLASS, ...classes], attr: { 'aria-hidden': 'true' } });
 	tr.createEl('td');
 	return tr;
+}
+
+/**
+ * A spacer that stands in for rows has a cell per column, so the theme draws the lines between columns on it as on
+ * the rows drawn, and its empty rows line up with theirs (BMT-149). Its first cell, which holds its height, stays.
+ */
+function standIn(tr: HTMLTableRowElement, columns: number): void {
+	const count = Math.max(1, columns);
+	while (tr.cells.length > count) tr.lastElementChild?.remove();
+	while (tr.cells.length < count) tr.createEl('td');
+}
+
+/** Sets a custom property on an element, or takes it off with null, only if it changed. */
+function setVariable(el: HTMLElement, name: string, value: string | null): void {
+	if (value === null) {
+		if (el.style.getPropertyValue(name)) el.style.removeProperty(name);
+	} else if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
 }
 
 /** The renderer's children for a batch of rendered rows, such as embeds, and how many of its rows are still kept. */
@@ -167,10 +199,11 @@ interface Batch {
 	rows: number;
 }
 
-/** The heights a draw reads back from the page. */
+/** The heights a draw reads back from the page, and how the theme paints rows, the first time there are rows to read. */
 interface Measured {
 	rows: [number, number][];
 	head: number;
+	look: RowRead | null;
 }
 
 /** What part of the table is on screen, and the block CodeMirror keeps still as heights change, or -1. */
@@ -282,6 +315,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	private metrics: Metrics | null = null;
 	/** The shape is to be worked out again from the whole text. */
 	private stale = true;
+	/** How the theme paints body rows, read once rows are drawn, for the empty rows; read again for a new look. */
+	private rowRead: RowRead | null = null;
 	/** The note's text the shape holds for. A change from any other text works the shape out again. */
 	private text: Text | null = null;
 	/** Counts the shapes worked out from the whole text, so the blocks' decorations can tell their heights are old. */
@@ -1295,6 +1330,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	/** The sizes changed, the theme's (`look`) or the pane's: the shape is worked out again. */
 	resize(look = false): void {
 		this.pins.forget(look);
+		if (look) this.rowRead = null;
 		this.stale = true;
 		this.metrics = null;
 		this.todo = true;
@@ -1437,6 +1473,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		dom.setAttribute(BOX_ID, String(this.id));
 		const block: Block = { index, dom, table, colgroup, thead, tbody, lead: spacer(PARITY_CLASS, EDGE_CLASS), above: spacer(), parity: spacer(PARITY_CLASS), below: spacer(), gap: spacer(), tail: spacer(PARITY_CLASS, EDGE_CLASS), applied: '', dressed: '' };
 		this.blocks[index] = block;
+		if (this.rowRead) setVariable(dom, EMPTY_BASE, this.rowRead.base);
 		// A block that comes into the page is drawn where the table is sideways, in its first frame.
 		this.dress(block);
 		return block;
@@ -1524,7 +1561,8 @@ export class Model implements Span, DrawnTable, DragTable {
 			block.colgroup.empty();
 			for (const width of widths) block.colgroup.createEl('col').style.width = `${width}px`;
 			block.table.style.width = this.tableWidth(widths);
-			for (const row of [block.lead, block.above, block.parity, block.below, block.gap, block.tail]) (row.firstChild as HTMLTableCellElement).colSpan = Math.max(1, this.columns);
+			for (const row of [block.lead, block.parity, block.tail]) (row.firstChild as HTMLTableCellElement).colSpan = Math.max(1, this.columns);
+			for (const row of [block.above, block.below, block.gap]) standIn(row, this.columns);
 			if (block.applied) changed = true;
 			block.applied = key;
 		}
@@ -1542,6 +1580,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		const held = this.heldRow();
 		const open = held?.index ?? -1;
 		const top = (row: number) => this.heights.top(row);
+		const look = this.rowRead?.look ?? null;
 		for (const block of this.blocks) {
 			if (!block || block.index >= this.blockCount) continue;
 			const body = bodyLayout(this.heights, block.index, this.drawn, (row) => this.rendered.has(row));
@@ -1550,25 +1589,26 @@ export class Model implements Span, DrawnTable, DragTable {
 			// The open cell's row, kept in the page away from the rows drawn, sits among spacers of its own. Its stripe may
 			// be off while it's out of view; the drawn rows' are right.
 			const apart = held && open >= first && open < end && (open < run.first || open >= run.end) ? held.tr : null;
-			let above = body.above;
-			let below = body.below;
-			let gap: number | null = null;
+			// The rows each spacer stands for, [first, end), or null for none.
+			let above: RowRange | null = run.first > first ? { first, end: run.first } : null;
+			let below: RowRange | null = run.end < end ? { first: run.end, end } : null;
+			let gap: RowRange | null = null;
 			let parity = body.parity;
 			let openFirst = false;
 			if (apart && run.end <= run.first) {
-				above = open > first ? top(open) - top(first) : null;
-				below = open + 1 < end ? top(end) - top(open + 1) : null;
+				above = open > first ? { first, end: open } : null;
+				below = open + 1 < end ? { first: open + 1, end } : null;
 				parity = false;
 				openFirst = true;
 			} else if (apart && open < run.first) {
-				above = open > first ? top(open) - top(first) : null;
-				gap = run.first > open + 1 ? top(run.first) - top(open + 1) : null;
+				above = open > first ? { first, end: open } : null;
+				gap = run.first > open + 1 ? { first: open + 1, end: run.first } : null;
 				const before = (body.lead ? 1 : 0) + (above !== null ? 1 : 0) + 1 + (gap !== null ? 1 : 0);
 				parity = (((run.first - before) % 2) + 2) % 2 === 1;
 				openFirst = true;
 			} else if (apart) {
-				gap = open > run.end ? top(open) - top(run.end) : null;
-				below = open + 1 < end ? top(end) - top(open + 1) : null;
+				gap = open > run.end ? { first: run.end, end: open } : null;
+				below = open + 1 < end ? { first: open + 1, end } : null;
 			}
 			const want: HTMLTableRowElement[] = [];
 			if (body.lead) want.push(block.lead);
@@ -1594,14 +1634,20 @@ export class Model implements Span, DrawnTable, DragTable {
 			if (below !== null) want.push(block.below);
 			if (body.tail) want.push(block.tail);
 			if (block.table.getAttribute('aria-rowcount') !== rows) block.table.setAttribute('aria-rowcount', rows);
-			const height = (row: HTMLTableRowElement, px: number | null) => {
-				const cell = row.firstChild as HTMLTableCellElement;
-				const value = `${Math.max(0, px ?? 0)}px`;
+			// Each spacer is as tall as the rows it stands for, and drawn as them, empty, once the theme's rows are read.
+			// Its pattern starts where it meets the rows drawn: the spacer above them, and a gap below the open cell's row, at
+			// their bottom.
+			const stand = (tr: HTMLTableRowElement, range: RowRange | null, from: 'top' | 'bottom') => {
+				const cell = tr.firstChild as HTMLTableCellElement;
+				const px = range ? top(range.end) - top(range.first) : 0;
+				const value = `${Math.max(0, px)}px`;
 				if (cell.style.height !== value) cell.style.height = value;
+				setVariable(tr, EMPTY_ODD, range && look ? emptyRows(look, 0, { ...range, height: px }, from) : null);
+				setVariable(tr, EMPTY_EVEN, range && look ? emptyRows(look, 1, { ...range, height: px }, from) : null);
 			};
-			height(block.above, above);
-			height(block.below, below);
-			height(block.gap, gap);
+			stand(block.above, above, 'bottom');
+			stand(block.below, below, 'top');
+			stand(block.gap, gap, openFirst ? 'bottom' : 'top');
 			const keep = new Set<Node>(want);
 			for (let node = block.tbody.firstChild; node; ) {
 				const next = node.nextSibling;
@@ -1992,8 +2038,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.placeBox(null);
 		const whole = this.count <= WHOLE;
 		const coming = this.keptRow();
-		if (!force && !this.dirty.size && (coming < 0 || this.rendered.has(coming)) && (whole ? this.drawn.first === 0 && this.drawn.end === this.count : covers(this.heights, this.drawn, visible, MARGIN))) return;
-		const { first, end } = whole ? { first: 0, end: this.count } : wanted(this.heights, visible, OVER);
+		if (!force && !this.dirty.size && (coming < 0 || this.rendered.has(coming)) && (whole ? this.drawn.first === 0 && this.drawn.end === this.count : covers(this.heights, this.drawn, visible, margin))) return;
+		const { first, end } = whole ? { first: 0, end: this.count } : wanted(this.heights, visible, over);
 		// The row at the pane's top stays still while rows above it take their real heights. CodeMirror keeps the top
 		// of the block it anchors on still, and moves the note for any change in the blocks above it, so the anchor is
 		// kept in that block: by the estimates alone, near a seam, it could fall in the block above, and both would move
@@ -2127,7 +2173,22 @@ export class Model implements Span, DrawnTable, DragTable {
 		for (const [row, tr] of this.rendered) if (tr.isConnected) rows.push([row, tr.getBoundingClientRect().height]);
 		const thead = this.blocks[0]?.thead;
 		const head = thead?.isConnected ? (thead.firstElementChild?.getBoundingClientRect().height ?? 0) : 0;
-		return { rows, head };
+		// Only a table drawn in part has rows standing in for others.
+		return { rows, head, look: this.count <= WHOLE || this.rowRead?.quiet ? null : this.readLook() };
+	}
+
+	/**
+	 * How the theme paints the body's rows, from a block in the page with rows drawn: rows that only stand in for others,
+	 * and what pins, which is painted over the theme's colors, don't count.
+	 */
+	private readLook(): RowRead | null {
+		const drawn = (tr: HTMLTableRowElement) => !tr.hasClass(SPACER_CLASS) && !PAINTED_ROWS.some((cls) => tr.hasClass(cls));
+		for (const block of this.blocks) {
+			if (!block?.dom.isConnected) continue;
+			const read = readRowLook(block.table, drawn);
+			if (read) return read;
+		}
+		return null;
 	}
 
 	/** Takes the drawn rows' real heights, and moves the note by however much they moved the row at the pane's top. */
@@ -2140,8 +2201,14 @@ export class Model implements Span, DrawnTable, DragTable {
 			this.headHeight = measured.head;
 			changed = true;
 		}
+		const painted = !!measured.look && measured.look.base !== this.rowRead?.base;
+		if (measured.look) this.rowRead = measured.look;
+		if (painted) for (const block of this.blocks) if (block) setVariable(block.dom, EMPTY_BASE, this.rowRead!.base);
 		this.drawnAll();
-		if (!changed) return;
+		if (!changed) {
+			if (measured.look) this.arrange();
+			return;
+		}
 		this.arrange();
 		this.placeBar();
 		this.pins.measure();

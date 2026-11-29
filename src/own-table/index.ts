@@ -16,7 +16,7 @@ import { CLICKS_CLASS, clickSelectsCells } from './cell-drag';
 import { blockSpans } from './blocks';
 import { BOX_CLASS, BOX_ID, type BoxRange, boxes, turned } from './boxes';
 import { availableWidth, forgetMetrics, knownMetrics, lookChanged, metricsFor } from './metrics';
-import { type Click, Model, skewEstimates } from './model';
+import { type Click, drawAhead, Model, skewEstimates } from './model';
 import { profile, timed } from './profile';
 import { Swipes, wheelStep } from './sideways';
 import { linesOf } from './shape';
@@ -526,6 +526,14 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			},
 			skew: skewEstimates,
 			profile,
+			/**
+			 * Checks: rows are drawn only to `px` past the pane, less than 0 leaving part of it to empty rows, or as usual with
+			 * null, so the empty rows that stand in for rows not drawn can be looked at with the table still (BMT-149).
+			 */
+			drawAhead(px: number | null) {
+				drawAhead(px);
+				for (const editor of editors) for (const model of editor.view.state.field(tables, false)?.models ?? []) model.schedule(true);
+			},
 			/** Timing runs: tables scroll sideways in their box again, as before the scrollbar, to compare against. */
 			boxes(on: boolean) {
 				useBoxes(on);

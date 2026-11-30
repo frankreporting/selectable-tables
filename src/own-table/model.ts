@@ -839,12 +839,6 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (this.pins.headed) this.placeBar();
 	}
 
-	/** The debug switch for the one header changed (header.ts): what pins is drawn and placed again. */
-	repin(): void {
-		this.pins.measure();
-		this.placeBar();
-	}
-
 	/** The open cell's editor changed its height: the rows are measured again, and what pins is placed again. */
 	cellResized(): void {
 		this.schedule(true);
@@ -944,7 +938,7 @@ export class Model implements Span, DrawnTable, DragTable {
 
 	/**
 	 * Where the cell to show is, and what covers the cells that pass under what's pinned. A pinned cell is measured where
-	 * it's drawn on top: a copy in the strip, or in the frozen rows' copy of the block crossing the pane's top.
+	 * it's drawn on top: a copy in the strip, or in a long table's one header.
 	 */
 	private readShow(): ShowRead | null {
 		const view = this.view;
@@ -1413,8 +1407,7 @@ export class Model implements Span, DrawnTable, DragTable {
 
 	/**
 	 * Has a block hear the presses on its cells, and the one header's stand-in for a block (`header`, header.ts), which
-	 * sits outside the note's text: a press on a copy of a frozen row there does what one on a block's copy does, on the
-	 * real cell.
+	 * sits outside the note's text: a press on its copy of a frozen row acts on the real cell, as one on a strip's copy does.
 	 */
 	wire(dom: HTMLElement, header = false): void {
 		// A click on a cell selects it, and a double-click opens it with the caret where it landed, or with the setting

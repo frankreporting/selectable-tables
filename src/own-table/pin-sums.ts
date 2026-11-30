@@ -49,8 +49,6 @@ export function pinsFit(freeze: Freeze, sizes: FitSizes): { rows: boolean; colum
 }
 
 export interface RailBlock {
-	first: boolean;
-	last: boolean;
 	/** Where the block's table starts and ends, down from the block's top. */
 	tableTop: number;
 	tableBottom: number;
@@ -59,21 +57,14 @@ export interface RailBlock {
 }
 
 /**
- * Where a block's copy of the frozen rows can ride, as the `top` and `bottom` of its rail in the block, for rows
- * `pinned` px tall together, with a shadow `shade` px deep under them. The copy has no height and sticks where rows
- * pin, so it's there while the rail crosses that line, and the block clips the rest. The first block's rail starts at
- * the table's top, so the copy lies over the real rows there. Every other block's starts the rows' height and the
- * shadow's depth above its top, and every block but the last ends the rows' height below its bottom: across a seam,
- * one block's copy and shadow slide out of its block as the next one's slide in, and the two halves make one. Started
- * only the rows' height above, the next block's shadow would ride in at its top while the seam crosses the shadow, a
- * band of its own below the one sliding out (STA-41). The last block's ends the rows' height above the table's end,
- * so the rows leave with it.
+ * Where the shadow under a table of one block's pinned rows can ride, as the `top` and `bottom` of its rail in the
+ * block, for rows `pinned` px tall together. What's on the rail has no height and sticks where rows pin, so it's there
+ * while the rail crosses that line. The rail starts at the table's top and ends the rows' height above the table's end,
+ * so the shadow leaves with the rows. A table of more blocks has one header on a rail of its own, outside its blocks
+ * (header.ts).
  */
-export function railOf(block: RailBlock, pinned: number, shade = 0): { top: number; bottom: number } {
-	return {
-		top: block.first ? block.tableTop : -(pinned + shade),
-		bottom: block.last ? block.height - block.tableBottom + pinned : -pinned,
-	};
+export function railOf(block: RailBlock, pinned: number): { top: number; bottom: number } {
+	return { top: block.tableTop, bottom: block.height - block.tableBottom + pinned };
 }
 
 /** What carrying an open frozen row down a table of more blocks reads, all on the screen but `scroll`. */
@@ -92,8 +83,8 @@ export interface CarrySizes {
 
 /**
  * The note's scroll offsets between which an open frozen row of a table of more blocks moves down with the note, so it
- * lies where the blocks' copies of the frozen rows pin (STA-93): from where it reaches its place under the rows above
- * it, to where the last block's copies leave with the table's end (`railOf`). Between them the row moves as far as
+ * lies where the one header's copy of the frozen rows pins (STA-93): from where it reaches its place under the rows above
+ * it, to where the header leaves with the table's end. Between them the row moves as far as
  * the note scrolls; it rests at its place in the table before, and that far down after.
  */
 export function carryRange(at: CarrySizes): { from: number; to: number } {

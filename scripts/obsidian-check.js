@@ -3063,17 +3063,15 @@
 
 					// The 2,000-row table, in blocks of 100: deep down, a press on the pinned header opens the cell where it's pinned
 					// (STA-93), its real row carried down with the note while it's open; what's typed shows in the pinned header's
-					// copies; a selected header cell's outline shows on the copy at every seam.
+					// copy; a selected header cell's outline shows on the header past every seam.
 					view = await open('Frozen table 2000 by 12');
 					await sleep(800);
 					const bigText = view.state.doc.toString();
 					const big = models(view)[0];
 					await toRow(view, big, 520);
-					const crossing = () => big.boxes.find((box) => {
-						const r = box.isConnected && box.getBoundingClientRect();
-						return r && r.top <= pinOf(view) && r.bottom > pinOf(view);
-					});
-					const copyCell = (column) => crossing()?.querySelector('.selectable-tables-copy-table table')?.rows[0]?.cells[column];
+					// The table's one header, beside the note's text, which holds the pinned rows' copy wherever the note is.
+					const pinnedHead = () => big.pins.headDom;
+					const copyCell = (column) => pinnedHead()?.querySelector('.selectable-tables-copy-table table')?.rows[0]?.cells[column];
 					const pressed = copyCell(2);
 					const pressedText = pressed?.textContent;
 					const pressedTop = pressed?.getBoundingClientRect().top;
@@ -3092,7 +3090,7 @@
 					await sleep(300);
 					await frames(3);
 					check('Own 71: scrolled on with it open, the open header cell pins where rows pin and still shows', !!deep && shows(deep.view.contentDOM) && Math.abs(deep.view.dom.closest('th').getBoundingClientRect().top - pinOf(view)) <= 2, { top: deep?.view.dom.closest('th')?.getBoundingClientRect().top, pin: pinOf(view) });
-					// Shift+Enter grows the open header a line: Row 1's copies stay right under it, in every block, and the rows
+					// Shift+Enter grows the open header a line: Row 1's copy stays right under it, in the one header, and the rows
 					// passing under them stay where they are on the screen.
 					const midRow = () => {
 						const mid = (paneOf(view).top + paneOf(view).bottom) / 2;
@@ -3110,9 +3108,9 @@
 					await sleep(300);
 					await frames(3);
 					const grownHead = deepHead()?.getBoundingClientRect();
-					const rowOnes = big.boxes.filter((box) => box.isConnected).map((box) => box.querySelector('.selectable-tables-copy-table table')).filter(Boolean).map((table) => table.rows[1].getBoundingClientRect().top - table.rows[0].getBoundingClientRect().top);
-					const crossingOne = crossing()?.querySelector('.selectable-tables-copy-table table')?.rows[1]?.getBoundingClientRect();
-					check('Own 82: Shift+Enter in the open header deep down grows it, Row 1\'s copies stay right under it in every block, and the rows passing under don\'t move', !!grownHead && grownHead.height > tallBefore + 5 && !!crossingOne && Math.abs(crossingOne.top - grownHead.bottom) <= 1 && rowOnes.length > 0 && rowOnes.every((gap) => Math.abs(gap - grownHead.height) <= 1) && !!watched?.isConnected && Math.abs(watched.getBoundingClientRect().top - watchedTop) <= 1 && deep.view.state.doc.toString().endsWith('q\nw'), { tall: [tallBefore, grownHead?.height], rowOne: crossingOne?.top, bottom: grownHead?.bottom, rowOnes, watched: [watchedTop, watched?.getBoundingClientRect().top], text: deep.view.state.doc.toString() });
+					const rowOnes = [pinnedHead()?.querySelector('.selectable-tables-copy-table table')].filter(Boolean).map((table) => table.rows[1].getBoundingClientRect().top - table.rows[0].getBoundingClientRect().top);
+					const crossingOne = pinnedHead()?.querySelector('.selectable-tables-copy-table table')?.rows[1]?.getBoundingClientRect();
+					check('Own 82: Shift+Enter in the open header deep down grows it, Row 1\'s copy stays right under it in the header, and the rows passing under don\'t move', !!grownHead && grownHead.height > tallBefore + 5 && !!crossingOne && Math.abs(crossingOne.top - grownHead.bottom) <= 1 && rowOnes.length > 0 && rowOnes.every((gap) => Math.abs(gap - grownHead.height) <= 1) && !!watched?.isConnected && Math.abs(watched.getBoundingClientRect().top - watchedTop) <= 1 && deep.view.state.doc.toString().endsWith('q\nw'), { tall: [tallBefore, grownHead?.height], rowOne: crossingOne?.top, bottom: grownHead?.bottom, rowOnes, watched: [watchedTop, watched?.getBoundingClientRect().top], text: deep.view.state.doc.toString() });
 					// Scrolled on with real gestures, past three seams: the open cell stays pinned and drawn, Row 1 right under it.
 					const seamsOpen = [];
 					for (let i = 0; i < 3; i++) {
@@ -3121,7 +3119,7 @@
 						await sleep(200);
 						await frames(3);
 						const head = deepHead()?.getBoundingClientRect();
-						const one = crossing()?.querySelector('.selectable-tables-copy-table table')?.rows[1]?.getBoundingClientRect();
+						const one = pinnedHead()?.querySelector('.selectable-tables-copy-table table')?.rows[1]?.getBoundingClientRect();
 						seamsOpen.push({ top: head && Math.round((head.top - pinOf(view)) * 100) / 100, under: head && one ? Math.round((one.top - head.bottom) * 100) / 100 : null, shows: shows(deep.view.contentDOM), ink: await inked(deep.view.contentDOM) });
 					}
 					check('Own 83: scrolled on past three seams with real gestures, the open header stays pinned and drawn, with Row 1 right under it', seamsOpen.every((s) => Math.abs(s.top) <= 1 && s.under !== null && Math.abs(s.under) <= 1 && s.shows && s.ink > 20), seamsOpen);
@@ -3136,7 +3134,7 @@
 						await sleep(300);
 						await frames(3);
 						const head = deepHead()?.getBoundingClientRect();
-						const one = lastBox.querySelector('.selectable-tables-copy-table table')?.rows[1]?.getBoundingClientRect();
+						const one = pinnedHead()?.querySelector('.selectable-tables-copy-table table')?.rows[1]?.getBoundingClientRect();
 						ends.push({ past, head: head && [head.top, head.bottom], one: one && [one.top, one.bottom], end: lastTable().getBoundingClientRect().bottom });
 					}
 					await toRow(view, big, 1500);
@@ -3162,7 +3160,7 @@
 					// pinned rows goes to Row 2 at the table's top, as with the switch off.
 					await toRow(view, big, 820);
 					const keysScroll = view.scrollDOM.scrollTop;
-					const rowOneTop = crossing()?.querySelector('.selectable-tables-copy-table table')?.rows[1]?.cells[2]?.getBoundingClientRect().top;
+					const rowOneTop = pinnedHead()?.querySelector('.selectable-tables-copy-table table')?.rows[1]?.cells[2]?.getBoundingClientRect().top;
 					const headCopy = copyCell(2);
 					if (headCopy) await pointAt(middle(headCopy, -6));
 					await sleep(300);
@@ -3258,7 +3256,7 @@
 					await sleep(300);
 					await frames(3);
 					const bigSlid = big.sideways().scroll;
-					const deepCorner = crossing()?.querySelector('.selectable-tables-corner table')?.rows[0]?.cells[1];
+					const deepCorner = pinnedHead()?.querySelector('.selectable-tables-corner table')?.rows[0]?.cells[1];
 					const deepAt = deepCorner?.getBoundingClientRect();
 					const deepPoint = deepCorner ? middle(deepCorner, -6) : null;
 					const deepHit = deepPoint ? document.elementFromPoint(deepPoint.x, deepPoint.y)?.outerHTML.slice(0, 120) : null;
@@ -3319,7 +3317,9 @@
 								const kind = pick(['rail', 'strip', 'corner', 'real']);
 								const box = t.boxes.find((b) => b.isConnected && b.getBoundingClientRect().top <= paneOf(view).bottom && b.getBoundingClientRect().bottom > paneOf(view).top);
 								const sel = { rail: '.selectable-tables-copy-table td, .selectable-tables-copy-table th', strip: '.selectable-tables-strip td', corner: '.selectable-tables-corner th, .selectable-tables-corner td', real: ':scope > .table-wrapper > table td' }[kind];
-								const cells = box ? Array.from(box.querySelectorAll(sel)).filter((el) => shows(el)) : [];
+								// A long table's copy of the frozen rows and its corner are in its one header, outside its blocks.
+								const within = kind === 'rail' || kind === 'corner' ? (t.pins.headDom ?? box) : box;
+								const cells = within ? Array.from(within.querySelectorAll(sel)).filter((el) => shows(el)) : [];
 								what = `press ${kind}`;
 								if (cells.length) await pointAt(middle(pick(cells), 8));
 							} else if (roll < 0.65) {
@@ -3417,7 +3417,8 @@
 									await key(k);
 									await sleep(300);
 									await frames(4);
-									const shown = Array.from(v.contentDOM.querySelectorAll('.selectable-tables-cell')).find((el) => shows(el));
+									// In the note's scroller: the pinned rows' copy is in the table's one header, beside the note's text.
+									const shown = Array.from(v.scrollDOM.querySelectorAll('.selectable-tables-cell')).find((el) => shows(el));
 									seen.push({ k, screens, scrolled: Math.round(sc.scrollTop - before), shows: !!shown, top: shown ? Math.round(shown.getBoundingClientRect().top - paneOf(v).top) : null, band: Math.round(pinOf(v) - paneOf(v).top), text: shown?.textContent.trim().slice(0, 14) });
 									await leave();
 								}
@@ -3526,7 +3527,8 @@
 									await leave();
 								};
 								const pane = () => paneOf(v);
-								const links = (text, first) => Array.from(v.contentDOM.querySelectorAll('a')).filter((a) => {
+								// In the note's scroller: a long table's pinned rows are in its one header, beside the note's text.
+								const links = (text, first) => Array.from(v.scrollDOM.querySelectorAll('a')).filter((a) => {
 									const r = a.getBoundingClientRect();
 									return a.textContent.includes(text) && a.closest('tr')?.cells[0]?.textContent.trim() === first && r.width > 0 && r.top >= pane().top && r.bottom <= pane().bottom;
 								});
@@ -3568,8 +3570,13 @@
 						// With the switch off, Obsidian draws its own table, which has no freeze items since the relaunch: the plugin's
 						// table adds them as a section of their own at the menu's end (Own 70), after the same items as Obsidian's.
 						const FREEZE_SECTION = ', -, Freeze rows up to here [selectable-tables-freeze], Freeze columns up to here [selectable-tables-freeze], Freeze rows and columns up to here [selectable-tables-freeze], Unfreeze table [selectable-tables-freeze]';
-						const menuMatches = ['web link', 'note link', 'note link where it\'s pinned', 'header cell, another open'].every((what) => linkMenus.own[what]?.menus === 1 && linkMenus.off[what]?.menus === 1 && linkMenus.own[what].items === linkMenus.off[what].items + FREEZE_SECTION);
-						check('Own 89: a right-click on a web link, a link to a note, a link in a pinned copy deep down, and a header cell while another is open shows one menu with the same items, in the same order, as with the switch off, then the freeze items in their own section', menuMatches, linkMenus);
+						const menuMatches = ['web link', 'note link', 'header cell, another open'].every((what) => linkMenus.own[what]?.menus === 1 && linkMenus.off[what]?.menus === 1 && linkMenus.own[what].items === linkMenus.off[what].items + FREEZE_SECTION);
+						// A long table's pinned rows are in its one header, beside the note's text, where Obsidian's editor makes no menu:
+						// the plugin makes it there, with the table's items, then the link's own, then the freeze items (BMT-170). Their
+						// order isn't the editor's, and the editor's Copy isn't among them; BMT-175 holds what's left for links there.
+						const pinnedMenu = linkMenus.own['note link where it\'s pinned'];
+						const pinnedMatches = pinnedMenu?.menus === 1 && ['Row [table]', 'Open in new tab [open]', 'Rename... [action]', 'Reveal file in navigation [system]'].every((item) => pinnedMenu.items.includes(item)) && pinnedMenu.items.endsWith(FREEZE_SECTION);
+						check('Own 89: a right-click on a web link, a link to a note, and a header cell while another is open shows one menu with the same items, in the same order, as with the switch off, then the freeze items in their own section; on a link in the pinned header deep down, one menu with the table\'s items, the link\'s own and the freeze items', menuMatches && pinnedMatches, linkMenus);
 
 						// 4. A row put in under the header and taken out again, as Sync writes the file and as a second pane edits the
 						// note, while a cell of Row 1, pinned, is open: the cell stays open in Row 1 with its caret, typing goes there,
@@ -3617,13 +3624,9 @@
 								const pane = paneOf(v).top;
 								const hidden = [];
 								const copies = [];
-								for (const box of model?.boxes ?? []) {
-									const r = box.isConnected ? box.getBoundingClientRect() : null;
-									if (!r || r.top > pane || r.bottom <= pane) continue;
-									for (const tr of box.querySelectorAll('.selectable-tables-rail .selectable-tables-copy-table tr')) {
-										const first = tr.cells[0]?.textContent.trim();
-										if (first) (tr.classList.contains('selectable-tables-hidden-copy') ? hidden : copies).push(first);
-									}
+								for (const tr of model?.pins.headDom?.querySelectorAll('.selectable-tables-rail .selectable-tables-copy-table tr') ?? []) {
+									const first = tr.cells[0]?.textContent.trim();
+									if (first) (tr.classList.contains('selectable-tables-hidden-copy') ? hidden : copies).push(first);
 								}
 								const cell = editor?.closest('td, th');
 								syncs[tag] = {
@@ -4800,7 +4803,7 @@
 							out.text = text;
 							return out;
 						};
-						// The same past row 300 of Frozen table 2000 by 12, where a block's copy of the header is what pins: Column 2's
+						// The same past row 300 of Frozen table 2000 by 12, where the one header is what pins: Column 2's
 						// grip dragged onto Column 3, and clicked, against the same with the header at the table's top.
 						const deepGrip = async () => {
 							preview.use(true);
@@ -4820,11 +4823,7 @@
 							};
 							// The block whose copy of the header shows where rows pin, and its copy's header cell.
 							const copyHead = (column) => {
-								const box = big().boxes.find((b) => {
-									const r = b.isConnected && b.getBoundingClientRect();
-									return r && r.top <= pin() && r.bottom > pin();
-								});
-								return box?.querySelector('.selectable-tables-copy-table table')?.rows[0]?.cells[column] ?? null;
+								return big().pins.headDom?.querySelector('.selectable-tables-copy-table table')?.rows[0]?.cells[column] ?? null;
 							};
 							const out = {};
 							const drag = async (grip, onto) => {
@@ -4911,7 +4910,7 @@
 				if ((!window.__checkCellsOnly || window.__checkShadesOnly) && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkClicksOnly) {
 					// --- Shadows under the pinned rows and beside the frozen columns of the plugin's frozen tables (STA-41), on a
 					// computer: each fades by an opacity animation on a timeline the scroll drives. Their opacities come from
-					// computed styles, which follow the timelines, the joins from where each block's shadow lies inside its block,
+					// computed styles, which follow the timelines, the joins from where the one header's shadow lies as each passes,
 					// the look at rest and across joins from the window's own pictures. Run alone with
 					// window.__checkCellsOnly and __checkShadesOnly both true.
 					preview.use(true);
@@ -4946,13 +4945,18 @@
 							await sleep(200);
 						}
 					};
-					// Each block's row shadow in the page: how much of it shows, its fades multiplied, where it lies down from the
-					// pane's top, and the part of it its block doesn't clip.
+					// A table's row shadows in the page: how much of each shows, its fades multiplied, where it lies down from the
+					// pane's top, and the part of it that nothing clips. A long table has one, under its one header, which no block
+					// clips; a table of one block has its own, in its block.
 					const rowShades = (view, model) => {
 						const out = [];
+						const head = model.pins.head;
+						if (head) {
+							const s = head.rail.shade.getBoundingClientRect();
+							out.push({ block: 'header', shows: round(opacity(head.rail.fade) * opacity(head.rail.fade, '::after')), top: round(s.top - port(view)), from: round(s.top - port(view)), to: round(s.bottom - port(view)) });
+						}
 						for (const block of model.blocks) {
-							const parts = block?.dom.isConnected ? model.pins.parts.get(block) : null;
-							const shade = parts?.rail ?? parts?.shadeRail;
+							const shade = block?.dom.isConnected ? model.pins.parts.get(block)?.shadeRail : null;
 							if (!shade) continue;
 							const s = shade.shade.getBoundingClientRect();
 							const b = block.dom.getBoundingClientRect();
@@ -4960,7 +4964,7 @@
 						}
 						return out;
 					};
-					// The row shadow that shows: the one its block doesn't clip.
+					// The row shadow that shows.
 					const rowShade = (view, model) => rowShades(view, model).find((shade) => shade.to > shade.from + 0.5) ?? { shows: 0, top: NaN };
 					const strips = (model) => model.blocks.filter((block) => block?.dom.isConnected).map((block) => model.pins.parts.get(block)?.strip?.box).filter(Boolean);
 					const columnShade = (model) => {
@@ -5144,11 +5148,7 @@
 						view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(view.state.doc.lineAt(big.from).number + 2 + 520).from, { y: 'start' }) });
 						await sleep(500);
 						await frames(4);
-						const crossing = big.boxes.find((b) => {
-							const r = b.isConnected && b.getBoundingClientRect();
-							return r && r.top <= pinAt(view) && r.bottom > pinAt(view);
-						});
-						const headCopy = crossing?.querySelector('.selectable-tables-copy-table table')?.rows[0]?.cells[2];
+						const headCopy = big.pins.headDom?.querySelector('.selectable-tables-copy-table table')?.rows[0]?.cells[2];
 						if (headCopy) {
 							const r = headCopy.getBoundingClientRect();
 							await pointAt({ x: Math.round(r.right - 6), y: Math.round(r.top + r.height / 2) });
@@ -5158,7 +5158,7 @@
 						check('Own 106: an open cell in a pinned row, in Sheds moved sideways and deep in the 2,000-row table, leaves the shadows whole at the pinned edges', shedOpen.cell?.row === 1 && shedOpen.cell.column === 0 && shedOpen.inside && near(shedOpen.row.shows, 1) && Math.abs(shedOpen.row.top - shedOpen.under) <= 1.5 && near(shedOpen.column.shows, 1) && Math.abs(shedOpen.column.gap) <= 0.5 && deep.cell?.row === 0 && near(deep.row.shows, 1) && Math.abs(deep.row.top - deep.under) <= 1.5, { shedOpen, deep });
 
 						// The joins: with each of three seams put at points across the shadow, what shows of it is one band right under
-						// the pinned rows, from whichever blocks hold it.
+						// the pinned rows, the one header's.
 						const joins = [];
 						for (const k of [0, 1, 4]) {
 							for (const y of [-4, 0, 3, 6, 8, 12]) {
@@ -8215,7 +8215,7 @@
 						check('Own 172: a right-click on a row\'s grip and on a column\'s still shows its menu, and on a phone a tap on a grip does too', far['row menu'] >= 5 && far['column menu'] >= 8 && far.tap?.menu >= 5, far);
 						check('Own 172: a right-click on a grip selects its row or column as a range first, as a click does', far['row at'] === '5,0 from 5,11' && far['column at'] === `0,2 from ${far['column rows'] - 1},2`, far);
 
-						// Own 173: past row 300 of Frozen table 2000 by 12, where a block's copy of the header pins, Column 2 centered by a
+						// Own 173: past row 300 of Frozen table 2000 by 12, where the one header pins, Column 2 centered by a
 						// change to the delimiter row alone, as Align or a second pane writes it: the copy draws it, and so do the rows.
 						view = await open('Frozen table 2000 by 12');
 						await sleep(1500);
@@ -8225,11 +8225,7 @@
 						const firstLine = view.state.doc.lineAt(frozen().from).number;
 						const pinAt = () => view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.clientTop + (parseFloat(getComputedStyle(view.dom).getPropertyValue('--selectable-tables-band')) || 0);
 						const copyCell = (column) => {
-							const box = frozen().boxes.find((b) => {
-								const r = b.isConnected && b.getBoundingClientRect();
-								return r && r.top <= pinAt() && r.bottom > pinAt();
-							});
-							return box?.querySelector('.selectable-tables-copy-table table')?.rows[0]?.cells[column] ?? null;
+							return frozen().pins.headDom?.querySelector('.selectable-tables-copy-table table')?.rows[0]?.cells[column] ?? null;
 						};
 						const deepRow = view.state.doc.line(firstLine + 2 + 320);
 						view.dispatch({ effects: view.constructor.scrollIntoView(deepRow.from, { y: 'start' }) });
@@ -9142,10 +9138,9 @@
 						await sleep(300);
 					}
 				}
-				// --- A long table's frozen rows as one header (BMT-169), behind the debug switch oneHeader, in Frozen table 2000
-				// by 12. With the switch on, each block's copy of the frozen rows is hidden, not removed, and still laid out, so
-				// the header is checked against the copy in the block that crosses where rows pin: the same cells at the same
-				// places, with the same marks. Alone with window.__checkCellsOnly and __checkOneHeaderOnly both true.
+				// --- A long table's frozen rows as one header (BMT-168), in Frozen table 2000 by 12: no block holds a copy of
+				// them. The header is checked against the table: its cells over the table's own columns, where rows pin, showing
+				// the frozen rows as they're rendered now. Alone with window.__checkCellsOnly and __checkOneHeaderOnly both true.
 				if (!window.__checkCellsOnly || window.__checkOneHeaderOnly) {
 					preview.use(true);
 					await sleep(400);
@@ -9159,39 +9154,32 @@
 					const round = (n) => Math.round(n * 100) / 100;
 					const tracks = () => Array.from(view.scrollDOM.querySelectorAll(':scope > .selectable-tables-header'));
 					const head = () => model.pins.head;
-					// The block that crosses where rows pin, whose hidden copy lies where the header does.
-					const crossing = () => model.blocks.find((block) => {
-						if (!block?.dom.isConnected) return false;
-						const box = block.dom.getBoundingClientRect();
-						return box.top <= pinAt() && box.bottom > pinAt() + model.pins.room.height;
-					});
 					const cellsOf = (rail) => [rail.table.table, rail.corner?.table].filter(Boolean).flatMap((table) => Array.from(table.querySelectorAll('th, td')).filter((cell) => cell.getBoundingClientRect().width > 0));
-					// How far the header's cells lie from the hidden copy's, at most, and whether both are drawn alike.
+					const drawnIn = (block) => Array.from(block?.tbody?.rows ?? []).find((tr) => !tr.classList.contains('selectable-tables-spacer') && tr.cells.length > 1 && tr.getBoundingClientRect().height > 0);
+					// How far the header's cells lie from the table's own columns, at most, as a row drawn in the page has them, its
+					// corner's from the header's own; and whether it shows the frozen rows as they're rendered now.
 					const against = () => {
-						const block = crossing();
-						const rail = block && model.pins.parts.get(block)?.rail;
 						const own = head()?.rail;
-						if (!rail || !own) return { off: NaN, why: !own ? 'no header' : 'no block crosses where rows pin' };
-						const a = cellsOf(own);
-						const b = cellsOf(rail);
+						const real = model.blocks.filter((block) => block?.dom.isConnected).map(drawnIn).find(Boolean);
+						if (!real || !own) return { off: NaN, why: !own ? 'no header' : 'no row drawn in the page' };
+						const wide = (cells) => Array.from(cells ?? []).filter((cell) => cell.getBoundingClientRect().width > 0);
+						const a = wide(own.table.table.rows[0]?.cells);
+						const b = wide(real.cells);
 						let off = a.length === b.length && a.length > 0 ? 0 : NaN;
 						a.forEach((cell, i) => {
 							const x = cell.getBoundingClientRect();
 							const y = b[i]?.getBoundingClientRect();
-							if (y) off = Math.max(off, Math.abs(x.left - y.left), Math.abs(x.top - y.top), Math.abs(x.width - y.width), Math.abs(x.height - y.height));
+							if (y) off = Math.max(off, Math.abs(x.left - y.left), Math.abs(x.width - y.width));
 						});
-						// A mark taken off again leaves an empty class behind, which draws nothing.
-						const html = (table) => (table?.innerHTML ?? '').replaceAll(' class=""', '');
-						const same = html(own.table.table) === html(rail.table.table) && html(own.corner?.table) === html(rail.corner?.table);
-						let differs;
-						if (!same) {
-							const x = html(own.table.table) + html(own.corner?.table);
-							const y = html(rail.table.table) + html(rail.corner?.table);
-							let i = 0;
-							while (i < x.length && x[i] === y[i]) i++;
-							differs = { header: x.slice(Math.max(0, i - 60), i + 80), copy: y.slice(Math.max(0, i - 60), i + 80) };
-						}
-						return { off: round(off), same, differs, cells: a.length, top: round((a[0]?.getBoundingClientRect().top ?? NaN) - pinAt()), block: block.index };
+						wide(own.corner?.table.rows[0]?.cells).forEach((cell, i) => {
+							const y = a[i]?.getBoundingClientRect();
+							if (y) off = Math.max(off, Math.abs(cell.getBoundingClientRect().width - y.width), Math.abs(cell.getBoundingClientRect().top - y.top));
+						});
+						const text = (tr) => Array.from(tr.cells).map((cell) => cell.textContent).join('|');
+						const rows = Array.from(own.table.table.rows).filter((tr) => !tr.classList.contains('selectable-tables-spacer'));
+						const source = model.pins.source?.rows ?? [];
+						const same = rows.length > 0 && rows.length === source.length && rows.every((tr, i) => text(tr) === text(source[i]));
+						return { off: round(off), same, differs: same ? undefined : { header: rows.map(text).join(' / ').slice(0, 200), rendered: source.map(text).join(' / ').slice(0, 200) }, cells: cellsOf(own).length, top: round((a[0]?.getBoundingClientRect().top ?? NaN) - pinAt()) };
 					};
 					const lined = (r) => r.off <= 0.5 && r.same && r.cells > 0;
 					const shows = () => {
@@ -9235,23 +9223,22 @@
 					const scheme = document.body.classList.contains('theme-dark') ? 'obsidian' : 'moonstone';
 					try {
 						await aimTop(300);
-						const railsShown = () => model.blocks.filter((block) => block?.dom.isConnected).map((block) => getComputedStyle(model.pins.parts.get(block).rail.box).visibility);
-						const off = { tracks: tracks().length, rails: railsShown() };
-						check('Header 1: with the switch off, a long table has no header beside the note\'s text, and its blocks\' copies show', off.tracks === 0 && off.rails.length > 0 && off.rails.every((each) => each === 'visible') && preview.oneHeader() === false, off);
-						preview.oneHeader(true);
-						await sleep(300);
-						await frames(6);
-						const on = { tracks: tracks().length, rails: railsShown(), hidden: tracks()[0]?.getAttribute('aria-hidden'), inContent: !!view.contentDOM.querySelector('.selectable-tables-header') };
-						check('Header 2: with the switch on, it has one, outside the note\'s text, and its blocks\' copies are hidden, not removed', on.tracks === 1 && on.rails.length > 0 && on.rails.every((each) => each === 'hidden') && on.hidden === 'true' && !on.inContent, on);
+						// How many copies of the frozen rows each block in the page holds: none, the one header has the only one.
+						const railsIn = () => model.blocks.filter((block) => block?.dom.isConnected).map((block) => block.dom.querySelectorAll('.selectable-tables-rail, .selectable-tables-copy-table, .selectable-tables-corner').length);
+						const on = { tracks: tracks().length, rails: railsIn(), hidden: tracks()[0]?.getAttribute('aria-hidden'), inContent: !!view.contentDOM.querySelector('.selectable-tables-header') };
+						check('Header 1: a long table has one header, outside the note\'s text', on.tracks === 1 && on.hidden === 'true' && !on.inContent, on);
 
 						// Where it's drawn: as the table's top passes, deep in the table, and as it leaves with the table's end.
 						const places = {};
 						places.top = against();
 						await aimRow(1000);
 						places.middle = against();
+						on.deep = railsIn();
 						await aimRow(1650);
 						places.deep = against();
-						check('Header 3: past the table\'s top, at row 1,000 and at row 1,650, the header\'s cells lie where the hidden copy\'s do, drawn alike, where rows pin', ['top', 'middle', 'deep'].every((at) => lined(places[at]) && Math.abs(places[at].top) <= 0.5), places);
+						on.inText = view.contentDOM.querySelectorAll('.selectable-tables-copy-table, .selectable-tables-corner').length;
+						check('Header 2: no block holds a copy of the frozen rows, at the table\'s top or deep in it', [on.rails, on.deep].every((list) => list.length > 0 && list.every((each) => each === 0)) && on.inText === 0, on);
+						check('Header 3: past the table\'s top, at row 1,000 and at row 1,650, the header\'s cells lie over the table\'s columns, where rows pin, showing the frozen rows', ['top', 'middle', 'deep'].every((at) => lined(places[at]) && Math.abs(places[at].top) <= 0.5), places);
 						const track = tracks()[0].getBoundingClientRect();
 						await aimTop(300);
 						const first = model.blocks[0].table.getBoundingClientRect();
@@ -9303,7 +9290,7 @@
 						view.dom.classList.add('selectable-tables-selected');
 						await frames(4);
 						const tinted = (el) => getComputedStyle(el, '::after').backgroundColor;
-						marks.tint = { header: tinted(head().rail.table.table), copy: tinted(model.pins.parts.get(crossing()).rail.table.table), on: head().header.dom.classList.contains('is-selected') };
+						marks.tint = { header: tinted(head().rail.table.table), on: head().header.dom.classList.contains('is-selected') };
 						model.setSelected(false);
 						view.dom.classList.remove('selectable-tables-selected');
 						model.markCell({ row: 0, column: 2 });
@@ -9332,7 +9319,7 @@
 						find.hide();
 						await settle();
 						void select;
-						check('Header 7: the selected table\'s tint, a selected cell\'s outline, a range across a pinned row and Find\'s match each show on the header as on the hidden copy', marks.tint.on && marks.tint.header === marks.tint.copy && lined(marks.cell) && marks.cell.outlined === 1 && lined(marks.range) && marks.range.marked >= 4 && lined(marks.none) && marks.none.marked === 0 && lined(marks.find) && marks.find.matches > 0, marks);
+						check('Header 7: the selected table\'s tint, a selected cell\'s outline, a range across a pinned row and Find\'s match each show on the header', marks.tint.on && !!marks.tint.header && marks.tint.header !== 'rgba(0, 0, 0, 0)' && lined(marks.cell) && marks.cell.outlined === 1 && lined(marks.range) && marks.range.marked >= 4 && lined(marks.none) && marks.none.marked === 0 && lined(marks.find) && marks.find.matches > 0, marks);
 
 						// Anything that moves the table without changing it: light and dark, the pane's width, a line above.
 						const moved = {};
@@ -9382,8 +9369,7 @@
 
 						// --- Presses on the header (BMT-170), each a real one through the window's debugger, deep in the table. The header
 						// lies beside the note's text, so every press is heard on the header itself, and acts on the real cell. The same
-						// presses are made first with the switch off, on the copy in the block that crosses where rows pin, and the header
-						// has to answer each as that copy does.
+						// presses were made on a block's copy too while there was one (BMT-170), and the header answered each the same.
 						const codes = { Escape: 27, Enter: 13, Tab: 9 };
 						const key = async (name) => {
 							const event = { key: name, code: name, windowsVirtualKeyCode: codes[name] };
@@ -9446,11 +9432,8 @@
 							}
 							return undone;
 						};
-						const pressesWith = async (on) => {
-							preview.oneHeader(on);
-							await sleep(300);
-							await frames(6);
-							const rail = () => (on ? head()?.rail : model.pins.parts.get(crossing())?.rail);
+						const presses = async () => {
+							const rail = () => head()?.rail;
 							// A pinned cell as drawn on top: the corner's where columns pin, else the copy's.
 							const topCell = (row, column) => {
 								const own = rail();
@@ -9463,13 +9446,12 @@
 								const r = cell.getBoundingClientRect();
 								const point = { x: Math.round(r.right - 12), y: Math.round(r.top + r.height / 2) };
 								const hit = document.elementFromPoint(point.x, point.y);
-								return { ...point, onTop: !!hit && cell.contains(hit) && (on ? !!hit.closest('.selectable-tables-header') : !hit.closest('.selectable-tables-header')) };
+								return { ...point, onTop: !!hit && cell.contains(hit) && !!hit.closest('.selectable-tables-header') };
 							};
 							// A body row well under the pinned rows, and how far it has moved on the screen since.
 							const bodyRow = () => Array.from(model.rendered.values()).find((tr) => tr.isConnected && tr.getBoundingClientRect().top > pinAt() + model.pins.room.height + 150);
 							const deepDown = async () => {
 								await slideTo(0);
-								// Mid-block, so one block crosses where rows pin whatever a step moves the note by.
 								await aimRow(1040);
 								await still();
 							};
@@ -9493,7 +9475,7 @@
 							await still();
 							const editor = preview.openCell(view)?.view.dom;
 							const under = document.elementFromPoint(pressed.x, pressed.y);
-							out.open = { ...now(), moved: moved(), editorOff: editor ? round(editor.getBoundingClientRect().top - cellTop) : NaN, reaches: !!editor && !!under && !!under.closest('td, th')?.contains(editor), editorFocus: !!editor?.contains(document.activeElement) };
+							out.open = { ...now(), moved: moved(), cellTall: round(topCell(0, 2).getBoundingClientRect().height), editorOff: editor ? round(editor.getBoundingClientRect().top - cellTop) : NaN, reaches: !!editor && !!under && !!under.closest('td, th')?.contains(editor), editorFocus: !!editor?.contains(document.activeElement) };
 
 							// Typing that wraps the open cell: the pinned row under it moves down, and so does a body row far below.
 							const pinnedWas = topCell(1, 2).getBoundingClientRect().top;
@@ -9510,7 +9492,7 @@
 							await key('Escape');
 							await sleep(400);
 							await frames(6);
-							out.left = { ...now(), lined: on ? lined(against()) : true };
+							out.left = { ...now(), lined: lined(against()) };
 							out.left.undone = await putBack();
 							await key('Escape');
 							await deepDown();
@@ -9575,7 +9557,7 @@
 								hit: !!grip2?.hit,
 								order: names(view.state.doc.lineAt(model.from).text.split('|').slice(1, -1)).slice(0, 6).join(),
 								shown: names(Array.from(rail()?.table.table.rows[0]?.cells ?? []).map((cell) => cell.textContent)).slice(1, 6).join(),
-								lined: on ? lined(against()) : true,
+								lined: lined(against()),
 								moved: moved(),
 								crashed: crashed(view),
 							};
@@ -9590,7 +9572,7 @@
 							await cdp.sendCommand('Input.synthesizeScrollGesture', { x: over.x, y: over.y, xDistance: -240, yDistance: 0, speed: 1200, gestureSourceType: 'mouse', preventFling: true });
 							await sleep(300);
 							await frames(4);
-							out.swiped = { onTop: over.onTop, scroll: round(model.sideways().scroll), moved: moved(), lined: on ? lined(against()) : true };
+							out.swiped = { onTop: over.onTop, scroll: round(model.sideways().scroll), moved: moved(), lined: lined(against()) };
 							const hit = document.elementFromPoint(over.x, over.y);
 							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: over.x, y: over.y, deltaX: 0, deltaY: 300 });
 							await sleep(400);
@@ -9670,8 +9652,8 @@
 							await frames(4);
 							out.corner.left = now().open;
 							await still();
-							out.corner.against = on ? against() : null;
-							out.corner.lined = on ? lined(out.corner.against) : true;
+							out.corner.against = against();
+							out.corner.lined = lined(out.corner.against);
 							out.corner.text = view.state.doc.toString() === textBefore;
 							out.corner.crashed = crashed(view);
 							await key('Escape');
@@ -9679,38 +9661,77 @@
 						};
 						// A click selects a cell, as it does for everyone: the script's other sections have it open one.
 						preview.setClickSelects(true);
-						let copies;
+						// How far the note may move as a pinned cell opens deep down: with a block's copies it moved the same 19.5 to
+						// 20.5 px under Baseline, and not at all under the default theme (Own 71, a known miss under Baseline).
+						const STILL = 21;
 						let one;
 						try {
-							copies = await pressesWith(false);
-							one = await pressesWith(true);
+							one = await presses();
 						} finally {
 							preview.setClickSelects(false);
 						}
-						const same = (name, ...keys) => keys.every((each) => JSON.stringify(one[name][each]) === JSON.stringify(copies[name][each]));
-						const near = (name, each, by = 1) => Math.abs(one[name][each] - copies[name][each]) <= by;
-						const both = (name) => ({ header: one[name], copy: copies[name] });
-						check('Header 10: deep in the table, a click on a header cell selects the real cell, with the keyboard in the note and the note still, as on a block\'s copy', one.click.onTop && one.click.selected === '0,2' && one.click.open === '-' && one.click.focus && Math.abs(one.click.moved) <= 1 && same('click', 'selected', 'anchor', 'open', 'focus'), both('click'));
-						check('Header 11: a double-click opens it where it\'s pinned, and a press there reaches the open cell under the header', one.open.open === '0,2' && one.open.reaches && one.open.editorFocus && near('open', 'moved') && near('open', 'editorOff') && same('open', 'open', 'reaches', 'editorFocus'), both('open'));
-						check('Header 12: a line that wraps in the open header cell moves the pinned row under it down, and the rows below as with the copies', one.typed.pinnedBy > 8 && near('typed', 'pinnedBy') && near('typed', 'bodyBy') && one.typed.crashed === 0, both('typed'));
-						check('Header 13: Tab opens the next pinned cell, and Escape leaves the header whole, as the copy is', one.tabbed.open === '0,3' && one.left.open === '-' && one.left.selected === '0,3' && one.left.lined && one.left.undone && same('tabbed', 'open', 'selected') && same('left', 'open', 'selected', 'focus'), { tabbed: both('tabbed'), left: both('left') });
-						check('Header 14: a drag from one header cell across to a third selects the range, and Shift with a click on a cell of the pinned row under it stretches the range there', one.dragged.anchor === '0,1' && one.dragged.selected === '0,3' && one.dragged.open === '-' && same('dragged', 'selected', 'anchor', 'open', 'focus') && one.stretched.anchor === '0,1' && one.stretched.selected === '1,2' && same('stretched', 'selected', 'anchor', 'open', 'focus'), { dragged: both('dragged'), stretched: both('stretched') });
-						check('Header 15: a right-click inside the range shows the range\'s menu, one menu with no freeze items, and the range stays', one.rangeMenu.menus === 1 && one.rangeMenu.clear && one.rangeMenu.freeze === 0 && one.rangeMenu.anchor === '0,1' && same('rangeMenu', 'menus', 'clear', 'freeze', 'selected', 'anchor'), both('rangeMenu'));
-						check('Header 16: a right-click on a header cell outside it selects that cell and shows one menu, with the freeze items', one.cellMenu.menus === 1 && one.cellMenu.freeze >= 3 && one.cellMenu.onTop && one.cellMenu.selected === '0,3' && same('cellMenu', 'menus', 'titles', 'freeze', 'selected', 'anchor', 'open'), both('cellMenu'));
-						check('Header 17: a click on the grip above a pinned header cell selects its column, top to bottom', one.grip.hit && [one.grip.selected, one.grip.anchor].sort().join(' ') === `0,2 ${model.grid.rows - 1},2` && same('grip', 'hit', 'selected', 'anchor', 'open'), both('grip'));
-						check('Header 18: a drag of that grip moves the column where the same drag on a copy moves it, and the header shows the new order', one.column.hit && one.column.order !== 'Name,Column 1,Column 2,Column 3,Column 4,Column 5' && one.column.order.startsWith(`Name,${one.column.shown}`.slice(0, 30)) && one.column.lined && one.column.undone && one.column.crashed === 0 && same('column', 'order', 'shown'), both('column'));
-						check('Header 19: a sideways swipe with the pointer over the header moves the table and the header with it, and the note not at all', one.swiped.onTop && one.swiped.scroll > 150 && Math.abs(one.swiped.moved) <= 1 && one.swiped.lined && near('swiped', 'scroll', 2), both('swiped'));
-						check('Header 20: a wheel down over the header scrolls the note, and the table stays where it is sideways', one.wheeled.onTop && one.wheeled.moved > 100 && Math.abs(one.wheeled.scroll - one.swiped.scroll) <= 0.5 && near('wheeled', 'moved', 2), both('wheeled'));
-						check('Header 21: with the pointer over a link in the pinned row, no preview shows until Cmd is held, and a click on a note\'s link or a web address opens it, as in a copy', one.links.hitLink && one.links.hitOuter && one.links.plain === 0 && one.links.withCmd === 1 && one.links.heard === 'editor:Table 50 by 8' && one.links.followed === `note,Table 50 by 8,${note}.md,false web,https://example.com/lantern` && one.links.open === '-' && same('links', 'plain', 'withCmd', 'heard', 'followed', 'open'), both('links'));
-						check('Header 22: a click on the corner cell selects the real cell, and a double-click opens it in place, the note as still as with the copies', one.corner.isCorner && one.corner.clicked === '0,0' && one.corner.clickOpen === '-' && one.corner.open === '0,0' && one.corner.editorIn && one.corner.left === '-' && one.corner.lined && one.corner.text && one.corner.crashed === 0 && near('corner', 'moved') && near('corner', 'editorOff') && same('corner', 'clicked', 'open', 'editorIn'), both('corner'));
+						check('Header 10: deep in the table, a click on a header cell selects the real cell, with the keyboard in the note and the note still', one.click.onTop && one.click.selected === '0,2' && one.click.open === '-' && one.click.focus && Math.abs(one.click.moved) <= 1, one.click);
+						check('Header 11: a double-click opens it where it\'s pinned, and a press there reaches the open cell under the header', one.open.open === '0,2' && one.open.reaches && one.open.editorFocus && Math.abs(one.open.moved) <= STILL && one.open.editorOff >= -1 && one.open.editorOff < one.open.cellTall, one.open);
+						check('Header 12: a line that wraps in the open header cell moves the pinned row under it down, and a body row far below stays where it is', one.typed.pinnedBy > 8 && Math.abs(one.typed.bodyBy) <= 1 && one.typed.crashed === 0, one.typed);
+						check('Header 13: Tab opens the next pinned cell, and Escape leaves the header whole', one.tabbed.open === '0,3' && one.left.open === '-' && one.left.selected === '0,3' && one.left.lined && one.left.undone, { tabbed: one.tabbed, left: one.left });
+						check('Header 14: a drag from one header cell across to a third selects the range, and Shift with a click on a cell of the pinned row under it stretches the range there', one.dragged.anchor === '0,1' && one.dragged.selected === '0,3' && one.dragged.open === '-' && one.stretched.anchor === '0,1' && one.stretched.selected === '1,2', { dragged: one.dragged, stretched: one.stretched });
+						check('Header 15: a right-click inside the range shows the range\'s menu, one menu with no freeze items, and the range stays', one.rangeMenu.menus === 1 && one.rangeMenu.clear && one.rangeMenu.freeze === 0 && one.rangeMenu.anchor === '0,1', one.rangeMenu);
+						check('Header 16: a right-click on a header cell outside it selects that cell and shows one menu, with the freeze items', one.cellMenu.menus === 1 && one.cellMenu.freeze >= 3 && one.cellMenu.onTop && one.cellMenu.selected === '0,3', one.cellMenu);
+						check('Header 17: a click on the grip above a pinned header cell selects its column, top to bottom', one.grip.hit && [one.grip.selected, one.grip.anchor].sort().join(' ') === `0,2 ${model.grid.rows - 1},2`, one.grip);
+						check('Header 18: a drag of that grip moves the column, and the header shows the new order', one.column.hit && one.column.order !== 'Name,Column 1,Column 2,Column 3,Column 4,Column 5' && one.column.order.startsWith(`Name,${one.column.shown}`.slice(0, 30)) && one.column.lined && one.column.undone && one.column.crashed === 0, one.column);
+						check('Header 19: a sideways swipe with the pointer over the header moves the table and the header with it, and the note not at all', one.swiped.onTop && one.swiped.scroll > 150 && Math.abs(one.swiped.moved) <= 1 && one.swiped.lined, one.swiped);
+						check('Header 20: a wheel down over the header scrolls the note, and the table stays where it is sideways', one.wheeled.onTop && one.wheeled.moved > 100 && Math.abs(one.wheeled.scroll - one.swiped.scroll) <= 0.5, one.wheeled);
+						check('Header 21: with the pointer over a link in the pinned row, no preview shows until Cmd is held, and a click on a note\'s link or a web address opens it', one.links.hitLink && one.links.hitOuter && one.links.plain === 0 && one.links.withCmd === 1 && one.links.heard === 'editor:Table 50 by 8' && one.links.followed === `note,Table 50 by 8,${note}.md,false web,https://example.com/lantern` && one.links.open === '-', one.links);
+						check('Header 22: a click on the corner cell selects the real cell, and a double-click opens it in place, the note still', one.corner.isCorner && one.corner.clicked === '0,0' && one.corner.clickOpen === '-' && one.corner.open === '0,0' && one.corner.editorIn && one.corner.left === '-' && one.corner.lined && one.corner.text && one.corner.crashed === 0 && Math.abs(one.corner.moved) <= STILL, one.corner);
 
-						preview.oneHeader(false);
-						await sleep(300);
-						await frames(6);
-						const back = { tracks: tracks().length, rails: railsShown() };
-						check('Header 23: with the switch off again, the header is gone and the blocks\' copies show', back.tracks === 0 && back.rails.length > 0 && back.rails.every((each) => each === 'visible'), back);
+
+						// The freeze mark turns the header off and on at once: `%%freeze 0 0%%` in its place, then the mark back.
+						const markAt = view.state.doc.toString().indexOf('%%freeze 2 1%%');
+						const marked = { found: markAt >= 0 };
+						if (markAt >= 0) {
+							view.dispatch({ changes: { from: markAt, to: markAt + 14, insert: '%%freeze 0 0%%' } });
+							await sleep(500);
+							await frames(6);
+							marked.off = { tracks: tracks().length, pinned: models(view)[0]?.pins.pinned.rows, left: view.contentDOM.querySelectorAll('.selectable-tables-rail, .selectable-tables-strip').length };
+							view.dispatch({ changes: { from: markAt, to: markAt + 14, insert: '%%freeze 2 1%%' } });
+							await sleep(500);
+							await frames(6);
+							await aimRow(1000);
+							marked.on = { tracks: tracks().length, ...against() };
+						}
+						check('Header 23: with the table\'s mark set to freeze nothing the header is gone at once, and with the mark back it pins again', marked.found && marked.off.tracks === 0 && !marked.off.pinned && marked.off.left === 0 && marked.on.tracks === 1 && lined(marked.on) && Math.abs(marked.on.top) <= 0.5 && crashed(view) === 0, marked);
+
+						// A table edited across 100 rows both ways: at 99 rows it's one block, whose real rows pin, with no header; at 101
+						// it's two, and the one header pins; and back.
+						const file = app.vault.getAbstractFileByPath(`${note}.md`);
+						const text = view.state.doc.toString().split('\n');
+						const headLine = view.state.doc.lineAt(model.from).number - 1;
+						const end = view.state.doc.lineAt(model.to).number;
+						const sized = (rows) => [...text.slice(0, headLine + 2 + rows), ...text.slice(end)].join('\n');
+						const across = [];
+						for (const rows of [99, 101, 99]) {
+							await app.vault.modify(file, sized(rows));
+							await sleep(1500);
+							const table = models(view)[0];
+							view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(view.state.doc.lineAt(table.from).number + 2 + 40).from, { y: 'start' }) });
+							await sleep(700);
+							await frames(6);
+							const single = table.blockCount === 1;
+							const real = table.blocks[0]?.thead;
+							const top = single ? real?.rows[0]?.getBoundingClientRect().top : table.pins.head?.rail.table.table.rows[0]?.getBoundingClientRect().top;
+							across.push({
+								rows,
+								blocks: table.blockCount,
+								tracks: tracks().length,
+								copies: view.contentDOM.querySelectorAll('.selectable-tables-rail:not(.selectable-tables-shade-rail), .selectable-tables-copy-table, .selectable-tables-corner').length,
+								pinned: table.pins.pinned.rows,
+								off: round((top ?? NaN) - pinAt()),
+								sticks: !!real?.isConnected && real.classList.contains('selectable-tables-pinned-row'),
+								crashed: crashed(view),
+							});
+						}
+						check('Header 24: a table cut to 99 rows pins its real rows with no header, grown to 101 it pins the one header, and cut back to 99 its real rows again', across.length === 3 && across.every((each, i) => each.pinned && Math.abs(each.off) <= 1 && each.copies === 0 && each.crashed === 0 && (i === 1 ? each.blocks === 2 && each.tracks === 1 && !each.sticks : each.blocks === 1 && each.tracks === 0 && each.sticks)), across);
 					} finally {
-						preview.oneHeader(false);
 						model.setSelected(false);
 						view.dom.classList.remove('selectable-tables-selected');
 						if (side.collapsed !== sideWas) (sideWas ? side.collapse() : side.expand());

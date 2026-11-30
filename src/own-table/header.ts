@@ -2,14 +2,13 @@ import type { EditorView } from '@codemirror/view';
 import { BOX_CLASS } from './boxes';
 
 /**
- * A long table's frozen rows as one header (BMT-169), in place of the copy each block draws: outside the blocks, so a
- * scroll that outruns a block can't take the pinned header with it. Behind a debug switch, off, until every press on it
- * works (BMT-170) and long tables switch over, the last part of BMT-168.
+ * A long table's frozen rows as one header (BMT-168), outside its blocks, so a scroll that outruns a block can't take the
+ * pinned header with it, as it took the copy each block drew before.
  *
  * It sits in the note's scroller, beside the note's text, where CodeMirror takes out nothing: a track as tall as the
  * table and as wide as its box, placed on the measure the table's scrollbar takes, so nothing runs as the note scrolls.
- * In the track is a stand-in for one of the table's blocks, and in that a rail and a copy of the frozen rows, built as a
- * block's are (pins.ts), which sticks where rows pin while the track crosses that line.
+ * In the track is a stand-in for one of the table's blocks, and in that a rail and a copy of the frozen rows (pins.ts),
+ * which sticks where rows pin while the track crosses that line.
  *
  * A theme reaches a table through the note's text and the table's box, so the block's stand-in sits in stand-ins for
  * those: one with the text's classes, as the plugin's measuring table has (metrics.ts), and one with the box's. Neither
@@ -24,17 +23,6 @@ const BOX_STAND_CLASS = 'selectable-tables-header-box';
 export const ONE_CLASS = 'selectable-tables-one';
 /** What the rows' timeline is read from (styles.css): a box as tall as the table, as a block's own table is. */
 const SPAN_CLASS = 'selectable-tables-span';
-
-/** The debug switch: a long table draws its frozen rows as one header, and its blocks' copies hide. */
-let one = false;
-
-export function useOneHeader(on: boolean): void {
-	one = on;
-}
-
-export function oneHeader(): boolean {
-	return one;
-}
 
 /** Where the header's track goes, in the note's scrolling content, and where a block lies in the table's box. */
 export interface HeadPlace {

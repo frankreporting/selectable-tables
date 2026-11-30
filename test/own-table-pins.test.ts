@@ -27,19 +27,10 @@ test('only what leaves room pins', () => {
 	assert.deepEqual(pinsFit({ rows: 0, columns: 0 }, sizes), { rows: false, columns: false });
 });
 
-test("a block's copy of the frozen rows rides from the table's top, or the rows' height above the block", () => {
-	const block = { tableTop: 16, tableBottom: 5016, height: 5032 };
-	// The first block's starts at the table's top, so the copy lies over the real rows there.
-	assert.deepEqual(railOf({ ...block, first: true, last: false }, 60), { top: 16, bottom: -60 });
-	// A middle block's runs the rows' height past both its ends, so copies hand over at each seam.
-	assert.deepEqual(railOf({ first: false, last: false, tableTop: 0, tableBottom: 5000, height: 5000 }, 60), { top: -60, bottom: -60 });
-	// The last block's ends the rows' height above the table's end, so the rows leave with the table.
-	assert.deepEqual(railOf({ first: false, last: true, tableTop: 0, tableBottom: 3000, height: 3016 }, 60), { top: -60, bottom: 76 });
-	// With a shadow 8 px deep under the rows, every block but the first starts its rail that much higher too, so its
-	// shadow is stuck under the rows before the seam reaches them, and the ends stay.
-	assert.deepEqual(railOf({ first: false, last: false, tableTop: 0, tableBottom: 5000, height: 5000 }, 60, 8), { top: -68, bottom: -60 });
-	assert.deepEqual(railOf({ first: false, last: true, tableTop: 0, tableBottom: 3000, height: 3016 }, 60, 8), { top: -68, bottom: 76 });
-	assert.deepEqual(railOf({ first: true, last: true, tableTop: 16, tableBottom: 3016, height: 3032 }, 60, 8), { top: 16, bottom: 76 });
+test("the shadow under a small table's pinned rows rides from the table's top to the rows' height above its end", () => {
+	// It starts at the table's top, under the block's padding, and ends where the rows leave with the table.
+	assert.deepEqual(railOf({ tableTop: 16, tableBottom: 3016, height: 3032 }, 60), { top: 16, bottom: 76 });
+	assert.deepEqual(railOf({ tableTop: 0, tableBottom: 400, height: 400 }, 31), { top: 0, bottom: 31 });
 });
 
 test("an open frozen row deep in a long table moves with the note between its place and the table's end", () => {

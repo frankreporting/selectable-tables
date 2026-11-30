@@ -166,6 +166,8 @@ export interface PinHost {
 	rowHeight(row: number): number;
 	/** Has the table's place read again, on the measure its scrollbar takes, for the one header's track (header.ts). */
 	place(): void;
+	/** Has the one header's stand-in for a block hear presses as a block does (BMT-170). */
+	wire(dom: HTMLElement, header: boolean): void;
 }
 
 /** A copied row in the strip, for a row of the block, and what it was copied from: its line, and its frozen cells. */
@@ -491,6 +493,11 @@ export class Pins {
 		}
 		if (this.head) out.push(this.head.rail);
 		return out;
+	}
+
+	/** The one header's stand-in for a block, which holds its copy of the frozen rows, while there is one. */
+	get headDom(): HTMLElement | null {
+		return this.head?.header.dom ?? null;
 	}
 
 	/** Puts the one header's track where the table is, as the measure its scrollbar takes read it. */
@@ -1248,6 +1255,7 @@ export class Pins {
 			if (!head) {
 				const header = new Header(view);
 				head = this.head = { header, rail: this.makeRail(header.dom) };
+				host.wire(header.dom, true);
 			}
 			const dom = head.header.dom;
 			setClass(dom, PINS_CLASS, !!read.paint);

@@ -9380,11 +9380,335 @@
 						const after = against();
 						check('Header 9: a fast scroll down 6,000 px draws nothing in the header again, places its track fewer than 30 times, and leaves it whole where rows pin', drawn === 0 && writes < 30 && lined(after) && Math.abs(after.top) <= 0.5 && crashed(view) === 0, { drawn, writes, after });
 
+						// --- Presses on the header (BMT-170), each a real one through the window's debugger, deep in the table. The header
+						// lies beside the note's text, so every press is heard on the header itself, and acts on the real cell. The same
+						// presses are made first with the switch off, on the copy in the block that crosses where rows pin, and the header
+						// has to answer each as that copy does.
+						const codes = { Escape: 27, Enter: 13, Tab: 9 };
+						const key = async (name) => {
+							const event = { key: name, code: name, windowsVirtualKeyCode: codes[name] };
+							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
+							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+							await settle();
+						};
+						const mouse = async ({ x, y }, { button = 'left', count = 1, modifiers = 0 } = {}) => {
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: count, modifiers });
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: count, modifiers });
+							await sleep(300);
+							await frames(3);
+						};
+						const at = (cell) => (cell ? `${cell.row},${cell.column}` : '-');
+						const now = () => {
+							const cells = preview.cells(view);
+							const open = preview.openCell(view);
+							return { selected: at(cells?.selected), anchor: at(cells?.anchor), open: at(open?.cell), focus: view.contentDOM.contains(document.activeElement) };
+						};
+						const menusShown = () => Array.from(document.querySelectorAll('body > .menu'));
+						const titles = () => Array.from(menusShown().pop()?.querySelectorAll('.menu-item-title') ?? []).map((item) => item.textContent);
+						const freezeItems = () => Array.from(menusShown().pop()?.querySelectorAll('.menu-item') ?? []).filter((item) => item.dataset.section === 'selectable-tables-freeze').length;
+						const closeMenus = async () => {
+							for (let i = 0; i < 3 && menusShown().length; i++) {
+								menusShown().pop()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+								await sleep(250);
+							}
+							view.focus();
+						};
+						// The note holds still for a few frames: rows drawn after a jump take their real heights, which moves it.
+						const still = async () => {
+							let last = NaN;
+							for (let i = 0; i < 30; i++) {
+								await frames(4);
+								await sleep(80);
+								const top = view.scrollDOM.scrollTop;
+								if (top === last) return;
+								last = top;
+							}
+						};
+						// Takes back what a step wrote, by Cmd+Z as pressed, then line by line if the note still differs; says whether Undo did it.
+						const putBack = async () => {
+							for (let i = 0; i < 4 && view.state.doc.toString() !== textBefore; i++) {
+								const event = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 4, commands: ['undo'] };
+								await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
+								await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+								await sleep(500);
+							}
+							const undone = view.state.doc.toString() === textBefore;
+							if (!undone) {
+								const want = textBefore.split('\n');
+								const changes = [];
+								for (let n = 1; n <= view.state.doc.lines && n <= want.length; n++) {
+									const line = view.state.doc.line(n);
+									if (line.text !== want[n - 1]) changes.push({ from: line.from, to: line.to, insert: want[n - 1] });
+								}
+								if (changes.length && view.state.doc.lines === want.length) view.dispatch({ changes });
+								await sleep(800);
+							}
+							return undone;
+						};
+						const pressesWith = async (on) => {
+							preview.oneHeader(on);
+							await sleep(300);
+							await frames(6);
+							const rail = () => (on ? head()?.rail : model.pins.parts.get(crossing())?.rail);
+							// A pinned cell as drawn on top: the corner's where columns pin, else the copy's.
+							const topCell = (row, column) => {
+								const own = rail();
+								const corner = own?.corner?.table.rows[row]?.cells[column];
+								return corner && corner.getBoundingClientRect().width > 0 ? corner : own?.table.table.rows[row]?.cells[column];
+							};
+							// A whole-pixel point well inside a cell, off any link in it, and whether that cell is what's drawn there.
+							const inCell = (row, column) => {
+								const cell = topCell(row, column);
+								const r = cell.getBoundingClientRect();
+								const point = { x: Math.round(r.right - 12), y: Math.round(r.top + r.height / 2) };
+								const hit = document.elementFromPoint(point.x, point.y);
+								return { ...point, onTop: !!hit && cell.contains(hit) && (on ? !!hit.closest('.selectable-tables-header') : !hit.closest('.selectable-tables-header')) };
+							};
+							// A body row well under the pinned rows, and how far it has moved on the screen since.
+							const bodyRow = () => Array.from(model.rendered.values()).find((tr) => tr.isConnected && tr.getBoundingClientRect().top > pinAt() + model.pins.room.height + 150);
+							const deepDown = async () => {
+								await slideTo(0);
+								// Mid-block, so one block crosses where rows pin whatever a step moves the note by.
+								await aimRow(1040);
+								await still();
+							};
+							const out = {};
+							await deepDown();
+							view.focus();
+							await key('Escape');
+							// Another cell is selected first: a click on the selected cell opens it.
+							await mouse(inCell(0, 3));
+							await still();
+							let top = view.scrollDOM.scrollTop;
+							const moved = () => round(view.scrollDOM.scrollTop - top);
+
+							// A click selects the real cell, and a double-click opens it where it's pinned, the note still.
+							const pressed = inCell(0, 2);
+							const cellTop = topCell(0, 2).getBoundingClientRect().top;
+							await mouse(pressed);
+							out.click = { onTop: pressed.onTop, ...now(), moved: moved() };
+							await mouse(pressed, { count: 2 });
+							await sleep(400);
+							await still();
+							const editor = preview.openCell(view)?.view.dom;
+							const under = document.elementFromPoint(pressed.x, pressed.y);
+							out.open = { ...now(), moved: moved(), editorOff: editor ? round(editor.getBoundingClientRect().top - cellTop) : NaN, reaches: !!editor && !!under && !!under.closest('td, th')?.contains(editor), editorFocus: !!editor?.contains(document.activeElement) };
+
+							// Typing that wraps the open cell: the pinned row under it moves down, and so does a body row far below.
+							const pinnedWas = topCell(1, 2).getBoundingClientRect().top;
+							const body = bodyRow();
+							const bodyWas = body?.getBoundingClientRect().top;
+							await cdp.sendCommand('Input.insertText', { text: ' meadow lantern harbor willow thistle canvas orchard copper river pebble meadow lantern harbor willow thistle canvas orchard copper river pebble' });
+							await sleep(900);
+							await still();
+							out.typed = { pinnedBy: round(topCell(1, 2).getBoundingClientRect().top - pinnedWas), bodyBy: body?.isConnected ? round(body.getBoundingClientRect().top - bodyWas) : NaN, crashed: crashed(view) };
+							await key('Tab');
+							await sleep(400);
+							await frames(4);
+							out.tabbed = now();
+							await key('Escape');
+							await sleep(400);
+							await frames(6);
+							out.left = { ...now(), lined: on ? lined(against()) : true };
+							out.left.undone = await putBack();
+							await key('Escape');
+							await deepDown();
+
+							// A drag across cells makes a range, and Shift with a click stretches it.
+							const from = inCell(0, 1);
+							const to = inCell(0, 3);
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', clickCount: 1 });
+							for (let i = 1; i <= 8; i++) {
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(from.x + ((to.x - from.x) * i) / 8), y: from.y, button: 'left', buttons: 1 });
+								await frames(2);
+							}
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to.x, y: to.y, button: 'left', clickCount: 1 });
+							await sleep(300);
+							await frames(3);
+							out.dragged = now();
+							await mouse(inCell(1, 2), { modifiers: 8 });
+							out.stretched = now();
+
+							// A right-click inside the range, then on a cell outside it.
+							await mouse(inCell(0, 2), { button: 'right' });
+							out.rangeMenu = { menus: menusShown().length, clear: titles().includes('Clear cells'), freeze: freezeItems(), ...now() };
+							await closeMenus();
+							const outside = inCell(0, 3);
+							await mouse(outside, { button: 'right' });
+							out.cellMenu = { onTop: outside.onTop, menus: menusShown().length, titles: titles().length, freeze: freezeItems(), ...now() };
+							await closeMenus();
+							await key('Escape');
+
+							// The column grips in the band above the pinned header: a click selects the column, a drag moves it.
+							const gripOf = async (column) => {
+								const cell = inCell(0, column);
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cell.x, y: cell.y });
+								await frames(3);
+								const grip = topCell(0, column).querySelector('.table-col-drag-handle');
+								const r = grip?.getBoundingClientRect();
+								const point = r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null;
+								return point && { ...point, hit: document.elementFromPoint(point.x, point.y)?.closest('.table-col-drag-handle') === grip };
+							};
+							const grip = await gripOf(2);
+							if (grip) await mouse(grip);
+							out.grip = { hit: !!grip?.hit, ...now() };
+							await key('Escape');
+							await still();
+							top = view.scrollDOM.scrollTop;
+							const names = (cells) => cells.map((cell) => cell.replace('%%freeze 2 1%%', '').trim().split(' ').slice(0, 2).join(' '));
+							const grip2 = await gripOf(2);
+							const landOn = topCell(0, 4).getBoundingClientRect();
+							if (grip2) {
+								const end = { x: Math.round(landOn.left + landOn.width * 0.75), y: grip2.y };
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: grip2.x, y: grip2.y, button: 'left', clickCount: 1 });
+								for (let i = 1; i <= 10; i++) {
+									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(grip2.x + ((end.x - grip2.x) * i) / 10), y: grip2.y, button: 'left', buttons: 1 });
+									await frames(2);
+								}
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: end.x, y: end.y, button: 'left', clickCount: 1 });
+								await sleep(700);
+								await frames(6);
+							}
+							out.column = {
+								hit: !!grip2?.hit,
+								order: names(view.state.doc.lineAt(model.from).text.split('|').slice(1, -1)).slice(0, 6).join(),
+								shown: names(Array.from(rail()?.table.table.rows[0]?.cells ?? []).map((cell) => cell.textContent)).slice(1, 6).join(),
+								lined: on ? lined(against()) : true,
+								moved: moved(),
+								crashed: crashed(view),
+							};
+							out.column.undone = await putBack();
+							await key('Escape');
+							await deepDown();
+
+							// A sideways swipe with the pointer over the pinned rows moves the table; a wheel down scrolls the note.
+							const over = inCell(0, 3);
+							top = view.scrollDOM.scrollTop;
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: over.x, y: over.y });
+							await cdp.sendCommand('Input.synthesizeScrollGesture', { x: over.x, y: over.y, xDistance: -240, yDistance: 0, speed: 1200, gestureSourceType: 'mouse', preventFling: true });
+							await sleep(300);
+							await frames(4);
+							out.swiped = { onTop: over.onTop, scroll: round(model.sideways().scroll), moved: moved(), lined: on ? lined(against()) : true };
+							const hit = document.elementFromPoint(over.x, over.y);
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: over.x, y: over.y, deltaX: 0, deltaY: 300 });
+							await sleep(400);
+							await frames(4);
+							out.wheeled = { onTop: !!hit && !!rail()?.box.contains(hit), moved: moved(), scroll: round(model.sideways().scroll) };
+							await deepDown();
+
+							// Links in the pinned Row 1: Cmd with the pointer over one shows its preview, and a click follows it. What a
+							// click opens is recorded and held back, so the run stays in this note and no browser comes forward.
+							const followed = [];
+							const openLinkText = app.workspace.openLinkText;
+							const windowOpen = window.open;
+							app.workspace.openLinkText = (...args) => (followed.push(['note', args[0], args[1], String(args[2])].join()), Promise.resolve());
+							window.open = (...args) => (followed.push(['web', args[0]].join()), null);
+							const heard = [];
+							const hoverRef = app.workspace.on('hover-link', (info) => heard.push(`${info.source}:${info.linktext}`));
+							const previewsShown = () => Array.from(document.querySelectorAll('.popover.hover-popover')).filter((p) => p.isConnected);
+							try {
+								const onLink = (el) => {
+									const r = el.getClientRects()[0] ?? el.getBoundingClientRect();
+									return { x: Math.round(r.left + Math.min(r.width / 2, 20)), y: Math.round(r.top + r.height / 2) };
+								};
+								const inner = topCell(1, 1)?.querySelector('a.internal-link');
+								const innerAt = inner && onLink(inner);
+								const hitLink = !!innerAt && document.elementFromPoint(innerAt.x, innerAt.y) === inner;
+								if (innerAt) {
+									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: innerAt.x - 3, y: innerAt.y });
+									await sleep(900);
+								}
+								const plain = previewsShown().length;
+								if (innerAt) {
+									await cdp.sendCommand('Input.dispatchKeyEvent', { key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91, type: 'rawKeyDown', modifiers: 4 });
+									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: innerAt.x, y: innerAt.y, modifiers: 4 });
+									for (let i = 0; i < 20 && !previewsShown().length; i++) await sleep(100);
+								}
+								const withCmd = previewsShown().length;
+								await cdp.sendCommand('Input.dispatchKeyEvent', { key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91, type: 'keyUp', modifiers: 0 });
+								const away = inCell(0, 2);
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: away.x, y: away.y });
+								for (let i = 0; i < 30 && previewsShown().length; i++) await sleep(100);
+								for (const popover of previewsShown()) popover.remove();
+								const before = now();
+								if (innerAt) await mouse(innerAt);
+								// A web address, in column 4: the table slides until its link shows.
+								let outer = topCell(1, 4)?.querySelector('a.external-link');
+								const box = model.sidewaysBox();
+								if (outer && box) await slideTo(model.sideways().scroll + outer.getBoundingClientRect().left - (box.left + box.width / 2));
+								outer = topCell(1, 4)?.querySelector('a.external-link');
+								const outerAt = outer && onLink(outer);
+								const hitOuter = !!outerAt && document.elementFromPoint(outerAt.x, outerAt.y) === outer;
+								if (hitOuter) await mouse(outerAt);
+								const after = now();
+								out.links = { hitLink, hitOuter, plain, withCmd, heard: Array.from(new Set(heard)).join(), followed: followed.join(' '), kept: before.selected === after.selected && before.anchor === after.anchor, open: after.open };
+							} finally {
+								app.workspace.openLinkText = openLinkText;
+								window.open = windowOpen;
+								app.workspace.offref(hoverRef);
+							}
+							await deepDown();
+
+							// The corner, where the frozen column meets the frozen rows.
+							await mouse(inCell(0, 3));
+							await still();
+							const corner = rail()?.corner?.table.rows[0]?.cells[0];
+							const cornerAt = inCell(0, 0);
+							const cornerBox = corner?.getBoundingClientRect();
+							top = view.scrollDOM.scrollTop;
+							await mouse(cornerAt);
+							const cornerClick = now();
+							await mouse(cornerAt, { count: 2 });
+							await sleep(400);
+							await still();
+							const cornerEditor = preview.openCell(view)?.view.dom.getBoundingClientRect();
+							out.corner = { isCorner: !!corner && cornerAt.onTop && topCell(0, 0) === corner, clicked: cornerClick.selected, clickOpen: cornerClick.open, open: now().open, moved: moved(), editorOff: cornerEditor && cornerBox ? round(cornerEditor.top - cornerBox.top) : NaN, editorIn: !!cornerEditor && !!cornerBox && cornerEditor.left >= cornerBox.left - 1 && cornerEditor.right <= cornerBox.right + 1 };
+							await key('Escape');
+							await sleep(300);
+							await frames(4);
+							out.corner.left = now().open;
+							await still();
+							out.corner.against = on ? against() : null;
+							out.corner.lined = on ? lined(out.corner.against) : true;
+							out.corner.text = view.state.doc.toString() === textBefore;
+							out.corner.crashed = crashed(view);
+							await key('Escape');
+							return out;
+						};
+						// A click selects a cell, as it does for everyone: the script's other sections have it open one.
+						preview.setClickSelects(true);
+						let copies;
+						let one;
+						try {
+							copies = await pressesWith(false);
+							one = await pressesWith(true);
+						} finally {
+							preview.setClickSelects(false);
+						}
+						const same = (name, ...keys) => keys.every((each) => JSON.stringify(one[name][each]) === JSON.stringify(copies[name][each]));
+						const near = (name, each, by = 1) => Math.abs(one[name][each] - copies[name][each]) <= by;
+						const both = (name) => ({ header: one[name], copy: copies[name] });
+						check('Header 10: deep in the table, a click on a header cell selects the real cell, with the keyboard in the note and the note still, as on a block\'s copy', one.click.onTop && one.click.selected === '0,2' && one.click.open === '-' && one.click.focus && Math.abs(one.click.moved) <= 1 && same('click', 'selected', 'anchor', 'open', 'focus'), both('click'));
+						check('Header 11: a double-click opens it where it\'s pinned, and a press there reaches the open cell under the header', one.open.open === '0,2' && one.open.reaches && one.open.editorFocus && near('open', 'moved') && near('open', 'editorOff') && same('open', 'open', 'reaches', 'editorFocus'), both('open'));
+						check('Header 12: a line that wraps in the open header cell moves the pinned row under it down, and the rows below as with the copies', one.typed.pinnedBy > 8 && near('typed', 'pinnedBy') && near('typed', 'bodyBy') && one.typed.crashed === 0, both('typed'));
+						check('Header 13: Tab opens the next pinned cell, and Escape leaves the header whole, as the copy is', one.tabbed.open === '0,3' && one.left.open === '-' && one.left.selected === '0,3' && one.left.lined && one.left.undone && same('tabbed', 'open', 'selected') && same('left', 'open', 'selected', 'focus'), { tabbed: both('tabbed'), left: both('left') });
+						check('Header 14: a drag from one header cell across to a third selects the range, and Shift with a click on a cell of the pinned row under it stretches the range there', one.dragged.anchor === '0,1' && one.dragged.selected === '0,3' && one.dragged.open === '-' && same('dragged', 'selected', 'anchor', 'open', 'focus') && one.stretched.anchor === '0,1' && one.stretched.selected === '1,2' && same('stretched', 'selected', 'anchor', 'open', 'focus'), { dragged: both('dragged'), stretched: both('stretched') });
+						check('Header 15: a right-click inside the range shows the range\'s menu, one menu with no freeze items, and the range stays', one.rangeMenu.menus === 1 && one.rangeMenu.clear && one.rangeMenu.freeze === 0 && one.rangeMenu.anchor === '0,1' && same('rangeMenu', 'menus', 'clear', 'freeze', 'selected', 'anchor'), both('rangeMenu'));
+						check('Header 16: a right-click on a header cell outside it selects that cell and shows one menu, with the freeze items', one.cellMenu.menus === 1 && one.cellMenu.freeze >= 3 && one.cellMenu.onTop && one.cellMenu.selected === '0,3' && same('cellMenu', 'menus', 'titles', 'freeze', 'selected', 'anchor', 'open'), both('cellMenu'));
+						check('Header 17: a click on the grip above a pinned header cell selects its column, top to bottom', one.grip.hit && [one.grip.selected, one.grip.anchor].sort().join(' ') === `0,2 ${model.grid.rows - 1},2` && same('grip', 'hit', 'selected', 'anchor', 'open'), both('grip'));
+						check('Header 18: a drag of that grip moves the column where the same drag on a copy moves it, and the header shows the new order', one.column.hit && one.column.order !== 'Name,Column 1,Column 2,Column 3,Column 4,Column 5' && one.column.order.startsWith(`Name,${one.column.shown}`.slice(0, 30)) && one.column.lined && one.column.undone && one.column.crashed === 0 && same('column', 'order', 'shown'), both('column'));
+						check('Header 19: a sideways swipe with the pointer over the header moves the table and the header with it, and the note not at all', one.swiped.onTop && one.swiped.scroll > 150 && Math.abs(one.swiped.moved) <= 1 && one.swiped.lined && near('swiped', 'scroll', 2), both('swiped'));
+						check('Header 20: a wheel down over the header scrolls the note, and the table stays where it is sideways', one.wheeled.onTop && one.wheeled.moved > 100 && Math.abs(one.wheeled.scroll - one.swiped.scroll) <= 0.5 && near('wheeled', 'moved', 2), both('wheeled'));
+						check('Header 21: with the pointer over a link in the pinned row, no preview shows until Cmd is held, and a click on a note\'s link or a web address opens it, as in a copy', one.links.hitLink && one.links.hitOuter && one.links.plain === 0 && one.links.withCmd === 1 && one.links.heard === 'editor:Table 50 by 8' && one.links.followed === `note,Table 50 by 8,${note}.md,false web,https://example.com/lantern` && one.links.open === '-' && same('links', 'plain', 'withCmd', 'heard', 'followed', 'open'), both('links'));
+						check('Header 22: a click on the corner cell selects the real cell, and a double-click opens it in place, the note as still as with the copies', one.corner.isCorner && one.corner.clicked === '0,0' && one.corner.clickOpen === '-' && one.corner.open === '0,0' && one.corner.editorIn && one.corner.left === '-' && one.corner.lined && one.corner.text && one.corner.crashed === 0 && near('corner', 'moved') && near('corner', 'editorOff') && same('corner', 'clicked', 'open', 'editorIn'), both('corner'));
+
 						preview.oneHeader(false);
 						await sleep(300);
 						await frames(6);
 						const back = { tracks: tracks().length, rails: railsShown() };
-						check('Header 10: with the switch off again, the header is gone and the blocks\' copies show', back.tracks === 0 && back.rails.length > 0 && back.rails.every((each) => each === 'visible'), back);
+						check('Header 23: with the switch off again, the header is gone and the blocks\' copies show', back.tracks === 0 && back.rails.length > 0 && back.rails.every((each) => each === 'visible'), back);
 					} finally {
 						preview.oneHeader(false);
 						model.setSelected(false);

@@ -12,6 +12,7 @@ import { endOfNextLine, findTables, type Found, lineChange, updateTables } from 
 import { OBSIDIAN_ROW, ROW_CLASS } from './hide-rows';
 import { isCopy, knownLanguages, languageCopy } from './language';
 import { BARS_CLASS, useBoxes, usesBars } from './bar';
+import { oneHeader, useOneHeader } from './header';
 import { CLICKS_CLASS, clickSelectsCells } from './cell-drag';
 import { blockSpans } from './blocks';
 import { BOX_CLASS, BOX_ID, type BoxRange, boxes, turned } from './boxes';
@@ -545,6 +546,16 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			drawAhead(px: number | null) {
 				drawAhead(px);
 				for (const editor of editors) for (const model of editor.view.state.field(tables, false)?.models ?? []) model.schedule(true);
+			},
+			/**
+			 * A long table draws its frozen rows as one header beside the note's text, and its blocks' copies hide (BMT-169).
+			 * Off unless a check or a timing run turns it on, until the header takes every press; with no argument, says whether it's on.
+			 */
+			oneHeader(on?: boolean) {
+				if (on === undefined || on === oneHeader()) return oneHeader();
+				useOneHeader(on);
+				for (const editor of editors) for (const model of editor.view.state.field(tables, false)?.models ?? []) model.repin();
+				return on;
 			},
 			/** Timing runs: tables scroll sideways in their box again, as before the scrollbar, to compare against. */
 			boxes(on: boolean) {

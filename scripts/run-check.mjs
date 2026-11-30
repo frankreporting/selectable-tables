@@ -7,7 +7,7 @@
 //
 //   --only <sections> one section, or several split by commas, by name: tables (the plugin's table before its cells:
 //                     drawing, edits, panes, sideways scrolling), cells, frozenCells, corners (part of frozenCells), edits, drags, shades, ranges, cellDrags,
-//                     cellEdits, formatting, clicks, rangeMenus, typing, links, defaultFreeze, fallback (Obsidian's own
+//                     cellEdits, formatting, clicks, rangeMenus, typing, links, oneHeader, defaultFreeze, fallback (Obsidian's own
 //                     tables where the plugin's doesn't draw). own is every section. Without it, every section.
 //   --install         builds the plugin and copies it into the vault's plugin folder first.
 //   --minimize        minimizes the window if it's in front. That changes the screen, so only with Brian's OK.
@@ -62,7 +62,7 @@ const say = (line) => console.log(`[${minutes()} min] ${line}`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Every section of the check script, in its order. Each runs alone, with the flags `flagsFor` gives it. */
-const SECTIONS = ['tables', 'cells', 'frozenCells', 'edits', 'drags', 'shades', 'ranges', 'cellDrags', 'cellEdits', 'formatting', 'clicks', 'rangeMenus', 'typing', 'links', 'defaultFreeze', 'fallback'];
+const SECTIONS = ['tables', 'cells', 'frozenCells', 'edits', 'drags', 'shades', 'ranges', 'cellDrags', 'cellEdits', 'formatting', 'clicks', 'rangeMenus', 'typing', 'links', 'oneHeader', 'defaultFreeze', 'fallback'];
 const KNOWN = [...SECTIONS, 'corners'];
 
 function sectionsFor(choice) {

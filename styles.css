@@ -920,6 +920,83 @@ body {
 }
 
 /*
+ * A long table's frozen rows as one header (header.ts, BMT-169), behind a debug switch: a track in the note's scroller,
+ * beside the note's text, as tall as the table and as wide as its box, which clips the table's sideways move as the
+ * box does. It lies over the note's text, and under the table's scrollbar. Presses pass through all of it but its
+ * cells and the band above them, which do nothing with one yet (BMT-170).
+ */
+.markdown-source-view.mod-cm6 .cm-scroller > .selectable-tables-header {
+	position: absolute;
+	z-index: 3;
+	overflow-x: clip;
+	overflow-y: visible;
+	pointer-events: none;
+	user-select: none;
+}
+
+/*
+ * The stand-ins for the note's text and the table's box are there for their classes, which a theme's rules for a table
+ * read, and for what they pass down. Neither places or clips what it holds: the block's stand-in is placed in the
+ * track, whatever room a theme gives these two.
+ */
+.markdown-source-view.mod-cm6.mod-cm6 .cm-scroller > .selectable-tables-header > .cm-content.selectable-tables-header-content.selectable-tables-header-content,
+.markdown-source-view.mod-cm6.mod-cm6 .cm-scroller > .selectable-tables-header .cm-table-widget.selectable-tables-blocks.selectable-tables-blocks.selectable-tables-header-box.selectable-tables-header-box {
+	position: static;
+	overflow: visible;
+	contain: none;
+	transform: none;
+	filter: none;
+	min-height: 0;
+	background: none;
+	box-shadow: none;
+}
+
+/*
+ * The stand-in for a block fills the track's height, where pins.ts puts it across, and has no room of its own round the
+ * copy: the copy is placed from the real blocks' measures. It clips nothing; the track does, sideways.
+ */
+.markdown-source-view.mod-cm6.mod-cm6 .cm-content .cm-table-widget.selectable-tables-blocks > .cm-table-widget.selectable-tables-own.selectable-tables-own.selectable-tables-own.selectable-tables-one.selectable-tables-one.selectable-tables-one {
+	position: absolute;
+	inset-block: 0;
+	min-width: 0;
+	min-height: 0;
+	padding-block: 0;
+	border-width: 0;
+	overflow: visible;
+	background: none;
+	box-shadow: none;
+}
+
+/*
+ * What the rows' timeline is read from, in place of a block's own table: a box as tall as the track, which is as tall as
+ * the table. So the shadow under the header fades in and out, the band above it grows, and a selected table's tint
+ * switches, as a table of one block's do, on rules written for a block.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-one > .selectable-tables-span {
+	position: absolute;
+	inset: 0;
+	visibility: hidden;
+	view-timeline: --selectable-tables-rows block;
+	view-timeline-inset: var(--selectable-tables-band, 0px) 0;
+}
+
+/* With one header, each block's copy of the frozen rows hides, its shadow and band with it, and takes no press. */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-headed > .selectable-tables-rail {
+	visibility: hidden;
+}
+
+/*
+ * A table selected whole draws its frame round its real header while the table's top is below where rows pin. The one
+ * header lies over the note's text, so until the top passes there it hides, and the real header shows with its frame.
+ * A main-thread animation, as the tint's switch is, only while the table is selected.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-one.selectable-tables-pins.selectable-tables-pin-rows.is-selected > .selectable-tables-rail {
+	animation: selectable-tables-own-tint linear both;
+	animation-timeline: --selectable-tables-rows;
+	animation-range: exit-crossing 0 exit-crossing 1px;
+}
+
+/*
  * Obsidian's drag handles and + buttons (grips.ts). While a handle is dragged, the one that moves is a copy that
  * follows the pointer (drag.ts): every other handle hides, the one pressed too, which Obsidian keeps showing while
  * it's held, and the copy looks as Obsidian's held handle does.

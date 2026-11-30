@@ -7,6 +7,7 @@ import { cellSelection } from '../editor/cells';
 import { showsCellAfter } from '../editor/decide';
 import { canFreeze } from '../editor/freeze';
 import { inOwnCell, openCells, ownTables as ownTablesFacet } from '../editor/layout';
+import { wholeTable } from '../editor/selected';
 import { type Cell, frontmatterEnd, type Span } from '../editor/table-text';
 import { endOfNextLine, findTables, type Found, lineChange, updateTables } from './find';
 import { OBSIDIAN_ROW, ROW_CLASS } from './hide-rows';
@@ -187,7 +188,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		const view = model.view;
 		if (!view) return;
 		if (!view.hasFocus) view.contentDOM.focus({ preventScroll: true });
-		view.dispatch({ selection: { anchor: model.from, head: model.to }, userEvent: 'select.pointer' });
+		view.dispatch({ ...wholeTable({ from: model.from, to: model.to }, true), userEvent: 'select.pointer' });
 	};
 
 	const modelsFor = (state: EditorState, found: readonly Found[], before: readonly Model[]) => {
@@ -251,7 +252,10 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		return { models, spans, decorations: drawn.decorations, wrappers: drawn.wrappers, tree };
 	}
 
-	/** Whether the selection is exactly one of the tables, as a press or Backspace below a table leaves it. */
+	/**
+	 * Whether the selection is exactly one of the tables, as a press or Backspace below a table leaves it: the whole-table
+	 * selection itself, which the table draws.
+	 */
 	const selectedModel = (state: EditorState): Model | null => {
 		const { ranges, main } = state.selection;
 		if (ranges.length !== 1 || main.empty) return null;

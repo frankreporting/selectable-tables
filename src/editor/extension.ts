@@ -4,6 +4,7 @@ import { type Editor, editorEditorField, editorInfoField, editorLivePreviewField
 import { cellSelected, cellSelection, TABLE_CLASS } from './cells';
 import { Action, arrow, backspace, blankLinesAbove, caretInTable, clearCells, Context, copied, deleteForward, Direction, enter, escape, Landing, landing, noCells, noteEnd, option, page, rowEnd, selectedTable, shifted, shiftedRowEnd, stay, stopsEdit, tab, typeBelow, typeOn, typesText, writesCell, composes } from './decide';
 import { openCells, type OwnCell, ownSpans, ownTables, viewLayout } from './layout';
+import { selectedRecord, wholeTable } from './selected';
 import type { Cell, Span } from './table-text';
 
 /** On the editor while a table is selected; styles.css hides the caret then, as Obsidian does for images. */
@@ -97,8 +98,8 @@ function caret(pos: number): TransactionSpec {
 
 /** Selects exactly a table, scrolled to the side it was selected from, keeping a caret's place across for ↑ and ↓. */
 function selecting(table: Span, fromAbove: boolean, goal?: number): TransactionSpec {
-	// A range alone would be read as an anchor and a head, and lose the place across ↑ and ↓ go on at.
-	return { selection: EditorSelection.create([wholeTable(table, fromAbove, goal)]), effects: EditorView.scrollIntoView(fromAbove ? table.from : table.to), userEvent: 'select' };
+	const whole = wholeTable(table, fromAbove, goal);
+	return { selection: whole.selection, effects: [whole.effects, EditorView.scrollIntoView(fromAbove ? table.from : table.to)], userEvent: 'select' };
 }
 
 /**
@@ -134,7 +135,8 @@ function run(view: EditorView, action: Action | null): boolean {
 			view.dispatch(selecting(action.table, action.fromAbove, goalOf(view, main)));
 			return true;
 		case 'pass': {
-			// From a table ↑ or ↓ stopped on, the caret goes on at the place it had before the table.
+			// From a table ↑ or ↓ stopped on, the caret goes on at the place it had before the table. The place across is read
+			// from the whole-table selection itself, which carries it as the plugin's record does.
 			const onTable = !main.empty && main.goalColumn !== undefined;
 			const to = onTable ? EditorSelection.create([landBeyond(view, action.table, action.forward, main.goalColumn)]) : land(view, main, action.table, action.forward);
 			view.dispatch({ selection: to, scrollIntoView: true, userEvent: 'select' });
@@ -258,11 +260,6 @@ function onArrow(direction: Direction, shift: boolean) {
 	return (view: EditorView): boolean => decide(view) || leaveToObsidian(view, 'arrow');
 }
 
-/** A selection of exactly a table, from the side the keys can later go back to, with a caret's place across for ↑ and ↓. */
-export function wholeTable({ from, to }: Span, fromAbove: boolean, goal?: number): SelectionRange {
-	return fromAbove ? EditorSelection.range(from, to, goal) : EditorSelection.range(to, from, goal);
-}
-
 /**
  * Escape in a cell closes it and selects that cell, the way Escape in an image's link selects the image.
  * A table whose cell Enter opened keeps the side it was selected from. Gives the note's editor, or null
@@ -286,7 +283,7 @@ function escapeOwnCell(own: OwnCell): EditorView {
 	own.close();
 	main.contentDOM.focus({ preventScroll: true });
 	if (!table) return main;
-	main.dispatch({ selection: wholeTable(table, fromAbove), userEvent: 'select' });
+	main.dispatch({ ...wholeTable(table, fromAbove), userEvent: 'select' });
 	cells?.select(cell);
 	return main;
 }
@@ -380,6 +377,7 @@ const bindings: KeyBinding[] = [
 const selectedTables = new WeakMap<EditorState, Span>();
 
 const markSelectedTable = EditorView.editorAttributes.of((view) => {
+	// A table selected whole is never an empty selection: the whole-table selection itself.
 	if (view.state.selection.main.empty || view.state.field(editorLivePreviewField, false) !== true) return null;
 	const table = selectedTable(view.state, viewLayout(view));
 	if (!table) return null;
@@ -543,7 +541,7 @@ const cellsFromCarets = ViewPlugin.define((view) => ({
 			if (view.compositionStarted || vimDriving(view) || inOpenCell(view)) return;
 			const found = caretInTable(view.state, viewLayout(view));
 			if (!found) return;
-			view.dispatch({ selection: wholeTable(found.table, true) });
+			view.dispatch(wholeTable(found.table, true));
 			view.plugin(cellSelection)?.select(found.cell);
 		});
 	},
@@ -574,5 +572,5 @@ export function noteView(editor: Editor): EditorView | null {
  * and for an open cell's plain editor. The tables pin their frozen rows and columns themselves (src/own-table/pins.ts).
  */
 export function selectableTables(): Extension {
-	return [Prec.highest(keymap.of(bindings)), Prec.highest(selectedEvents), keepSelectedTable, keepCellsClosed, keepLineAbove, markSelectedTable, cellSelection, cellsFromCarets, knownViews, EditorView.editorAttributes.of({ class: ACTIVE_CLASS })];
+	return [selectedRecord, Prec.highest(keymap.of(bindings)), Prec.highest(selectedEvents), keepSelectedTable, keepCellsClosed, keepLineAbove, markSelectedTable, cellSelection, cellsFromCarets, knownViews, EditorView.editorAttributes.of({ class: ACTIVE_CLASS })];
 }

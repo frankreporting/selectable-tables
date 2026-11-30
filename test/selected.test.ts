@@ -1,0 +1,184 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { history, isolateHistory, redo, undo } from '@codemirror/commands';
+import { EditorSelection, EditorState, type StateCommand, Transaction, type TransactionSpec } from '@codemirror/state';
+import { caretInTable, noCells, selectedTable, typeBelow } from '../src/editor/decide';
+import { selectedRecord, wholeTable } from '../src/editor/selected';
+import type { Span } from '../src/editor/table-text';
+import { layoutOf } from './notes';
+
+const TABLE = '| Plant  | Room |\n| ------ | ---- |\n| Fern   | Hall |';
+const TEXT = `Intro\n\n${TABLE}\n\nAfter`;
+const SPAN: Span = { from: TEXT.indexOf(TABLE), to: TEXT.indexOf(TABLE) + TABLE.length };
+
+const start = (doc = TEXT) => EditorState.create({ doc, extensions: [selectedRecord, history()] });
+
+/** Each spec dispatched in turn. */
+function apply(state: EditorState, ...specs: TransactionSpec[]): EditorState {
+	for (const spec of specs) state = state.update(spec).state;
+	return state;
+}
+
+/** A history command, as a key runs it. */
+function command(state: EditorState, run: StateCommand): EditorState {
+	let next = state;
+	assert.ok(run({ state, dispatch: (tr) => (next = tr.state) }));
+	return next;
+}
+
+const record = (state: EditorState) => state.field(selectedRecord);
+const selected = (state: EditorState) => selectedTable(state, layoutOf(state));
+
+/** The test from before the record: one selection range over exactly a table's text. */
+function covered(state: EditorState): Span | null {
+	const { ranges, main } = state.selection;
+	const table = main.empty ? null : layoutOf(state).tableAt(main.from);
+	return ranges.length === 1 && table && table.from === main.from && table.to === main.to ? table : null;
+}
+
+describe("the plugin's record of the selected table", () => {
+	test('comes with the selection that selects a table, with its side and place across', () => {
+		const state = apply(start(), wholeTable(SPAN, false, 40));
+		assert.deepEqual(record(state), { from: SPAN.from, fromAbove: false, goal: 40 });
+		const { main } = state.selection;
+		assert.deepEqual([main.anchor, main.head, main.goalColumn], [SPAN.to, SPAN.from, 40]);
+		assert.deepEqual(selected(state), SPAN);
+	});
+
+	test('follows the table through an edit above it, and a blank line put back at its start', () => {
+		const above = apply(start(), wholeTable(SPAN, true), { changes: { from: 0, insert: 'More ' } });
+		assert.equal(record(above)?.from, SPAN.from + 5);
+		assert.deepEqual(selected(above), { from: SPAN.from + 5, to: SPAN.to + 5 });
+		const line = apply(start(), wholeTable(SPAN, true), { changes: { from: SPAN.from, insert: '\n' } });
+		assert.equal(record(line)?.from, SPAN.from + 1);
+		assert.deepEqual(selected(line), { from: SPAN.from + 1, to: SPAN.to + 1 });
+	});
+
+	test('is forgotten by any other selection, and a selection over the table selects it without the record', () => {
+		const away = apply(start(), wholeTable(SPAN, true), { selection: EditorSelection.cursor(0) });
+		assert.equal(record(away), null);
+		assert.equal(selected(away), null);
+		const shifted = apply(away, { selection: { anchor: SPAN.from, head: SPAN.to } });
+		assert.equal(record(shifted), null);
+		assert.deepEqual(selected(shifted), SPAN);
+	});
+
+	test('Undo and Redo put it back with the selection they put back', () => {
+		// A freeze mark's or a row's write: the table selected whole again, in a step of its own.
+		const before = apply(start(), wholeTable(SPAN, true, 12));
+		const written = apply(before, { changes: { from: SPAN.from + 2, insert: 'Big ' }, ...wholeTable({ from: SPAN.from, to: SPAN.to + 4 }, false), annotations: isolateHistory.of('full') });
+		const undone = command(written, undo);
+		assert.equal(undone.doc.toString(), TEXT);
+		assert.deepEqual(record(undone), { from: SPAN.from, fromAbove: true, goal: 12 });
+		assert.deepEqual(selected(undone), SPAN);
+		const redone = command(undone, redo);
+		assert.deepEqual(record(redone), { from: SPAN.from, fromAbove: false, goal: undefined });
+		assert.deepEqual(selected(redone), { from: SPAN.from, to: SPAN.to + 4 });
+
+		// With the caret moved away after the write, Undo still puts the table back selected with its record. Redo puts back
+		// the record from just before Undo, none, and CodeMirror the selection the write left, which still selects the table.
+		const away = command(apply(written, { selection: EditorSelection.cursor(0), userEvent: 'select' }), undo);
+		assert.deepEqual(record(away), { from: SPAN.from, fromAbove: true, goal: 12 });
+		assert.deepEqual(selected(away), SPAN);
+		const back = command(away, redo);
+		assert.equal(record(back), null);
+		assert.deepEqual(selected(back), { from: SPAN.from, to: SPAN.to + 4 });
+	});
+
+	test("Undo of typing below a selected table puts back the table and its record, from the history's oldest step", () => {
+		// Typing on a table selected whole: line breaks below it, then the key's text, which the history joins into one step.
+		const table = apply(start(), wholeTable(SPAN, false));
+		const below = typeBelow({ state: table, layout: layoutOf(table), cells: noCells });
+		assert.equal(below?.type, 'below');
+		if (below?.type !== 'below') return;
+		const typed = apply(
+			table,
+			{ changes: { from: below.from, to: below.to, insert: below.insert }, selection: EditorSelection.cursor(below.pos) },
+			{ changes: { from: below.pos, insert: 'N' }, selection: EditorSelection.cursor(below.pos + 1), userEvent: 'input.type' },
+		);
+		assert.equal(record(typed), null);
+		const undone = command(typed, undo);
+		assert.equal(undone.doc.toString(), TEXT);
+		assert.deepEqual(record(undone), { from: SPAN.from, fromAbove: false, goal: undefined });
+		assert.deepEqual(selected(undone), SPAN);
+		// Redo puts back the record from before Undo, none, while CodeMirror puts back the selection from before the typing,
+		// moved through it: the table, selected whole, which still selects it.
+		const redone = command(undone, redo);
+		assert.equal(record(redone), null);
+		assert.deepEqual(selected(redone), SPAN);
+	});
+
+	test('Redo after another table was selected keeps no record of that one', () => {
+		const second = `${TEXT}\n\n${TABLE}\n`;
+		const other: Span = { from: second.lastIndexOf(TABLE), to: second.lastIndexOf(TABLE) + TABLE.length };
+		const written = apply(start(second), wholeTable(SPAN, true), { changes: { from: SPAN.from + 2, insert: 'Big ' }, ...wholeTable({ from: SPAN.from, to: SPAN.to + 4 }, true), annotations: isolateHistory.of('full') });
+		const moved = apply(written, { ...wholeTable({ from: other.from + 4, to: other.to + 4 }, true), userEvent: 'select' });
+		const redone = command(command(moved, undo), redo);
+		assert.notEqual(record(redone)?.from, other.from + 4);
+		assert.deepEqual(selected(redone), { from: SPAN.from, to: SPAN.to + 4 });
+	});
+
+	test('goes when an edit from elsewhere leaves the selection no longer on its table', () => {
+		const state = apply(start(), wholeTable(SPAN, true), { changes: { from: SPAN.from, to: SPAN.to }, userEvent: 'set' });
+		assert.equal(record(state), null);
+		assert.equal(selected(state), null);
+	});
+
+	test('a step kept out of the history is still dropped from it, as before', () => {
+		// Typing, a move, more typing, then a change kept out of the history that takes the second typing away: Undo takes
+		// back the first.
+		let state = apply(start(), { changes: { from: 0, insert: 'Q' }, selection: EditorSelection.cursor(1), userEvent: 'input.type' });
+		state = apply(state, { selection: EditorSelection.cursor(TEXT.length + 1), userEvent: 'select' });
+		state = apply(state, { changes: { from: TEXT.length + 1, insert: 'Z' }, selection: EditorSelection.cursor(TEXT.length + 2), userEvent: 'input.type' });
+		state = apply(state, { changes: { from: TEXT.length + 1, to: TEXT.length + 2 }, annotations: Transaction.addToHistory.of(false) });
+		assert.equal(command(state, undo).doc.toString(), TEXT);
+	});
+
+	test('a selection change alone adds no step to the history', () => {
+		const state = apply(start(), { changes: { from: 0, insert: 'A' }, userEvent: 'input.type' }, wholeTable({ from: SPAN.from + 1, to: SPAN.to + 1 }, true));
+		const undone = command(state, undo);
+		assert.equal(undone.doc.toString(), TEXT);
+	});
+
+	test('always agrees with the whole-table selection, through edits, moves, Undo and Redo', () => {
+		const lastRow = SPAN.to;
+		const steps: [string, (state: EditorState) => EditorState][] = [
+			['select it from above', (s) => apply(s, wholeTable(selected(s) ?? SPAN, true))],
+			['type above it', (s) => apply(s, { changes: { from: 0, insert: 'x' }, userEvent: 'input.type' })],
+			['add a row at its end, from elsewhere', (s) => apply(s, { changes: { from: s.doc.toString().indexOf('Hall |') + 6, insert: '\n| Ivy | Den |' }, userEvent: 'set' })],
+			['change a cell, from elsewhere', (s) => apply(s, { changes: { from: s.doc.toString().indexOf('Fern'), to: s.doc.toString().indexOf('Fern') + 4, insert: 'Palm' }, userEvent: 'set' })],
+			['move the caret away', (s) => apply(s, { selection: EditorSelection.cursor(0), userEvent: 'select' })],
+			['select it from below', (s) => apply(s, wholeTable(layoutOf(s).tableAt(s.doc.toString().indexOf('| Plant'))!, false))],
+			['delete it', (s) => {
+				const table = layoutOf(s).tableAt(s.doc.toString().indexOf('| Plant'))!;
+				return apply(s, { changes: { from: table.from, to: table.to }, userEvent: 'delete' });
+			}],
+			['undo', (s) => command(s, undo)],
+			['undo', (s) => command(s, undo)],
+			['redo', (s) => command(s, redo)],
+			['undo', (s) => command(s, undo)],
+			['shift over it', (s) => {
+				const table = layoutOf(s).tableAt(s.doc.toString().indexOf('| Plant'))!;
+				return apply(s, { selection: { anchor: table.from, head: table.to }, userEvent: 'select.extend' });
+			}],
+		];
+		let state = start();
+		assert.ok(lastRow > 0);
+		for (const [step, run] of steps) {
+			state = run(state);
+			assert.deepEqual(selected(state), covered(state), step);
+			// While it holds, the record is the table the selection covers.
+			const held = record(state);
+			if (held && covered(state)) assert.equal(held.from, covered(state)!.from, step);
+		}
+	});
+});
+
+describe('the caret rule', () => {
+	test('leaves a table the plugin selected alone, and takes a caret inside it', () => {
+		const whole = apply(start(), wholeTable(SPAN, true));
+		assert.equal(caretInTable(whole, layoutOf(whole)), null);
+		const inside = apply(whole, { selection: EditorSelection.cursor(SPAN.from + 3) });
+		assert.deepEqual(caretInTable(inside, layoutOf(inside)), { table: SPAN, cell: { row: 0, column: 0 } });
+	});
+});

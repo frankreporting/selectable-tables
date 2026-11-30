@@ -88,6 +88,7 @@ class CellSelection implements PluginValue, Cells {
 	 * cell comes off first, and the side the table was selected from is kept for Escape.
 	 */
 	opening() {
+		// The side is read from the whole-table selection itself, which carries it as the plugin's record does.
 		const { main } = this.view.state.selection;
 		this.side = main.anchor < main.head;
 		this.deselect();

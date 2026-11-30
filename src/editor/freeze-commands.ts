@@ -1,6 +1,6 @@
 import { isolateHistory } from '@codemirror/commands';
 import { EditorView, ViewPlugin } from '@codemirror/view';
-import { type Command, type Editor, type IconName, type MarkdownFileInfo, type MarkdownView, Menu, Notice } from 'obsidian';
+import { type Command, type Editor, editorInfoField, type IconName, type MarkdownFileInfo, type MarkdownView, Menu, Notice } from 'obsidian';
 import { cellSelection } from './cells';
 import { boundsOf, selectedTable, writesTable } from './decide';
 import { escapeCell, noteView, wholeTable } from './extension';
@@ -205,12 +205,32 @@ export const tableMenus = ViewPlugin.define((view) => {
 		// The freeze items come last.
 		if (place) addFreezeItems(Menu.forEvent(event), view, place);
 	};
+	// A long table's one header lies beside the note's text, in its scroller (own-table/header.ts), where those two hear
+	// nothing and Obsidian's editor makes no menu: a right-click there makes the same menu, and a link's own items.
+	const beside = (event: MouseEvent) => !view.contentDOM.contains(event.target as Node);
+	const onOwnBeside = (event: MouseEvent) => {
+		if (!beside(event)) return;
+		onOwnMenu(event);
+		const place = caught?.place;
+		const link = place ? (event.target as Element).closest('a.internal-link') : null;
+		const linktext = link?.getAttribute('data-href') ?? link?.getAttribute('href');
+		const info = view.state.field(editorInfoField, false);
+		if (linktext && info) info.app.workspace.handleLinkContextMenu(Menu.forEvent(event), linktext, info.file?.path ?? '');
+	};
+	const onBeside = (event: MouseEvent) => {
+		if (beside(event)) onMenu(event);
+		else caught = null;
+	};
 	view.contentDOM.addEventListener('contextmenu', onOwnMenu, true);
 	view.contentDOM.addEventListener('contextmenu', onMenu);
+	view.scrollDOM.addEventListener('contextmenu', onOwnBeside, true);
+	view.scrollDOM.addEventListener('contextmenu', onBeside);
 	return {
 		destroy: () => {
 			view.contentDOM.removeEventListener('contextmenu', onOwnMenu, true);
 			view.contentDOM.removeEventListener('contextmenu', onMenu);
+			view.scrollDOM.removeEventListener('contextmenu', onOwnBeside, true);
+			view.scrollDOM.removeEventListener('contextmenu', onBeside);
 		},
 	};
 });

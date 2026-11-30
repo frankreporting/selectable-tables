@@ -23,7 +23,7 @@ import { barPlace, type BarPlace, clampSlide, maxSlide, revealDelta } from './si
 import { type PinHost, Pins, ROW_ATTRIBUTE } from './pins';
 import { showDown } from './pin-sums';
 import { cellPlace } from './cell-write';
-import { hoverLinksAsEditor } from './hover-links';
+import { clickLinksAsContent, hoverLinksAsEditor } from './hover-links';
 import { ACTIVE_COLUMN_CLASS, ACTIVE_ROW_CLASS, addButtons, addGrips, BUTTONS, gripOf, GRIPS, tableControls } from './grips';
 import type { DragTable } from './drag';
 import { columnExtents, type DragArea, type Extent } from './drag-sums';
@@ -640,7 +640,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	/** The cell an element of the table's blocks is in, a pinned copy's being its real cell; null outside its cells. */
 	cellAt(target: Element): Cell | null {
 		const el = target.closest('td, th');
-		return el?.instanceOf(HTMLTableCellElement) && this.blocks.some((block) => block?.dom.contains(el)) ? this.cellOf(el) : null;
+		return el?.instanceOf(HTMLTableCellElement) && this.owns(el) ? this.cellOf(el) : null;
 	}
 
 	/**
@@ -649,7 +649,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	 */
 	private cellPressed(target: Element, x: number, y: number): Cell | null {
 		const pressed = target.closest('td, th');
-		if (!pressed?.instanceOf(HTMLTableCellElement) || !this.blocks.some((block) => block?.dom.contains(pressed))) return null;
+		if (!pressed?.instanceOf(HTMLTableCellElement) || !this.owns(pressed)) return null;
 		return this.cellAt(this.pins.pressBeneath(pressed, x, y) ?? pressed);
 	}
 
@@ -1411,13 +1411,12 @@ export class Model implements Span, DrawnTable, DragTable {
 		return this.blocks[index]?.dom === dom;
 	}
 
-	private build(index: number): Block {
-		const dom = createDiv({ cls: ['cm-embed-block', 'cm-table-widget', 'markdown-rendered', OWN_CLASS] });
-		const wrapper = dom.createDiv('table-wrapper');
-		const table = wrapper.createEl('table', { cls: 'table-editor' });
-		const colgroup = table.createEl('colgroup');
-		const thead = index === 0 ? table.createEl('thead') : null;
-		const tbody = table.createEl('tbody');
+	/**
+	 * Has a block hear the presses on its cells, and the one header's stand-in for a block (`header`, header.ts), which
+	 * sits outside the note's text: a press on a copy of a frozen row there does what one on a block's copy does, on the
+	 * real cell.
+	 */
+	wire(dom: HTMLElement, header = false): void {
 		// A click on a cell selects it, and a double-click opens it with the caret where it landed, or with the setting
 		// *Click to select a cell* off, a click opens it (cell-drag.ts, `clickCell`); a press beside the cells selects the
 		// whole table. The browser moves no caret and starts no selection: the press's default is prevented, apart from a
@@ -1431,8 +1430,10 @@ export class Model implements Span, DrawnTable, DragTable {
 			const target = event.target as Element;
 			return event.button !== 0 || onScrollbar(event) || !!target.closest('a') || inEditor(target);
 		};
+		// The one header is outside the note's text, where any press not prevented takes the keyboard from the note: every
+		// button's is, a link's too, whose click still comes.
 		const hold = (event: MouseEvent) => {
-			if (!leftAlone(event)) event.preventDefault();
+			if (header || !leftAlone(event)) event.preventDefault();
 		};
 		// Whether the last press was a finger's, for its click: a tap doesn't focus the note, which would show a keyboard.
 		let touched = false;
@@ -1450,7 +1451,7 @@ export class Model implements Span, DrawnTable, DragTable {
 				tableControls()?.press(this, event, grip.grip, grip.kind);
 				return;
 			}
-			if (event.pointerType === 'mouse') hold(event);
+			if (event.pointerType === 'mouse' && !header) hold(event);
 			// A press on a cell, or in the open cell's text, becomes a drag across cells once the pointer reaches another cell.
 			const target = event.target as Element;
 			if (event.button !== 0 || event.pointerType === 'touch' || onScrollbar(event) || target.closest(`a, ${BUTTONS}`)) return;
@@ -1478,7 +1479,7 @@ export class Model implements Span, DrawnTable, DragTable {
 			if (fromOpen && !inOpenCell(event.target as Element)) return;
 			const pressed = (event.target as Element).closest('td, th');
 			const el = pressed?.instanceOf(HTMLTableCellElement) ? (this.pins.pressBeneath(pressed, event.clientX, event.clientY) ?? pressed) : pressed;
-			const cell = el?.instanceOf(HTMLTableCellElement) && dom.contains(el) ? this.cellOf(el) : null;
+			const cell = el?.instanceOf(HTMLTableCellElement) && this.owns(el) ? this.cellOf(el) : null;
 			if (!cell || !el) {
 				this.select(this);
 				return;
@@ -1498,6 +1499,25 @@ export class Model implements Span, DrawnTable, DragTable {
 		dom.addEventListener('loadedmetadata', loaded, true);
 		// A link's preview needs Cmd, as in the note's text.
 		hoverLinksAsEditor(dom, this.app, () => this.view);
+		// Which table a swipe or a right-click over it is for.
+		dom.setAttribute(BOX_ID, String(this.id));
+		// A link's click is heard on the note's text, which the one header is outside.
+		if (header) clickLinksAsContent(dom, this.app, () => this.view);
+	}
+
+	/** Whether an element is in one of the table's blocks, or in its one header. */
+	private owns(el: Element): boolean {
+		return this.blocks.some((block) => block?.dom.contains(el)) || !!this.pins.headDom?.contains(el);
+	}
+
+	private build(index: number): Block {
+		const dom = createDiv({ cls: ['cm-embed-block', 'cm-table-widget', 'markdown-rendered', OWN_CLASS] });
+		const wrapper = dom.createDiv('table-wrapper');
+		const table = wrapper.createEl('table', { cls: 'table-editor' });
+		const colgroup = table.createEl('colgroup');
+		const thead = index === 0 ? table.createEl('thead') : null;
+		const tbody = table.createEl('tbody');
+		this.wire(dom);
 		// The + buttons, below the table and at its side, as Obsidian's table has them.
 		addButtons(wrapper, (what) => tableControls()?.add(this, what));
 		dom.toggleClass('is-selected', this.selected);
@@ -1505,8 +1525,6 @@ export class Model implements Span, DrawnTable, DragTable {
 		dom.toggleClass('has-focus', this.focusShown);
 		table.toggleClass(HOLDS_CELL_CLASS, !!this.cell);
 		if (this.dir) dom.dir = this.dir;
-		// Which table a swipe over the block is for.
-		dom.setAttribute(BOX_ID, String(this.id));
 		const block: Block = { index, dom, table, colgroup, thead, tbody, lead: spacer(PARITY_CLASS, EDGE_CLASS), above: spacer(), parity: spacer(PARITY_CLASS), below: spacer(), gap: spacer(), tail: spacer(PARITY_CLASS, EDGE_CLASS), applied: '', dressed: '' };
 		this.blocks[index] = block;
 		if (this.rowRead) setVariable(dom, EMPTY_BASE, this.rowRead.base);
@@ -1794,6 +1812,7 @@ export class Model implements Span, DrawnTable, DragTable {
 			},
 			tableBottom: () => this.tableBottom(),
 			place: () => this.placeBar(),
+			wire: (dom, header) => this.wire(dom, header),
 		};
 	}
 

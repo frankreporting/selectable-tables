@@ -340,6 +340,8 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			// Not passive, so a sideways swipe over a wide table can keep the note still. Obsidian already listens so on the
 			// note's view, for Ctrl and the wheel to zoom, so a swipe's first event already waits for the page.
 			view.contentDOM.addEventListener('wheel', this.onWheel, { passive: false });
+			// The one header of a long table lies beside the note's text (header.ts), where that listener hears nothing.
+			view.scrollDOM.addEventListener('wheel', this.onWheelBeside, { passive: false });
 			// CodeMirror makes a new box around a table's blocks whenever the first block it draws changes, and the new
 			// one starts scrolled to the table's left edge: it's put back here, right after CodeMirror's update and
 			// before the frame is drawn.
@@ -379,6 +381,11 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			if (swipe?.hold !== 'sideways') return;
 			if (event.cancelable) event.preventDefault();
 			(swipe.table as Model).slideBy(step.dx);
+		};
+
+		private readonly onWheelBeside = (event: WheelEvent) => {
+			const target = event.target as Node | null;
+			if (target && !this.view.contentDOM.contains(target)) this.onWheel(event);
 		};
 
 		update(update: ViewUpdate) {
@@ -474,6 +481,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			if (cell instanceof OpenCell) cell.close();
 			this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
 			this.view.contentDOM.removeEventListener('wheel', this.onWheel);
+			this.view.scrollDOM.removeEventListener('wheel', this.onWheelBeside);
 			this.boxes.disconnect();
 			editors.delete(this);
 			retire(this.models);

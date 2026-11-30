@@ -922,12 +922,14 @@ body {
 /*
  * A long table's frozen rows as one header (header.ts, BMT-169), behind a debug switch: a track in the note's scroller,
  * beside the note's text, as tall as the table and as wide as its box, which clips the table's sideways move as the
- * box does. It lies over the note's text, and under the table's scrollbar. Presses pass through all of it but its
- * cells and the band above them, which do nothing with one yet (BMT-170).
+ * box does. It lies over the note's text, above everything a table layers in it: where a theme leaves the note's text
+ * without a stacking order of its own, as Primary does, a selected table's tint (4) and its raised rails (5) are ordered
+ * against the track, and the tint lay over the header. Presses pass through all of it but its cells and the band above
+ * them, which do nothing with one yet (BMT-170).
  */
 .markdown-source-view.mod-cm6 .cm-scroller > .selectable-tables-header {
 	position: absolute;
-	z-index: 3;
+	z-index: 6;
 	overflow-x: clip;
 	overflow-y: visible;
 	pointer-events: none;

@@ -201,7 +201,8 @@
 		// window.__checkRangeMenusOnly instead, only the section on a range's right-click menu and the grips' clicks, and with
 		// window.__checkTypingOnly instead, only the section on typing over a selected cell, with window.__checkLinksOnly instead,
 		// only the section on following links from a cell, with window.__checkDefaultFreezeOnly instead, only the section on
-		// freezing tables by default. With window.__checkEarlierOnly
+		// freezing tables by default, with window.__checkOneHeaderOnly instead, only the section on a long table's one
+		// header. With window.__checkEarlierOnly
 		// instead of __checkCellsOnly, only the sections before the cells'. With
 		// window.__checkFallbackOnly instead, only the last section: Obsidian's own tables where the plugin's doesn't draw.
 		// The note texts are put back as they were, and so is the plugin's table.
@@ -1547,7 +1548,7 @@
 				// window.__checkEarlierOnly runs only the sections before the cells'.
 				if (window.__checkEarlierOnly) break ownSections;
 
-				if (!window.__checkFrozenCellsOnly && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly && !window.__checkLinksOnly && !window.__checkDefaultFreezeOnly) {
+				if (!window.__checkFrozenCellsOnly && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly && !window.__checkLinksOnly && !window.__checkDefaultFreezeOnly && !window.__checkOneHeaderOnly) {
 					// --- Editing a cell of the plugin's table (STA-81): a press or Enter opens it in Obsidian's own editor,
 					// borrowed, and every change goes to the note as Obsidian's own cell writes it. Real keys and presses, through
 					// the window's debugger, since the cell's editor is Obsidian's. Run alone with window.__checkCellsOnly = true.
@@ -9138,6 +9139,260 @@
 						await closeMenus();
 						preview.setClickSelects(false);
 						preview.use(false);
+						await sleep(300);
+					}
+				}
+				// --- A long table's frozen rows as one header (BMT-169), behind the debug switch oneHeader, in Frozen table 2000
+				// by 12. With the switch on, each block's copy of the frozen rows is hidden, not removed, and still laid out, so
+				// the header is checked against the copy in the block that crosses where rows pin: the same cells at the same
+				// places, with the same marks. Alone with window.__checkCellsOnly and __checkOneHeaderOnly both true.
+				if (!window.__checkCellsOnly || window.__checkOneHeaderOnly) {
+					preview.use(true);
+					await sleep(400);
+					const note = 'Frozen table 2000 by 12';
+					const textBefore = await app.vault.read(app.vault.getAbstractFileByPath(`${note}.md`));
+					let view = await open(note);
+					await sleep(600);
+					const model = models(view)[0];
+					const port = () => view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.clientTop;
+					const pinAt = () => port() + (parseFloat(getComputedStyle(view.dom).getPropertyValue('--selectable-tables-band')) || 0);
+					const round = (n) => Math.round(n * 100) / 100;
+					const tracks = () => Array.from(view.scrollDOM.querySelectorAll(':scope > .selectable-tables-header'));
+					const head = () => model.pins.head;
+					// The block that crosses where rows pin, whose hidden copy lies where the header does.
+					const crossing = () => model.blocks.find((block) => {
+						if (!block?.dom.isConnected) return false;
+						const box = block.dom.getBoundingClientRect();
+						return box.top <= pinAt() && box.bottom > pinAt() + model.pins.room.height;
+					});
+					const cellsOf = (rail) => [rail.table.table, rail.corner?.table].filter(Boolean).flatMap((table) => Array.from(table.querySelectorAll('th, td')).filter((cell) => cell.getBoundingClientRect().width > 0));
+					// How far the header's cells lie from the hidden copy's, at most, and whether both are drawn alike.
+					const against = () => {
+						const block = crossing();
+						const rail = block && model.pins.parts.get(block)?.rail;
+						const own = head()?.rail;
+						if (!rail || !own) return { off: NaN, why: !own ? 'no header' : 'no block crosses where rows pin' };
+						const a = cellsOf(own);
+						const b = cellsOf(rail);
+						let off = a.length === b.length && a.length > 0 ? 0 : NaN;
+						a.forEach((cell, i) => {
+							const x = cell.getBoundingClientRect();
+							const y = b[i]?.getBoundingClientRect();
+							if (y) off = Math.max(off, Math.abs(x.left - y.left), Math.abs(x.top - y.top), Math.abs(x.width - y.width), Math.abs(x.height - y.height));
+						});
+						// A mark taken off again leaves an empty class behind, which draws nothing.
+						const html = (table) => (table?.innerHTML ?? '').replaceAll(' class=""', '');
+						const same = html(own.table.table) === html(rail.table.table) && html(own.corner?.table) === html(rail.corner?.table);
+						let differs;
+						if (!same) {
+							const x = html(own.table.table) + html(own.corner?.table);
+							const y = html(rail.table.table) + html(rail.corner?.table);
+							let i = 0;
+							while (i < x.length && x[i] === y[i]) i++;
+							differs = { header: x.slice(Math.max(0, i - 60), i + 80), copy: y.slice(Math.max(0, i - 60), i + 80) };
+						}
+						return { off: round(off), same, differs, cells: a.length, top: round((a[0]?.getBoundingClientRect().top ?? NaN) - pinAt()), block: block.index };
+					};
+					const lined = (r) => r.off <= 0.5 && r.same && r.cells > 0;
+					const shows = () => {
+						const own = head()?.rail;
+						return own ? round(parseFloat(getComputedStyle(own.fade).opacity) * parseFloat(getComputedStyle(own.fade, '::after').opacity)) : NaN;
+					};
+					const aim = async (edge, to) => {
+						for (let i = 0; i < 10; i++) {
+							const off = edge() - to();
+							if (Math.abs(off) < 0.3) return;
+							view.scrollDOM.scrollTop += off;
+							await sleep(120);
+							await frames(3);
+						}
+					};
+					// The table's top `down` px above where rows pin; a row deep in the table at the pane's top; the table's end.
+					const aimTop = async (down) => {
+						view.dispatch({ effects: view.constructor.scrollIntoView(model.from, { y: 'start', yMargin: 100 }) });
+						await sleep(500);
+						await frames(4);
+						await aim(() => (model.blocks[0]?.table.isConnected ? model.blocks[0].table.getBoundingClientRect().top : pinAt() - down - 400), () => pinAt() - down);
+					};
+					const aimRow = async (row) => {
+						view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(view.state.doc.lineAt(model.from).number + 2 + row).from, { y: 'start' }) });
+						await sleep(500);
+						await frames(4);
+					};
+					const aimEnd = async (left) => {
+						view.dispatch({ effects: view.constructor.scrollIntoView(model.to, { y: 'start' }) });
+						await sleep(500);
+						const last = () => model.blocks[model.blockCount - 1];
+						await aim(() => (last()?.table.isConnected ? last().table.getBoundingClientRect().bottom : pinAt() + 5000), () => pinAt() + model.pins.room.height - model.pins.room.band + left);
+					};
+					const slideTo = async (x) => {
+						const bar = model.sideways().bar;
+						if (bar) bar.scrollLeft = x;
+						await frames(4);
+					};
+					const side = app.workspace.leftSplit;
+					const sideWas = side.collapsed;
+					const scheme = document.body.classList.contains('theme-dark') ? 'obsidian' : 'moonstone';
+					try {
+						await aimTop(300);
+						const railsShown = () => model.blocks.filter((block) => block?.dom.isConnected).map((block) => getComputedStyle(model.pins.parts.get(block).rail.box).visibility);
+						const off = { tracks: tracks().length, rails: railsShown() };
+						check('Header 1: with the switch off, a long table has no header beside the note\'s text, and its blocks\' copies show', off.tracks === 0 && off.rails.length > 0 && off.rails.every((each) => each === 'visible') && preview.oneHeader() === false, off);
+						preview.oneHeader(true);
+						await sleep(300);
+						await frames(6);
+						const on = { tracks: tracks().length, rails: railsShown(), hidden: tracks()[0]?.getAttribute('aria-hidden'), inContent: !!view.contentDOM.querySelector('.selectable-tables-header') };
+						check('Header 2: with the switch on, it has one, outside the note\'s text, and its blocks\' copies are hidden, not removed', on.tracks === 1 && on.rails.length > 0 && on.rails.every((each) => each === 'hidden') && on.hidden === 'true' && !on.inContent, on);
+
+						// Where it's drawn: as the table's top passes, deep in the table, and as it leaves with the table's end.
+						const places = {};
+						places.top = against();
+						await aimRow(1000);
+						places.middle = against();
+						await aimRow(1650);
+						places.deep = against();
+						check('Header 3: past the table\'s top, at row 1,000 and at row 1,650, the header\'s cells lie where the hidden copy\'s do, drawn alike, where rows pin', ['top', 'middle', 'deep'].every((at) => lined(places[at]) && Math.abs(places[at].top) <= 0.5), places);
+						const track = tracks()[0].getBoundingClientRect();
+						await aimTop(300);
+						const first = model.blocks[0].table.getBoundingClientRect();
+						const spans = { top: round(tracks()[0].getBoundingClientRect().top - first.top), height: round(track.height), estimate: round(model.pins.room.height) };
+						check('Header 4: its track starts at the table\'s top', Math.abs(spans.top) <= 0.5 && spans.height > 10000, spans);
+
+						// The shadow under it, from computed styles, which follow the timeline: none at rest, whole 16 px past where
+						// rows pin and deep in the table, and gone as the rows leave with the table's end.
+						const shade = {};
+						await aimTop(-40);
+						shade.rest = shows();
+						shade.restAt = round(head().rail.copy.getBoundingClientRect().top - model.blocks[0].table.getBoundingClientRect().top);
+						await aimTop(8);
+						shade.half = shows();
+						await aimTop(24);
+						shade.whole = shows();
+						await aimRow(1000);
+						shade.middle = shows();
+						await aimEnd(40);
+						shade.nearEnd = shows();
+						shade.endAgainst = against();
+						await aimEnd(8);
+						shade.fading = shows();
+						await aimEnd(-30);
+						shade.leaving = shows();
+						const lastTable = model.blocks[model.blockCount - 1].table.getBoundingClientRect();
+						const copyRows = Array.from(head().rail.table.table.rows).filter((tr) => tr.getBoundingClientRect().height > 0);
+						shade.leftWith = round(copyRows[copyRows.length - 1].getBoundingClientRect().bottom - lastTable.bottom);
+						check('Header 5: its shadow shows nothing at rest, fades in over 16 px, is whole deep in the table, and fades out before the rows leave with the table\'s end', shade.rest === 0 && Math.abs(shade.restAt) <= 0.5 && shade.half > 0.2 && shade.half < 0.8 && shade.whole === 1 && shade.middle === 1 && shade.nearEnd === 1 && shade.fading > 0.2 && shade.fading < 0.8 && shade.leaving === 0 && Math.abs(shade.leftWith) <= 0.5, shade);
+
+						// Sideways, at three places: the header follows the table's scrollbar, and its corner stays put.
+						await aimRow(1000);
+						const slide = model.sideways().max ?? model.sideways().slide ?? 0;
+						const slid = [];
+						const cornerAt = () => round(head().rail.corner?.box.getBoundingClientRect().left ?? NaN);
+						const cornerWas = cornerAt();
+						for (const x of [0, Math.round(slide / 3), slide]) {
+							await slideTo(x);
+							const real = model.blocks.find((block) => block?.dom.isConnected).table.getBoundingClientRect().left;
+							slid.push({ x, ...against(), table: round(head().rail.table.table.getBoundingClientRect().left - real), corner: round(cornerAt() - cornerWas) });
+						}
+						await slideTo(0);
+						check('Header 6: slid sideways to three places, the header lines up with the table\'s columns to the pixel, and its corner stays put', slide > 0 && slid.every((each) => lined(each) && Math.abs(each.table) <= 0.5 && (Number.isNaN(each.corner) || each.corner === 0)), { slide, slid });
+
+						// The selected table's tint, a selected cell's outline, a range, and Find's marks.
+						const marks = {};
+						const select = app.plugins.plugins['selectable-tables'].debug.cells(view);
+						model.setSelected(true);
+						view.dom.classList.add('selectable-tables-selected');
+						await frames(4);
+						const tinted = (el) => getComputedStyle(el, '::after').backgroundColor;
+						marks.tint = { header: tinted(head().rail.table.table), copy: tinted(model.pins.parts.get(crossing()).rail.table.table), on: head().header.dom.classList.contains('is-selected') };
+						model.setSelected(false);
+						view.dom.classList.remove('selectable-tables-selected');
+						model.markCell({ row: 0, column: 2 });
+						await frames(3);
+						marks.cell = { ...against(), outlined: head().rail.table.table.querySelectorAll('.selectable-tables-cell').length };
+						model.markCell({ row: 1, column: 3 }, { row: 0, column: 1 });
+						await frames(3);
+						marks.range = { ...against(), marked: head().rail.table.table.querySelectorAll('th.is-selected, td.is-selected').length };
+						model.markCell(null);
+						await frames(3);
+						marks.none = { ...against(), marked: head().rail.table.table.querySelectorAll('.selectable-tables-cell, .is-selected').length };
+						const word = head().rail.table.thead.rows[0].cells[2].textContent.trim();
+						app.workspace.getLeaf(false).view.showSearch(false);
+						await settle();
+						const find = Object.values(app.workspace.getLeaf(false).view.editMode).find((value) => value?.searchInputEl);
+						find.searchInputEl.value = word;
+						find.searchInputEl.dispatchEvent(new Event('input'));
+						await sleep(700);
+						await frames(3);
+						// Find shows its match in the real header, at the table's top: back deep in the table, the marks are still on.
+						await aimRow(1000);
+						marks.find = { word, ...against(), matches: head().rail.table.thead.querySelectorAll('.selectable-tables-match, .selectable-tables-match-cell, .obsidian-search-match-highlight').length };
+						find.searchInputEl.value = '';
+						find.searchInputEl.dispatchEvent(new Event('input'));
+						await sleep(300);
+						find.hide();
+						await settle();
+						void select;
+						check('Header 7: the selected table\'s tint, a selected cell\'s outline, a range across a pinned row and Find\'s match each show on the header as on the hidden copy', marks.tint.on && marks.tint.header === marks.tint.copy && lined(marks.cell) && marks.cell.outlined === 1 && lined(marks.range) && marks.range.marked >= 4 && lined(marks.none) && marks.none.marked === 0 && lined(marks.find) && marks.find.matches > 0, marks);
+
+						// Anything that moves the table without changing it: light and dark, the pane's width, a line above.
+						const moved = {};
+						app.changeTheme(scheme === 'obsidian' ? 'moonstone' : 'obsidian');
+						await sleep(1500);
+						await aimRow(1000);
+						moved.look = against();
+						app.changeTheme(scheme);
+						await sleep(1500);
+						if (sideWas) side.expand();
+						else side.collapse();
+						await sleep(1200);
+						await aimRow(1000);
+						const box = model.blocks.find((block) => block?.dom.isConnected).dom.parentElement.getBoundingClientRect();
+						moved.width = { ...against(), track: round(tracks()[0].getBoundingClientRect().left - box.left), wide: round(tracks()[0].getBoundingClientRect().width - box.width) };
+						if (sideWas) side.collapse();
+						else side.expand();
+						await sleep(1200);
+						view.dispatch({ changes: { from: 0, insert: 'A line added above the table.\n\n' } });
+						await sleep(600);
+						await aimTop(300);
+						moved.line = { ...against(), track: round(tracks()[0].getBoundingClientRect().top - model.blocks[0].table.getBoundingClientRect().top) };
+						view.dispatch({ changes: { from: 0, to: 'A line added above the table.\n\n'.length } });
+						await sleep(600);
+						check('Header 8: after a switch between light and dark, a change of the pane\'s width and a line added above the table, the header is still on the table', lined(moved.look) && lined(moved.width) && Math.abs(moved.width.track) <= 1.5 && lined(moved.line) && Math.abs(moved.line.track) <= 0.5, moved);
+
+						// Nothing follows the note's scroll: by real wheel input, the header's rows aren't drawn again, and its track is
+						// written only as rows drawn take their real heights and the table's height with them, not once a frame.
+						await aimRow(300);
+						let writes = 0;
+						let drawn = 0;
+						const watch = new MutationObserver((list) => {
+							for (const each of list) {
+								if (each.type === 'childList') drawn++;
+								else if (each.target === tracks()[0]) writes++;
+								else drawn++;
+							}
+						});
+						watch.observe(tracks()[0], { attributes: true, subtree: true, childList: true, characterData: true });
+						const pane = view.scrollDOM.getBoundingClientRect();
+						await cdp.sendCommand('Input.synthesizeScrollGesture', { x: Math.round(pane.left + pane.width / 2), y: Math.round(pane.top + pane.height / 2), yDistance: -6000, speed: 12000, gestureSourceType: 'mouse' });
+						await sleep(600);
+						await frames(4);
+						watch.disconnect();
+						const after = against();
+						check('Header 9: a fast scroll down 6,000 px draws nothing in the header again, places its track fewer than 30 times, and leaves it whole where rows pin', drawn === 0 && writes < 30 && lined(after) && Math.abs(after.top) <= 0.5 && crashed(view) === 0, { drawn, writes, after });
+
+						preview.oneHeader(false);
+						await sleep(300);
+						await frames(6);
+						const back = { tracks: tracks().length, rails: railsShown() };
+						check('Header 10: with the switch off again, the header is gone and the blocks\' copies show', back.tracks === 0 && back.rails.length > 0 && back.rails.every((each) => each === 'visible'), back);
+					} finally {
+						preview.oneHeader(false);
+						model.setSelected(false);
+						view.dom.classList.remove('selectable-tables-selected');
+						if (side.collapsed !== sideWas) (sideWas ? side.collapse() : side.expand());
+						if (document.body.classList.contains('theme-dark') !== (scheme === 'obsidian')) app.changeTheme(scheme);
+						const file = app.vault.getAbstractFileByPath(`${note}.md`);
+						if ((await app.vault.read(file)) !== textBefore) await app.vault.modify(file, textBefore);
 						await sleep(300);
 					}
 				}

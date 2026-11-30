@@ -6,7 +6,8 @@ import { type Freeze, freezeOf } from '../editor/freeze-mark';
 import type { Cell } from '../editor/table-text';
 import { type Paint, readPaint } from '../editor/theme-paint';
 import { EMPTY_EVEN, EMPTY_ODD } from './empty-rows';
-import { usesBars } from './bar';
+import { SLIDE_VARIABLE, SLIDES_CLASS, TIMELINE_VARIABLE, usesBars } from './bar';
+import { Header, type HeadPlace, oneHeader } from './header';
 import { type LineMatch, paintMatches } from './matches';
 import { carryRange, frozenIn, pinsFit, railOf, stickyTops, stripWidth } from './pin-sums';
 import { timed } from './profile';
@@ -77,6 +78,10 @@ const LIFTED_CLASS = 'selectable-tables-lifted';
 const LIFTED_ROW_CLASS = 'selectable-tables-lifted-row';
 /** On a copy hidden so the real cells under it show: the open cell's row in the strip, or the first block's rail. */
 const HIDDEN_CLASS = 'selectable-tables-hidden-copy';
+/** On a block whose table draws its frozen rows as one header (header.ts): its own copy of them hides. */
+const HEADED_CLASS = 'selectable-tables-headed';
+/** A block's classes its stand-in in the header takes as they are: the selected table's, an open cell's, and how borders are drawn. */
+const LOOK_CLASSES = ['is-selected', 'has-focus', 'selectable-tables-own-borders', SLIDES_CLASS];
 /**
  * On the first block's table wrapper while its strip sits inside it, under the pinned rows, for an open cell in a frozen
  * row and a frozen column (`holdsCorner`).
@@ -159,6 +164,8 @@ export interface PinHost {
 	tableBottom(): number | null;
 	/** A body row's height as the table holds it, measured or estimated, -1 being the header. */
 	rowHeight(row: number): number;
+	/** Has the table's place read again, on the measure its scrollbar takes, for the one header's track (header.ts). */
+	place(): void;
 }
 
 /** A copied row in the strip, for a row of the block, and what it was copied from: its line, and its frozen cells. */
@@ -176,7 +183,10 @@ interface Part {
 	colgroup: HTMLTableColElement;
 	thead: HTMLTableSectionElement;
 	tbody: HTMLTableSectionElement;
+	/** The columns' widths it's shaped for (`shape`). */
 	applied: string;
+	/** A corner's: the frozen rows' rendering its rows were copied from. One key for both had every measure draw the corner anew. */
+	drawn: number;
 }
 
 /** Where a strip sits, in its block, and in the table's wrapper, from the last read; null inside where there's no wrapper. */
@@ -203,11 +213,13 @@ interface Shade {
 	fade: HTMLDivElement;
 }
 
+/** A copy of the frozen rows on its rail. `bottom` is where the rail ends, as `railOf` has it, kept for when the first block stops carrying a row. */
+type Rail = { box: HTMLDivElement; copy: HTMLDivElement; slider: HTMLDivElement; table: Part; corner: Part | null; source: number; bottom: string } & Shade;
+
 /** What one block pins. */
 interface Parts {
 	strip: Strip | null;
-	/** `bottom` is where its rail ends, as `railOf` has it, kept for when the first block stops carrying a row. */
-	rail: ({ box: HTMLDivElement; copy: HTMLDivElement; slider: HTMLDivElement; table: Part; corner: Part | null; source: number; bottom: string } & Shade) | null;
+	rail: Rail | null;
 	/** A table of one block's rail for the shadow alone: its real rows pin, so it has no copy. */
 	shadeRail: ({ box: HTMLDivElement } & Shade) | null;
 }
@@ -249,7 +261,7 @@ function part(parent: HTMLElement, cls: string, holding: boolean): Part {
 	const colgroup = table.createEl('colgroup');
 	const thead = table.createEl('thead');
 	const tbody = table.createEl('tbody');
-	return { box, table, colgroup, thead, tbody, applied: '' };
+	return { box, table, colgroup, thead, tbody, applied: '', drawn: -1 };
 }
 
 /** The shadow under the pinned rows, in a rail's copy. */
@@ -269,8 +281,8 @@ function placeShade(at: Shade, start: number, width: string, columns: boolean, f
 	setStyle(at.clip, 'inset-inline-start', px(from));
 	setStyle(at.shade, 'inset-inline-start', px(start - from));
 	setStyle(at.shade, 'width', width);
-	at.fade.toggleClass(FADES_IN_CLASS, first);
-	at.fade.toggleClass(FADES_OUT_CLASS, last);
+	setClass(at.fade, FADES_IN_CLASS, first);
+	setClass(at.fade, FADES_OUT_CLASS, last);
 }
 
 function filler(): HTMLTableCellElement {
@@ -331,6 +343,11 @@ function laidTop(el: HTMLElement): number {
 	return !transform || transform === 'none' ? top : top - new DOMMatrixReadOnly(transform).m42;
 }
 
+/** Puts a class on or takes it off, touching the element only for a change: the one header is written to on each measure. */
+function setClass(el: HTMLElement, cls: string, on: boolean) {
+	if (el.classList.contains(cls) !== on) el.classList.toggle(cls, on);
+}
+
 function setStyle(el: HTMLElement, name: string, value: string | null) {
 	if (value === null) {
 		if (el.style.getPropertyValue(name)) el.style.removeProperty(name);
@@ -372,6 +389,8 @@ export class Pins {
 	/** How far below the pane's top rows pin, from the last read. */
 	private band = 0;
 	private readonly parts = new WeakMap<PinBlock, Parts>();
+	/** The one header of a table of more blocks, and the copy of the frozen rows in it, while the debug switch is on (header.ts). */
+	private head: { header: Header; rail: Rail } | null = null;
 	private readonly key = {};
 	private pending = false;
 	/** Measures asked for in a row while the colors can't be read. */
@@ -450,8 +469,54 @@ export class Pins {
 		if (look) {
 			this.paint = null;
 			for (const block of this.host.pinBlocks) block?.dom.removeClass(PINS_CLASS);
+			this.head?.header.dom.removeClass(PINS_CLASS);
 		}
 		this.measure();
+	}
+
+	/**
+	 * Whether the table draws its frozen rows as one header: the debug switch is on, and its rows pin in more blocks than
+	 * one.
+	 */
+	get headed(): boolean {
+		return oneHeader() && this.fit.rows && this.host.blockCount > 1;
+	}
+
+	/** Every copy of the frozen rows drawn: each block's, and the one header's. */
+	private rails(): Rail[] {
+		const out: Rail[] = [];
+		for (const block of this.host.pinBlocks) {
+			const rail = block ? this.parts.get(block)?.rail : null;
+			if (rail) out.push(rail);
+		}
+		if (this.head) out.push(this.head.rail);
+		return out;
+	}
+
+	/** Puts the one header's track where the table is, as the measure its scrollbar takes read it. */
+	placeHead(place: HeadPlace | null): void {
+		if (place) this.head?.header.place(place);
+	}
+
+	/**
+	 * The one header takes what a block shows of its table: selected whole, an open cell's focus, how its borders are
+	 * drawn, its direction, and the scrollbar it follows sideways. A few classes compared, after any of them changed.
+	 */
+	dressHead(): void {
+		const head = this.head;
+		const block = this.host.pinBlocks.find((each) => !!each);
+		if (!head || !block) return;
+		const dom = head.header.dom;
+		head.header.dress();
+		for (const cls of LOOK_CLASSES) setClass(dom, cls, block.dom.hasClass(cls));
+		for (const name of [TIMELINE_VARIABLE, SLIDE_VARIABLE]) setStyle(dom, name, block.dom.style.getPropertyValue(name) || null);
+		const dir = block.dom.getAttribute('dir');
+		if (dom.getAttribute('dir') !== dir) dom.setAttr('dir', dir);
+	}
+
+	private dropHead(): void {
+		this.head?.header.destroy();
+		this.head = null;
 	}
 
 	/** A cell is selected, or none: the copies' tint goes with the table's, as Obsidian draws a selected cell. */
@@ -459,8 +524,9 @@ export class Pins {
 		this.holding = on;
 		for (const block of this.host.pinBlocks) {
 			const parts = block ? this.parts.get(block) : null;
-			for (const table of [parts?.strip?.table, parts?.rail?.table.table, parts?.rail?.corner?.table]) table?.toggleClass(HOLDS_CELL_CLASS, on);
+			parts?.strip?.table.toggleClass(HOLDS_CELL_CLASS, on);
 		}
+		for (const rail of this.rails()) for (const table of [rail.table.table, rail.corner?.table]) table?.toggleClass(HOLDS_CELL_CLASS, on);
 	}
 
 	private holding = false;
@@ -516,15 +582,17 @@ export class Pins {
 		};
 		const pinnedRows = this.fit.rows && range.top < rows;
 		const pinnedColumns = this.fit.columns && range.left < columns;
+		if (pinnedRows) {
+			for (const rail of this.rails()) {
+				for (let row = range.top; row < rows && row <= range.bottom; row++) {
+					paint(rail.table.table.rows[row], row, this.host.columns);
+					if (pinnedColumns) paint(rail.corner?.table.rows[row], row, columns);
+				}
+			}
+		}
 		for (const block of this.host.pinBlocks) {
 			const parts = block ? this.parts.get(block) : null;
 			if (!parts) continue;
-			if (pinnedRows && parts.rail) {
-				for (let row = range.top; row < rows && row <= range.bottom; row++) {
-					paint(parts.rail.table.table.rows[row], row, this.host.columns);
-					if (pinnedColumns) paint(parts.rail.corner?.table.rows[row], row, columns);
-				}
-			}
 			const strip = parts.strip;
 			if (!pinnedColumns || !strip) continue;
 			paint(strip.thead.rows[0], 0, columns);
@@ -619,13 +687,15 @@ export class Pins {
 		const columns = column < this.freeze.columns;
 		if (!rows && !columns) return out;
 		const real = this.host.rowElement(row - 1);
+		if (rows) {
+			for (const rail of this.rails()) {
+				add(rail.table.table.rows[row]);
+				if (columns && rail.corner) add(rail.corner.table.rows[row]);
+			}
+		}
 		for (const block of this.host.pinBlocks) {
 			const parts = block ? this.parts.get(block) : null;
 			if (!block || !parts) continue;
-			if (rows && parts.rail) {
-				add(parts.rail.table.table.rows[row]);
-				if (columns && parts.rail.corner) add(parts.rail.corner.table.rows[row]);
-			}
 			if (columns && parts.strip) {
 				if (row === 0) add(parts.strip.thead.rows[0]);
 				else if (real && real.parentElement === block.tbody) add(parts.strip.mirrors.get(real)?.tr);
@@ -713,10 +783,7 @@ export class Pins {
 		if (carried) {
 			// Every block's copy of the carried row hides, so the real row shows through, and the other frozen rows' copies stay.
 			const row = carried.cell.row;
-			for (const block of this.host.pinBlocks) {
-				const rail = block ? this.parts.get(block)?.rail : null;
-				for (const tr of [rail?.table.table.rows[row], rail?.corner?.table.rows[row]]) if (tr) this.hiddenCopies.push(tr);
-			}
+			for (const rail of this.rails()) for (const tr of [rail.table.table.rows[row], rail.corner?.table.rows[row]]) if (tr) this.hiddenCopies.push(tr);
 		}
 		for (const el of this.hiddenCopies) el.addClass(HIDDEN_CLASS);
 	}
@@ -764,15 +831,17 @@ export class Pins {
 		else this.matchedCopies.delete(row);
 		const body = row + 1;
 		const real = this.host.rowElement(row);
+		if (body < this.freeze.rows) {
+			for (const rail of this.rails()) {
+				const tr = rail.table.table.rows[body];
+				if (tr) paintMatches(tr, line, matches);
+				const corner = rail.corner?.table.rows[body];
+				if (corner) paintMatches(corner, line, matches, this.freeze.columns);
+			}
+		}
 		for (const block of this.host.pinBlocks) {
 			const parts = block ? this.parts.get(block) : null;
 			if (!block || !parts) continue;
-			if (parts.rail && body < this.freeze.rows) {
-				const tr = parts.rail.table.table.rows[body];
-				if (tr) paintMatches(tr, line, matches);
-				const corner = parts.rail.corner?.table.rows[body];
-				if (corner) paintMatches(corner, line, matches, this.freeze.columns);
-			}
 			const copy = parts.strip && real ? this.stripCopy(block, real) : null;
 			if (copy) paintMatches(copy, line, matches, this.freeze.columns);
 		}
@@ -934,6 +1003,7 @@ export class Pins {
 
 	destroy(): void {
 		this.drop();
+		this.dropHead();
 	}
 
 	private drop(): void {
@@ -975,7 +1045,7 @@ export class Pins {
 		if (!paint) {
 			const drawn = (row: HTMLTableRowElement) => !row.hasClass(SPACER_CLASS);
 			const block = shown.find((each) => !each.dom.hasClass(PINS_CLASS) && Array.from(each.tbody.rows).some(drawn));
-			const head = block?.thead?.rows[0] ?? shown.map((each) => this.parts.get(each)?.rail?.table.thead.rows[0]).find(Boolean);
+			const head = block?.thead?.rows[0] ?? shown.map((each) => this.parts.get(each)?.rail?.table.thead.rows[0]).find(Boolean) ?? this.head?.rail.table.thead.rows[0];
 			if (block && head) paint = readPaint(block.dom, block.table, drawn, head);
 		}
 		const heights = this.readHeights(shown);
@@ -1059,7 +1129,8 @@ export class Pins {
 			const heights = real();
 			if (whole(heights)) return heights;
 		} else {
-			const rail = shown.map((block) => this.parts.get(block)?.rail).find((each) => each?.box.isConnected);
+			// The one header's copy is in the page whichever blocks are; else a block's.
+			const rail = (this.head?.header.placed ? this.head.rail : undefined) ?? shown.map((block) => this.parts.get(block)?.rail).find((each) => each?.box.isConnected);
 			const copied = rail ? Array.from(rail.table.table.rows).filter((tr) => !tr.hasClass(SPACER_CLASS)).map((tr) => tr.getBoundingClientRect().height) : [];
 			if (whole(copied)) return copied;
 			const heights = real();
@@ -1094,6 +1165,7 @@ export class Pins {
 		let again = false;
 		let rebuilt = false;
 		const carriedRow = this.carriedNow()?.cell.row ?? -1;
+		const headed = this.headed;
 		// Until the theme's colors are read, what pins is built but not painted, and read on the next measure.
 		if (!read.paint) again = true;
 		for (const { block, start, top, inner, bottom, height, rows } of read.blocks) {
@@ -1102,6 +1174,7 @@ export class Pins {
 			dom.toggleClass(PINS_CLASS, any);
 			dom.toggleClass(PIN_ROWS_CLASS, this.fit.rows);
 			dom.toggleClass(SINGLE_CLASS, single);
+			dom.toggleClass(HEADED_CLASS, headed);
 			setStyle(dom, PINNED_VARIABLE, this.fit.rows ? px(pinned) : null);
 			for (const [name, value] of read.paint?.variables ?? []) setStyle(dom, name, any ? value : null);
 			const parts = this.partsOf(block);
@@ -1148,54 +1221,8 @@ export class Pins {
 				const rail = (parts.rail ??= this.makeRail(dom));
 				const first = block.index === 0;
 				const last = block.index === host.blockCount - 1;
-				const { top: railTop, bottom: railBottom } = railOf({ first, last, tableTop: top, tableBottom: bottom, height }, pinned, SHADE_DEPTH);
-				setStyle(rail.box, 'top', px(railTop));
-				// `carry` ends the first block's rail at its end while it carries a row.
-				rail.bottom = px(railBottom);
-				setStyle(rail.box, 'bottom', rail.bottom);
-				setStyle(rail.slider, 'inset-inline-start', px(start));
-				placeShade(rail, start, host.tableWidth, this.fit.columns, first, last);
-				this.shape(rail.table, host.columns);
-				setStyle(rail.table.table, 'width', host.tableWidth);
-				if (rail.source !== this.source.generation) {
-					rail.source = this.source.generation;
-					const [head, ...body] = this.source.rows;
-					rail.table.thead.empty();
-					rail.table.tbody.empty();
-					if (head) rail.table.thead.append(head.cloneNode(true));
-					for (const tr of body) rail.table.tbody.append(tr.cloneNode(true));
-					// Hidden, so the last frozen row isn't the table's last for a theme's rules.
-					rail.table.tbody.append(createEl('tr', { cls: [SPACER_CLASS, PARITY_CLASS] }));
-					if (rail.corner) rail.corner.applied = '';
-					rebuilt = true;
-				}
-				// A carried row's copy, hidden, takes its real row's height, so the copies of the rows under it stay under it as
-				// its open cell grows.
-				Array.from(rail.table.table.rows)
-					.filter((tr) => !tr.hasClass(SPACER_CLASS))
-					.forEach((tr, index) => setStyle(tr, 'height', index === carriedRow ? px(read.heights[index] ?? 0) : null));
-				if (this.fit.columns) {
-					rail.corner ??= part(rail.copy, CORNER_CLASS, this.holding);
-					const corner = rail.corner;
-					this.shape(corner, this.freeze.columns);
-					setStyle(corner.box, 'inset-inline-start', px(start));
-					if (corner.applied !== `${rail.source}`) {
-						corner.applied = `${rail.source}`;
-						corner.thead.empty();
-						corner.tbody.empty();
-						const [head, ...body] = this.source.rows;
-						if (head) corner.thead.append(rowCopy(head, this.freeze.columns, 0));
-						body.forEach((tr, index) => corner.tbody.append(rowCopy(tr, this.freeze.columns, index + 1)));
-						corner.tbody.append(createEl('tr', { cls: [SPACER_CLASS, PARITY_CLASS] }));
-						rebuilt = true;
-					}
-					Array.from(corner.table.rows)
-						.filter((tr) => !tr.hasClass(SPACER_CLASS))
-						.forEach((tr, index) => setStyle(tr, 'height', px(read.heights[index] ?? 0)));
-				} else if (rail.corner) {
-					rail.corner.box.remove();
-					rail.corner = null;
-				}
+				const ends = railOf({ first, last, tableTop: top, tableBottom: bottom, height }, pinned, SHADE_DEPTH);
+				if (this.fillRail(rail, { start, first, last, top: ends.top, bottom: ends.bottom }, read.heights, carriedRow)) rebuilt = true;
 			} else if (parts.rail) {
 				parts.rail.box.remove();
 				parts.rail = null;
@@ -1213,6 +1240,24 @@ export class Pins {
 				parts.shadeRail = null;
 			}
 		}
+		// The one header: a copy of the frozen rows as each block's, on a rail as tall as the table less the rows' height, so
+		// they leave with the table's end. It's there before any block's copy would be, and after.
+		const at = read.blocks[0];
+		if (headed && at) {
+			let head = this.head;
+			if (!head) {
+				const header = new Header(view);
+				head = this.head = { header, rail: this.makeRail(header.dom) };
+			}
+			const dom = head.header.dom;
+			setClass(dom, PINS_CLASS, !!read.paint);
+			setClass(dom, PIN_ROWS_CLASS, true);
+			setStyle(dom, PINNED_VARIABLE, px(pinned));
+			for (const [name, value] of read.paint?.variables ?? []) setStyle(dom, name, value);
+			this.dressHead();
+			if (this.fillRail(head.rail, { start: at.start, first: true, last: true, top: 0, bottom: pinned }, read.heights, carriedRow)) rebuilt = true;
+			if (!head.header.placed) host.place();
+		} else if (this.head) this.dropHead();
 		if (rebuilt) this.paintFrozenMatches();
 		this.marks();
 		// What was just made is measured in the same frame: CodeMirror runs a measure asked for while it writes. Colors
@@ -1221,13 +1266,74 @@ export class Pins {
 		if (read.paint) this.tries = 0;
 	}
 
+	/**
+	 * Draws a copy of the frozen rows on its rail, from their rendering, and its corner where columns pin, and places
+	 * them: the rail from `top` to `bottom` in what holds it, the copy `start` from its edge. Says whether anything was
+	 * drawn anew.
+	 */
+	private fillRail(rail: Rail, at: { start: number; first: boolean; last: boolean; top: number; bottom: number }, heights: number[], carriedRow: number): boolean {
+		const host = this.host;
+		const source = this.source;
+		if (!source) return false;
+		let rebuilt = false;
+		const { start } = at;
+		setStyle(rail.box, 'top', px(at.top));
+		// `carry` ends the first block's rail at its end while it carries a row.
+		rail.bottom = px(at.bottom);
+		setStyle(rail.box, 'bottom', rail.bottom);
+		setStyle(rail.slider, 'inset-inline-start', px(start));
+		placeShade(rail, start, host.tableWidth, this.fit.columns, at.first, at.last);
+		this.shape(rail.table, host.columns);
+		setStyle(rail.table.table, 'width', host.tableWidth);
+		if (rail.source !== source.generation) {
+			rail.source = source.generation;
+			const [head, ...body] = source.rows;
+			rail.table.thead.empty();
+			rail.table.tbody.empty();
+			if (head) rail.table.thead.append(head.cloneNode(true));
+			for (const tr of body) rail.table.tbody.append(tr.cloneNode(true));
+			// Hidden, so the last frozen row isn't the table's last for a theme's rules.
+			rail.table.tbody.append(createEl('tr', { cls: [SPACER_CLASS, PARITY_CLASS] }));
+			if (rail.corner) rail.corner.drawn = -1;
+			rebuilt = true;
+		}
+		// A carried row's copy, hidden, takes its real row's height, so the copies of the rows under it stay under it as
+		// its open cell grows.
+		Array.from(rail.table.table.rows)
+			.filter((tr) => !tr.hasClass(SPACER_CLASS))
+			.forEach((tr, index) => setStyle(tr, 'height', index === carriedRow ? px(heights[index] ?? 0) : null));
+		if (this.fit.columns) {
+			rail.corner ??= part(rail.copy, CORNER_CLASS, this.holding);
+			const corner = rail.corner;
+			this.shape(corner, this.freeze.columns);
+			setStyle(corner.box, 'inset-inline-start', px(start));
+			if (corner.drawn !== rail.source) {
+				corner.drawn = rail.source;
+				corner.thead.empty();
+				corner.tbody.empty();
+				const [head, ...body] = source.rows;
+				if (head) corner.thead.append(rowCopy(head, this.freeze.columns, 0));
+				body.forEach((tr, index) => corner.tbody.append(rowCopy(tr, this.freeze.columns, index + 1)));
+				corner.tbody.append(createEl('tr', { cls: [SPACER_CLASS, PARITY_CLASS] }));
+				rebuilt = true;
+			}
+			Array.from(corner.table.rows)
+				.filter((tr) => !tr.hasClass(SPACER_CLASS))
+				.forEach((tr, index) => setStyle(tr, 'height', px(heights[index] ?? 0)));
+		} else if (rail.corner) {
+			rail.corner.box.remove();
+			rail.corner = null;
+		}
+		return rebuilt;
+	}
+
 	private partsOf(block: PinBlock): Parts {
 		let parts = this.parts.get(block);
 		if (!parts) this.parts.set(block, (parts = { strip: null, rail: null, shadeRail: null }));
 		return parts;
 	}
 
-	private makeRail(dom: HTMLElement): NonNullable<Parts['rail']> {
+	private makeRail(dom: HTMLElement): Rail {
 		const box = dom.createDiv(RAIL_CLASS);
 		box.setAttribute('aria-hidden', 'true');
 		const copy = box.createDiv(COPY_CLASS);
@@ -1352,7 +1458,7 @@ export class Pins {
 		const view = this.host.view;
 		for (const block of this.host.pinBlocks) {
 			if (!block) continue;
-			block.dom.removeClass(PINS_CLASS, PIN_ROWS_CLASS, SINGLE_CLASS);
+			block.dom.removeClass(PINS_CLASS, PIN_ROWS_CLASS, SINGLE_CLASS, HEADED_CLASS);
 			for (const [name] of this.paint?.variables ?? []) block.dom.style.removeProperty(name);
 			block.dom.style.removeProperty(PINNED_VARIABLE);
 			this.realRows(block, null);
@@ -1363,6 +1469,7 @@ export class Pins {
 			parts?.shadeRail?.box.remove();
 			this.parts.delete(block);
 		}
+		this.dropHead();
 		this.fit = { rows: false, columns: false };
 		this.marked = false;
 		this.marks();

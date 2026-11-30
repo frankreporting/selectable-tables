@@ -10,6 +10,7 @@ import { type DrawnTable, openCells } from '../editor/layout';
 import { type Cell, rowCells, type Span } from '../editor/table-text';
 import { fitColumns, measureCell, type Metrics, rowHeight, type Words } from './estimate';
 import { Bar, SLIDE_VARIABLE, SLIDES_CLASS, TIMELINE_VARIABLE, usesBars } from './bar';
+import type { HeadPlace } from './header';
 import { blockCount, blockHeight, blockOf, blockRows, blockSpans, bodyLayout, topInBlock } from './blocks';
 import { EMPTY_BASE, EMPTY_EVEN, EMPTY_ODD, emptyRows } from './empty-rows';
 import { domOf, looseDiv } from './dom';
@@ -447,6 +448,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	setSelected(on: boolean): void {
 		this.selected = on;
 		for (const block of this.blocks) block?.dom.toggleClass('is-selected', on);
+		this.pins.dressHead();
 	}
 
 	// The selected cell and Find ---------------------------------------------------------------------------------
@@ -632,6 +634,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (focus === this.focusShown && !focus) return;
 		this.focusShown = focus;
 		for (const block of this.blocks) block?.dom.toggleClass('has-focus', focus);
+		this.pins.dressHead();
 	}
 
 	/** The cell an element of the table's blocks is in, a pinned copy's being its real cell; null outside its cells. */
@@ -832,6 +835,14 @@ export class Model implements Span, DrawnTable, DragTable {
 	/** Something in the note changed height: a row carried down with the note is placed again (STA-93). */
 	keepCarried(): void {
 		this.pins.keepCarried();
+		// And the one header's track, which holds the table's place in the note.
+		if (this.pins.headed) this.placeBar();
+	}
+
+	/** The debug switch for the one header changed (header.ts): what pins is drawn and placed again. */
+	repin(): void {
+		this.pins.measure();
+		this.placeBar();
 	}
 
 	/** The open cell's editor changed its height: the rows are measured again, and what pins is placed again. */
@@ -1782,6 +1793,7 @@ export class Model implements Span, DrawnTable, DragTable {
 				return tr?.instanceOf(HTMLTableRowElement) ? tr : null;
 			},
 			tableBottom: () => this.tableBottom(),
+			place: () => this.placeBar(),
 		};
 	}
 
@@ -2305,7 +2317,46 @@ export class Model implements Span, DrawnTable, DragTable {
 	placeBar(): void {
 		const view = this.view;
 		if (!view || (!this.bar && !this.blocks.some((block) => block?.dom.isConnected))) return;
-		view.requestMeasure({ key: this.barKey, read: () => timed('measure', () => this.readBar()), write: (read) => timed('draw', () => this.writeBar(read)) });
+		view.requestMeasure({
+			key: this.barKey,
+			read: () => timed('measure', () => ({ bar: this.readBar(), head: this.pins.headed ? this.readHead() : null })),
+			write: (read) =>
+				timed('draw', () => {
+					this.writeBar(read.bar);
+					this.pins.placeHead(read.head);
+				}),
+		});
+	}
+
+	/**
+	 * Where the one header's track goes (header.ts): over the table, first row to last, in the note's content, taken from
+	 * the page where those rows are in it, else from CodeMirror's heights, and as wide as the table's box. Null when no
+	 * block is in the page, which leaves the track as it is.
+	 */
+	private readHead(): HeadPlace | null {
+		const view = this.view;
+		const metrics = this.metrics;
+		if (!view || this.stale || !metrics) return null;
+		const box = this.boxNow();
+		const block = this.blocks.find((each) => each?.dom.isConnected);
+		const bottom = this.tableBottom();
+		if (!box || !block || bottom === null) return null;
+		const scroller = view.scrollDOM;
+		const pane = scroller.getBoundingClientRect();
+		const top = pane.top + scroller.clientTop - scroller.scrollTop;
+		const left = pane.left + scroller.clientLeft - scroller.scrollLeft;
+		const first = this.blocks[0];
+		const start = first?.table.isConnected ? first.table.getBoundingClientRect().top : view.documentTop + view.lineBlockAt(this.from).top + metrics.padTop;
+		const boxLeft = box.getBoundingClientRect().left + box.clientLeft;
+		const dom = block.dom;
+		return {
+			top: start - top,
+			height: bottom - start,
+			left: boxLeft - left,
+			width: box.clientWidth,
+			blockLeft: dom.getBoundingClientRect().left + dom.clientLeft - boxLeft,
+			blockWidth: dom.clientWidth,
+		};
 	}
 
 	/**
@@ -2363,6 +2414,7 @@ export class Model implements Span, DrawnTable, DragTable {
 			this.slide = 0;
 		}
 		for (const block of this.blocks) if (block) this.dress(block);
+		this.pins.dressHead();
 		// Frozen columns pin only in a table that moves sideways: placed again when that changes, not on every scroll.
 		if ((this.slides ? this.slide : 0) !== was) this.pins.measure();
 	}

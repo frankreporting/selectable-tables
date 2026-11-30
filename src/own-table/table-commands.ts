@@ -4,10 +4,11 @@ import type { EditorView } from '@codemirror/view';
 import { type Command, editorInfoField, htmlToMarkdown, type IconName, Menu, type MenuItem, Platform } from 'obsidian';
 import { cellSelection } from '../editor/cells';
 import { type Bounds, boundsOf, type Grid, sameCell, writesTable } from '../editor/decide';
-import { escapeCell, noteView, wholeTable } from '../editor/extension';
+import { escapeCell, noteView } from '../editor/extension';
 import { type Place, selectAt, targetIn } from '../editor/freeze-commands';
 import { hasMark, markText, readFreeze, withoutMark } from '../editor/freeze-mark';
 import { type DrawnTable, openCells, type OwnCell, ownTables } from '../editor/layout';
+import { wholeTable } from '../editor/selected';
 import { type Cell, type Span, toCellSource } from '../editor/table-text';
 import { cellPlace, difference, paddingFor, writeCell } from './cell-write';
 import { ADDS, editCells, type Edited, editTable, type LineChange, lineChanges, readTableData, shownText, type TableEdit } from './table-edits';
@@ -158,7 +159,8 @@ function write(view: EditorView, table: Span, own: DrawnTable, changes: readonly
 	const { main } = view.state.selection;
 	const inTable = main.from >= table.from && main.to <= table.to;
 	const annotations = [writesTable.of(end.kind), isolateHistory.of('full')];
-	if (changes.length) view.dispatch({ changes, selection: wholeTable({ from: table.from, to }, inTable && main.anchor < main.head), annotations, scrollIntoView: false });
+	// The side is read from the whole-table selection itself, which carries it as the plugin's record does.
+	if (changes.length) view.dispatch({ changes, ...wholeTable({ from: table.from, to }, inTable && main.anchor < main.head), annotations, scrollIntoView: false });
 	// The keys go to the note, as they do after a menu's edit: a + button or a handle leaves them where they were.
 	if (!view.hasFocus) view.focus();
 	const now = changes.length ? ownTable(view, { from: table.from, to }) : own;

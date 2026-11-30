@@ -1,6 +1,7 @@
 import { Annotation, EditorState, Line, MapMode, Transaction } from '@codemirror/state';
 import { withoutMark } from './freeze-mark';
 import type { Layout } from './layout';
+import { selectedRecord } from './selected';
 import { Cell, cellAt, cellSource, frontmatterEnd, Span, tableInText } from './table-text';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
@@ -94,12 +95,25 @@ export interface Context extends TableContext {
 	stops?: boolean;
 }
 
-/** The table that is selected: one selection range over exactly a rendered table's text. */
+/**
+ * The table that is selected, which everything that asks reads here. It's the table in the plugin's own record
+ * (`selectedRecord`, in selected.ts) while the note's selection still covers exactly its text. A selection that covers a
+ * rendered table's text some other way, by Shift, Select all or another plugin, selects it too.
+ */
 export function selectedTable(state: EditorState, layout: Layout): Span | null {
-	const { ranges, main } = state.selection;
-	if (ranges.length !== 1 || main.empty) return null;
+	const record = state.field(selectedRecord, false);
+	const recorded = record ? layout.tableAt(record.from) : null;
+	if (recorded && recorded.from === record!.from && covers(state, recorded)) return recorded;
+	const { main } = state.selection;
+	if (main.empty) return null;
 	const table = layout.tableAt(main.from);
-	return table && table.from === main.from && table.to === main.to ? table : null;
+	return table && covers(state, table) ? table : null;
+}
+
+/** Whether the note's selection is one range over exactly a table's text. */
+function covers(state: EditorState, table: Span): boolean {
+	const { ranges, main } = state.selection;
+	return ranges.length === 1 && main.from === table.from && main.to === table.to;
 }
 
 /** A line Markdown takes for a blank one: spaces and tabs at most. */
@@ -217,7 +231,8 @@ function move({ state, layout, leavesLine, stops }: Context, direction: Directio
 	if (selected) {
 		const forward = direction === 'down' || direction === 'right';
 		// Stopped on by ↑ or ↓, the table is one stop in the flow: the caret goes on to the line beyond at its place across.
-		const kept = (direction === 'down' || direction === 'up') && state.selection.main.goalColumn !== undefined;
+		// The place across is read from the whole-table selection itself, which carries it as the plugin's record does.
+		const kept =(direction === 'down' || direction === 'up') && state.selection.main.goalColumn !== undefined;
 		return kept && textBeyond(state, layout, selected, forward) ? { type: 'pass', table: selected, forward } : beyond(state, layout, selected, forward);
 	}
 
@@ -322,6 +337,7 @@ export function escape({ state, layout, cells }: TableContext): Action | null {
 	if (cells.selected) return cells.anchor ? { type: 'cell', cell: cells.selected } : { type: 'table' };
 	const table = selectedTable(state, layout);
 	if (!table) return escapeOntoTable(state, layout);
+	// The side is read from the whole-table selection itself, which carries it as the plugin's record does.
 	const { anchor, head } = state.selection.main;
 	const below = anchor > head;
 	return beyond(state, layout, table, below) ?? beyond(state, layout, table, !below);
@@ -644,7 +660,7 @@ export function caretInTable(state: EditorState, layout: Layout): { table: Span;
 	const { ranges, main } = state.selection;
 	if (ranges.length !== 1) return null;
 	const table = layout.tableAt(main.from);
-	if (!table || main.to > table.to || (main.from === table.from && main.to === table.to)) return null;
+	if (!table || main.to > table.to || selectedTable(state, layout)?.from === table.from) return null;
 	if (main.empty && (main.head === table.from || main.head === table.to)) return null;
 	return { table, cell: cellAt(state.doc, table, main.from) };
 }

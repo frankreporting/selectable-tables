@@ -3,10 +3,11 @@ import { EditorView, ViewPlugin } from '@codemirror/view';
 import { type Command, type Editor, editorInfoField, type IconName, type MarkdownFileInfo, type MarkdownView, Menu, Notice } from 'obsidian';
 import { cellSelection } from './cells';
 import { boundsOf, selectedTable, writesTable } from './decide';
-import { escapeCell, noteView, wholeTable } from './extension';
+import { escapeCell, noteView } from './extension';
 import { defaultFreeze, freezeOf, hasMark, MAX_FROZEN_COLUMNS } from './freeze-mark';
 import { FreezeCommand, freezeAt, freezeChanges } from './freeze-write';
 import { openCells, ownTables, viewLayout } from './layout';
+import { wholeTable } from './selected';
 import type { Cell, Span } from './table-text';
 
 /** The commands, which the right-click menu offers too. */
@@ -87,8 +88,9 @@ function run(view: EditorView, command: FreezeCommand) {
 	}
 	if (!written.changes.length) return;
 	const { main } = view.state.selection;
-	// Kept apart in the history, so that Undo takes back the freeze alone, even with another edit right after it.
-	view.dispatch({ changes: written.changes, selection: wholeTable({ from: table.from, to: written.to }, main.anchor < main.head), annotations: [writesTable.of('freeze'), isolateHistory.of('full')] });
+	// Kept apart in the history, so that Undo takes back the freeze alone, even with another edit right after it. The side
+	// is read from the whole-table selection itself, which carries it as the plugin's record does.
+	view.dispatch({ changes: written.changes, ...wholeTable({ from: table.from, to: written.to }, main.anchor < main.head), annotations: [writesTable.of('freeze'), isolateHistory.of('full')] });
 	if (command !== 'none' && !pins(view)) new Notice('This device can\'t pin a table\'s rows, so its tables scroll as usual.');
 }
 
@@ -105,7 +107,8 @@ export function selectAt(view: EditorView, place: Place): boolean {
 	const { cell } = place;
 	if (!table) return false;
 	const { main } = view.state.selection;
-	if (main.from !== table.from || main.to !== table.to) view.dispatch({ selection: wholeTable(table, false), userEvent: 'select' });
+	// A table already selected whole, as the whole-table selection itself says, keeps its side.
+	if (main.from !== table.from || main.to !== table.to) view.dispatch({ ...wholeTable(table, false), userEvent: 'select' });
 	view.focus();
 	view.plugin(cellSelection)?.select(cell);
 	return true;

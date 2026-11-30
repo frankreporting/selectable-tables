@@ -1,6 +1,7 @@
-import type { Extension } from '@codemirror/state';
+import type { EditorState, Extension } from '@codemirror/state';
 import { addIcon, type App, Notice, type Plugin, PluginSettingTab, removeIcon, type SettingDefinitionItem } from 'obsidian';
 import { escapeCell, selectableTables, setCellEdits } from './editor/extension';
+import { selectedRecord } from './editor/selected';
 import { setTableItems, tableMenus } from './editor/freeze-commands';
 import { breakCopy } from './own-table/language';
 import { setDefaultFreeze } from './editor/freeze-mark';
@@ -248,9 +249,11 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 	activeDocument.fonts.addEventListener('loadingdone', fontsLoaded);
 	plugin.register(() => activeDocument.fonts.removeEventListener('loadingdone', fontsLoaded));
 	// For the check script and timing runs, on the plugin: whether it draws tables, Obsidian's own tables to compare
-	// against (`use(false)`), the copy made to fail as after an Obsidian update, and the tables' insides. The timing
-	// scripts in .dev/measure, which compare against builds from before the relaunch, read it as `preview` too.
-	const debug = { isOn: () => on, use, breakCopy, cellFormatter, clickSelects: clickSelectsCells, setClickSelects, ...own.debug };
+	// against (`use(false)`), the copy made to fail as after an Obsidian update, the plugin's record of the selected table,
+	// and the tables' insides. The timing scripts in .dev/measure, which compare against builds from before the relaunch,
+	// read it as `preview` too.
+	const record = (state: EditorState) => state.field(selectedRecord, false) ?? null;
+	const debug = { isOn: () => on, use, breakCopy, cellFormatter, clickSelects: clickSelectsCells, setClickSelects, record, ...own.debug };
 	Object.assign(plugin, { debug, preview: debug });
 	whenStyled(plugin, () => use(true));
 }

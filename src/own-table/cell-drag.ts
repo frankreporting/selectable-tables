@@ -2,7 +2,8 @@ import type { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { cellSelection } from '../editor/cells';
 import { type Grid, sameCell, selectedTable } from '../editor/decide';
-import { escapeCell, wholeTable } from '../editor/extension';
+import { escapeCell } from '../editor/extension';
+import { wholeTable } from '../editor/selected';
 import { openCells, viewLayout } from '../editor/layout';
 import type { Cell, Span } from '../editor/table-text';
 import { clickOpens, type DragArea, type Extent, landing, lookAt, overPinned, zoneScroll } from './drag-sums';
@@ -135,7 +136,8 @@ function enter(view: EditorView, table: Span, anchor: Cell, head: Cell, focus = 
 	const { from, to } = table;
 	const { main } = view.state.selection;
 	// CodeMirror puts a pointer's selection in the page even without focus, which focuses the note: a tap's is a plain one.
-	if (main.from !== from || main.to !== to) view.dispatch({ selection: wholeTable({ from, to }, false), userEvent: focus ? 'select.pointer' : 'select' });
+	// A table already selected whole, as the whole-table selection itself says, keeps its side.
+	if (main.from !== from || main.to !== to) view.dispatch({ ...wholeTable({ from, to }, false), userEvent: focus ? 'select.pointer' : 'select' });
 	// The press's own default is prevented, so the keyboard comes to the note here, for Copy, Escape and the arrows.
 	if (focus && !view.hasFocus) view.contentDOM.focus({ preventScroll: true });
 	const cells = view.plugin(cellSelection);

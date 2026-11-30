@@ -1,22 +1,42 @@
 import { cursorDocEnd, cursorDocStart, isolateHistory, redo, selectDocEnd, selectDocStart, undo } from '@codemirror/commands';
-import { Annotation, EditorSelection, type Extension, Transaction, type TransactionSpec } from '@codemirror/state';
+import { Annotation, EditorSelection, type EditorState, type Extension, Transaction, type TransactionSpec } from '@codemirror/state';
 import { EditorView, type KeyBinding, type ViewUpdate } from '@codemirror/view';
-import { type App, editorInfoField, MarkdownView, Notice } from 'obsidian';
+import { type App, editorInfoField, MarkdownView, Notice, Scope } from 'obsidian';
 import { writesCell, writesTable } from '../editor/decide';
 import { hasMark, markText, readFreeze } from '../editor/freeze-mark';
 import { type OwnCell, openCells } from '../editor/layout';
 import { type Cell, type Span, toCellEditor, toCellSource } from '../editor/table-text';
 import { type CellEditor, type CellHooks, makeCellEditor, suggesting } from './cell-editor';
 import { cellPlace, movedRow, type Padding, paddingFor, writeCell } from './cell-write';
+import { Held, PAUSE, type Stamp } from './held';
 import type { Click, Model } from './model';
 import { timed } from './profile';
 
 /**
  * An open cell of the plugin's table: an editor in the drawn cell, holding the cell's text as Obsidian's own cell holds
- * it, with the note's text always the one that counts. Each change in the cell goes to the note at once, with its user
- * event, so the note's history groups typing as it does for Obsidian's cell, and the note's selection follows the
- * cell's caret, so commands act there. Each change to the note from anywhere else comes back into the cell.
+ * it. Typing is held in the cell and written to the note when it pauses, and before anything else reads or changes the
+ * note (BMT-163, `held.ts`): a key written to the note has a long table read and drawn again. The note's history gets
+ * the steps it got from a write a key, and the note's selection is put at the cell's caret with each write, so commands
+ * act there. Each change to the note from anywhere else comes back into the cell, unless typing is held, which wins.
  */
+
+/** How long typing pauses before it's written. The check script sets 0, which writes every change at once. */
+let pause = PAUSE;
+
+/** For the check script: the pause that writes held typing, in ms, for cells opened from now on, the default with no number. */
+export function holdFor(ms?: number): number {
+	pause = ms ?? PAUSE;
+	return pause;
+}
+
+/** Writes a cell's text to the note with nothing else: for typing held by a cell that has closed, or can't open again. */
+function writeText(setup: CellSetup, note: EditorView, model: Model, cell: Cell, text: string): void {
+	// Only into the table the typing was made in: the editor may hold another note by now, or the table be gone.
+	if (model.view !== note || !note.dom.isConnected || setup.draws?.(note, model) === false) return;
+	const { doc } = note.state;
+	const written = writeCell(doc, model, cell, toCellSource(text).text, paddingFor(doc, model, cell));
+	if (written?.changes.length) note.dispatch({ changes: written.changes, annotations: writesCell.of(true), scrollIntoView: false });
+}
 
 /** Where the caret goes in a cell that opens: its text's start or end, all of it, a click, or the end of it emptied for typing over. */
 export type At = 'start' | 'end' | 'all' | 'replace' | Click | { note: { anchor: number; head: number } };
@@ -44,6 +64,8 @@ export interface CellSetup {
 	 * the first one for Tab, the same column for Enter. Says whether it added one, which the settings decide.
 	 */
 	addRow?: (cell: OwnCell, firstColumn: boolean) => boolean;
+	/** Whether a table is still one the note's editor draws now: typing held by a cell that closed is written only then. */
+	draws?: (note: EditorView, model: Model) => boolean;
 }
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
@@ -81,6 +103,16 @@ export class OpenCell implements OwnCell {
 	private padding: Padding;
 	private syncing = false;
 	private closed = false;
+	/** Closing: its held typing is being written, and a write that fails doesn't close it again. */
+	private closing = false;
+	/** The typing held in the cell's editor, not yet in the note, and the timer that writes it at a pause. */
+	private readonly held = new Held(pause);
+	private timer = 0;
+	/** Takes off what the cell listens to outside its editor. */
+	private readonly unhook: (() => void)[] = [];
+	/** The cell's key scope, Obsidian's current one while the cell's editor has the keyboard. */
+	private scope: Scope | null = null;
+	private readonly owner: MarkdownView | null;
 	/** Whether the key being handled is a held key's repeat, read as each key comes in, before its bindings run. */
 	private repeat = false;
 	/** A change from elsewhere waits while a composition runs in the cell. */
@@ -107,6 +139,7 @@ export class OpenCell implements OwnCell {
 		this.shown?.addClass(HIDDEN_CLASS);
 		this.holder = element.createDiv('table-cell-wrapper');
 		const owner = note.state.field(editorInfoField, false);
+		this.owner = owner instanceof MarkdownView ? owner : null;
 		const hooks: CellHooks = {
 			keys: this.keys(),
 			events: EditorView.domEventHandlers({ paste: (event) => this.pasteCells(event) }),
@@ -118,7 +151,10 @@ export class OpenCell implements OwnCell {
 		});
 		element.closest('.cm-table-widget')?.addClass('has-focus');
 		const content = this.editor.view.contentDOM;
-		content.addEventListener('focusin', () => (this.focused = true));
+		content.addEventListener('focusin', () => {
+			this.focused = true;
+			this.hearKeys(true);
+		});
 		// Focus that goes nowhere, as when the element leaves the page, still counts as the cell's. CodeMirror can move the
 		// cell's block into a new box around a table's blocks as the note scrolls, without drawing it again, which takes the
 		// keyboard from the editor: it takes it back, without scrolling, if nothing else has it.
@@ -126,6 +162,13 @@ export class OpenCell implements OwnCell {
 		let box = boxOf();
 		content.addEventListener('focusin', () => (box = boxOf()));
 		content.addEventListener('focusout', (event) => {
+			// Held typing is written as the cell loses the keyboard, but after this event: the plugin's table can take the
+			// cell's row out of the page while it works out a change to the note, which fires this in the middle of that
+			// change, where a second one would redraw the rows under it.
+			queueMicrotask(() => {
+				if (!this.closed) this.flush();
+			});
+			this.hearKeys(false);
 			if (event.relatedTarget) {
 				this.focused = false;
 				return;
@@ -139,6 +182,51 @@ export class OpenCell implements OwnCell {
 		});
 		openCells.set(note, this);
 		openCells.set(this.editor.view, this);
+		this.writeBeforeOthers();
+		if (this.editor.view.hasFocus) this.hearKeys(true);
+	}
+
+	/**
+	 * Held typing is written before anything else can read or change the note: a press or a right-click anywhere, in the
+	 * cell too, where a link can open another note; the cell losing the keyboard (above); the window hidden or closing,
+	 * ahead of Obsidian's own save as it quits; and a key that may be a hotkey (`hearKeys`).
+	 */
+	private writeBeforeOthers(): void {
+		const page = this.holder.ownerDocument;
+		const win = page.defaultView ?? window;
+		const write = () => void this.flush();
+		win.addEventListener('pointerdown', write, true);
+		win.addEventListener('contextmenu', write, true);
+		win.addEventListener('beforeunload', write, true);
+		page.addEventListener('visibilitychange', write);
+		this.unhook.push(() => {
+			win.removeEventListener('pointerdown', write, true);
+			win.removeEventListener('contextmenu', write, true);
+			win.removeEventListener('beforeunload', write, true);
+			page.removeEventListener('visibilitychange', write);
+			this.hearKeys(false);
+		});
+	}
+
+	/**
+	 * A key with Cmd, Ctrl or Option, or a function key, may be a hotkey, whose command may read the note or close its
+	 * tab: held typing is written first. Obsidian runs hotkeys from a keydown listener on the window, in the capture
+	 * phase, so before the cell's editor has the key: it asks its current key scope, then that scope's parents up to the
+	 * app's, where the hotkeys are (`Keymap.onKeyEvent` and `Scope.handleKey`, read from 1.15.1). So while the cell's
+	 * editor has the keyboard, a scope of the cell's own is the current one, its parent the note view's scope as it is
+	 * then, which Find replaces while it's open. Its one listener hears every key, and answers nothing, so the key goes on
+	 * up. A scope pushed after it, as a suggestion list's is, has the keys first, and its hotkeys run unheard.
+	 */
+	private hearKeys(on: boolean): void {
+		const { keymap, scope: root } = this.setup.app;
+		if (this.scope) keymap.popScope(this.scope);
+		this.scope = null;
+		if (!on || this.closed) return;
+		this.scope = new Scope(this.owner?.scope ?? root);
+		this.scope.register(null, null, (event) => {
+			if (event.metaKey || event.ctrlKey || event.altKey || /^F\d+$/.test(event.key)) this.flush();
+		});
+		keymap.pushScope(this.scope);
 	}
 
 	/**
@@ -318,11 +406,17 @@ export class OpenCell implements OwnCell {
 			{ key: 'Tab', run: live(() => this.step('next')), shift: live(() => this.step('previous')) },
 			{ key: 'Enter', run: live(() => this.step('down')) },
 			{ key: 'Escape', run: live((view) => (this.setup.escape(view), true)) },
-			{ key: 'Mod-z', run: () => undo(this.note), preventDefault: true },
-			{ key: 'Mod-y', mac: 'Mod-Shift-z', run: () => redo(this.note), preventDefault: true },
-			{ linux: 'Ctrl-Shift-z', run: () => redo(this.note), preventDefault: true },
-			{ key: 'Mod-Shift-z', run: () => redo(this.note), preventDefault: true },
+			{ key: 'Mod-z', run: () => this.history(undo), preventDefault: true },
+			{ key: 'Mod-y', mac: 'Mod-Shift-z', run: () => this.history(redo), preventDefault: true },
+			{ linux: 'Ctrl-Shift-z', run: () => this.history(redo), preventDefault: true },
+			{ key: 'Mod-Shift-z', run: () => this.history(redo), preventDefault: true },
 		];
+	}
+
+	/** The note's Undo or Redo, after held typing is written, so Undo takes that typing back first. */
+	private history(run: typeof undo): boolean {
+		this.flush();
+		return run(this.note);
 	}
 
 	/**
@@ -356,7 +450,10 @@ export class OpenCell implements OwnCell {
 	/** Cells copied from a table, pasted from this cell on; anything else on the clipboard is left to the editor. */
 	private pasteCells(event: ClipboardEvent): boolean {
 		const json = event.clipboardData?.getData('obsidian/table');
-		return !this.closed && !!json && !!this.setup.pasteCells?.(this, json);
+		if (this.closed || !json) return false;
+		// The cells are pasted over the note's text, so typing held here is written first.
+		this.flush();
+		return !!this.setup.pasteCells?.(this, json);
 	}
 
 	// Writing to the note -----------------------------------------------------------------------------------------------
@@ -364,24 +461,108 @@ export class OpenCell implements OwnCell {
 	private onCellUpdate(update: ViewUpdate): void {
 		// The borrowed editor sets its text while it's made, before the cell has it.
 		if (this.closed || this.syncing || !this.editor) return;
+		let added = false;
 		for (const tr of update.transactions) {
 			if (tr.annotation(fromNote) || tr.isUserEvent('set') || (!tr.docChanged && !tr.selection)) continue;
+			// Typing waits for a pause. Anything else, a caret move included, is written at once, after the typing before it.
+			if (this.held.holds(tr)) {
+				if (this.held.splits(tr)) this.flush(tr.startState);
+				this.held.add(tr);
+				added = true;
+				continue;
+			}
+			this.flush(tr.startState);
 			this.write(tr);
 			if (this.closed) return;
 		}
+		if (this.closed) return;
+		if (added) this.wait();
 		// Only a change of the cell's height moves rows: a wider line, or a caret move, doesn't.
 		if (update.heightChanged) this.model.cellResized();
 		if (update.docChanged || update.selectionSet) this.followCaret();
 	}
 
+	/** Writes the held typing a pause after its last change, or at once with no pause set. */
+	private wait(): void {
+		const win = this.holder.ownerDocument.defaultView ?? window;
+		win.clearTimeout(this.timer);
+		if (this.held.pause <= 0) this.flush();
+		else this.timer = win.setTimeout(() => this.flush(), this.held.pause);
+	}
+
+	/** Whether typing is held that the note doesn't have yet. */
+	holding(): boolean {
+		return !!this.held.run;
+	}
+
 	/**
-	 * Writes one change of the cell's editor to the note: only the characters that changed, escaped as Obsidian's cell
-	 * escapes them, padded as the table is, with the change's user event, and the note's selection put at the same place
-	 * in the cell's text, without scrolling.
+	 * Writes the held typing to the note, in one change: the cell's text as its editor has it, or as it was in `from`,
+	 * before a change that's written by itself. Called wherever something else is about to read or change the note; with
+	 * nothing held it does nothing. Says whether nothing is left held. Inside an update of the note's editor, which takes
+	 * no change, the typing stays held and is written right after the update, if the cell is still open; a cell that
+	 * closes there writes its text itself (`close`).
+	 */
+	flush(from: EditorState = this.editor.view.state, again = false): boolean {
+		(this.holder.ownerDocument.defaultView ?? window).clearTimeout(this.timer);
+		const stamp = this.held.stamp();
+		if (!stamp) return true;
+		const spec = timed('cell', () => this.flushing(from, stamp));
+		if (!spec) {
+			this.held.drop();
+			if (!this.closing) this.close();
+			return true;
+		}
+		try {
+			this.note.dispatch(spec);
+		} catch (error) {
+			if (again) console.error('Better Markdown Tables: typing in a cell could not be written to the note', error);
+			else if (!this.closing) {
+				queueMicrotask(() => {
+					if (!this.closed) this.flush(undefined, true);
+				});
+			}
+			return false;
+		}
+		this.held.end(stamp);
+		return true;
+	}
+
+	/** What a write of the held typing sends the note, or null when the cell is gone. */
+	private flushing(from: EditorState, stamp: Stamp): TransactionSpec | null {
+		const source = toCellSource(from.doc.toString());
+		const written = writeCell(this.note.state.doc, this.model, this.cell, source.text, this.padding);
+		if (!written) return null;
+		this.padding = written.padding;
+		const length = source.text.length;
+		const map = (pos: number) => written.from + clamp(source.changes.mapPos(pos, 1), 0, length);
+		const { ranges, mainIndex } = from.selection;
+		const selection = EditorSelection.create(
+			ranges.map((range) => EditorSelection.range(map(range.anchor), map(range.head))),
+			mainIndex,
+		);
+		const annotations: Annotation<unknown>[] = [writesCell.of(true), Transaction.time.of(stamp.time)];
+		if (stamp.event) annotations.push(Transaction.userEvent.of(stamp.event));
+		if (stamp.before) annotations.push(isolateHistory.of('before'));
+		return { changes: written.changes, selection, annotations, scrollIntoView: false };
+	}
+
+	/** Forgets the held typing without writing it. */
+	private drop(): void {
+		(this.holder.ownerDocument.defaultView ?? window).clearTimeout(this.timer);
+		this.held.drop();
+	}
+
+	/**
+	 * Writes one change of the cell's editor to the note at once: only the characters that changed, escaped as Obsidian's
+	 * cell escapes them, padded as the table is, with the change's user event, and the note's selection put at the same
+	 * place in the cell's text, without scrolling.
 	 */
 	private write(tr: Transaction): void {
 		const spec = timed('cell', () => this.writing(tr));
-		if (spec) this.note.dispatch(spec);
+		if (!spec) return;
+		const sent = this.note.state.update(spec);
+		this.held.saw(sent);
+		this.note.dispatch(sent);
 	}
 
 	/** What a write sends the note, or null when the cell is gone and closes. */
@@ -423,7 +604,8 @@ export class OpenCell implements OwnCell {
 	/** Puts the note's selection where the cell's caret is, after the note's update that moved it. */
 	private mirrorSoon(): void {
 		queueMicrotask(() => {
-			if (this.closed || this.editor.view.composing) return;
+			// Held typing puts the selection there itself, with its write.
+			if (this.closed || this.editor.view.composing || this.held.run) return;
 			const { state } = this.editor.view;
 			this.write(state.update({ selection: state.selection }));
 		});
@@ -463,6 +645,9 @@ export class OpenCell implements OwnCell {
 		if (this.closed) return;
 		const others = update.transactions.filter((tr) => !tr.annotation(writesCell));
 		if (!others.length) return;
+		for (const tr of others) this.held.saw(tr);
+		// An Undo or Redo that no key of the cell's ran, with typing still held: the typing goes, as if written and undone.
+		if (this.held.run && others.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))) this.drop();
 		if (!after.includes(this.model)) {
 			// The table was found anew: by where it starts now, or else in the same place among the note's tables.
 			const from = update.changes.mapPos(this.model.from, 1);
@@ -482,6 +667,9 @@ export class OpenCell implements OwnCell {
 		}
 		const row = this.model.rowOfOpen();
 		if (row !== null) this.cell = { row, column: this.cell.column };
+		// Obsidian's parser sends a change with no text about 120 ms after each key: with typing held, nothing to take,
+		// and nothing for a composition to wait for, whose end would take the note's older text over what it composed.
+		if (this.held.run && !others.some((tr) => tr.docChanged || tr.selection)) return;
 		if (this.editor.view.composing) {
 			this.waitForComposition();
 			return;
@@ -500,6 +688,14 @@ export class OpenCell implements OwnCell {
 		}
 		const view = this.editor.view;
 		if (text) this.padding = paddingFor(doc, model, this.cell);
+		if (this.held.run) {
+			// Typing is held: it wins over the note's text for this cell, and the cell's caret over the note's selection,
+			// which is where the last write left it. A selection put outside the cell still closes it, the typing written
+			// right after this update.
+			const { main } = note.state.selection;
+			if (selection && !this.holds(Math.min(main.anchor, main.head), Math.max(main.anchor, main.head))) this.close(true);
+			return;
+		}
 		const shown = toCellEditor(place.source);
 		const now = view.state.doc.toString();
 		const own = toCellSource(now);
@@ -556,31 +752,64 @@ export class OpenCell implements OwnCell {
 	/**
 	 * The cell's row went from the page, as a rewrite of the whole table takes it: the cell opens again in the same
 	 * column of `row`, the row its line went to or else the same row, with the caret where the note's selection is, if
-	 * the table still has them.
+	 * the table still has them. Typing held in the cell goes with it, into the cell that opens, or else straight to the note.
 	 */
 	private reopen(model: Model | null, row = this.cell.row): void {
 		const focused = this.editor.view.hasFocus || this.focused;
 		const { setup, note } = this;
 		const cell = { row, column: this.cell.column };
+		const carried = this.held.run ? this.editor.view.state : null;
+		this.drop();
 		this.close(focused);
 		if (!model || model.view !== note) return;
 		queueMicrotask(() => {
-			if (openCells.get(note) || model.view !== note || cell.row > model.count || cell.column >= model.grid.columns(cell.row)) return;
+			if (model.view !== note || cell.row > model.count || cell.column >= model.grid.columns(cell.row)) return;
 			// The caret goes where the note's selection is, if that's in the cell.
 			const { anchor, head } = note.state.selection.main;
-			OpenCell.open(setup, model, cell, { note: { anchor, head } }, focused);
+			const opened = openCells.get(note) ? null : OpenCell.open(setup, model, cell, { note: { anchor, head } }, focused);
+			if (!carried) return;
+			if (opened) opened.carry(carried);
+			else writeText(setup, note, model, cell, carried.doc.toString());
 		});
+	}
+
+	/** Takes the typing another cell held, and its caret, into this cell's editor, where it's held again. */
+	private carry(from: EditorState): void {
+		const view = this.editor.view;
+		const text = from.doc.toString();
+		if (text === view.state.doc.toString()) return;
+		const { anchor, head } = from.selection.main;
+		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: EditorSelection.single(anchor, head), scrollIntoView: false });
 	}
 
 	// Closing -----------------------------------------------------------------------------------------------------------
 
 	/**
-	 * Closes the cell. Nothing typed is lost: every change is already in the note. With `keepKeys`, the note takes the
-	 * keyboard if the cell had it, so keys keep working.
+	 * Closes the cell. Nothing typed is lost: typing still held is written to the note first, while the cell's row is
+	 * still held as it is. With `keepKeys`, the note takes the keyboard if the cell had it, so keys keep working.
 	 */
 	close(keepKeys = false): void {
-		if (this.closed) return;
+		if (this.closed || this.closing) return;
+		this.closing = true;
+		try {
+			if (!this.flush()) {
+				// Closed inside an update of the note's editor: the text goes to the note right after it, by itself.
+				const { setup, note, model, cell } = this;
+				const text = this.editor.view.state.doc.toString();
+				this.drop();
+				queueMicrotask(() => {
+					try {
+						writeText(setup, note, model, cell, text);
+					} catch (error) {
+						console.error('Better Markdown Tables: typing in a cell could not be written to the note', error);
+					}
+				});
+			}
+		} finally {
+			this.closing = false;
+		}
 		this.closed = true;
+		for (const off of this.unhook) off();
 		const hadFocus = this.editor.view.hasFocus || this.focused;
 		if (openCells.get(this.note) === this) openCells.delete(this.note);
 		openCells.delete(this.editor.view);

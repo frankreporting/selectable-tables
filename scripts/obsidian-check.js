@@ -211,6 +211,10 @@
 			// (BMT-137): they test a click opening a cell, as it did before STA-112. It's put back as it was at the end.
 			const clicksWere = preview.clickSelects();
 			preview.setClickSelects(false);
+			// An open cell holds typing until a pause (BMT-163). The checks read the note right after a key, so they run with
+			// no pause, which writes every change at once through the same code. Own 64's random steps and Own 220 to 224 set
+			// the real pause.
+			preview.holdFor(0);
 			const frames = async (n = 2) => {
 				for (let i = 0; i < n; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
 			};
@@ -2267,6 +2271,9 @@
 
 					// Three seeded runs of 200 random steps each: typing, line breaks, pipes, emptying a cell, Undo, Redo, Tab,
 					// Enter, Escape, Bold, clicks, scrolling away and edits from elsewhere.
+					// Typing is held until a pause here, as users have it, so Undo, clicks, Bold, scrolling and edits from elsewhere
+					// meet held typing. The held typing is written before each look at the note.
+					preview.holdFor();
 					let cellsBad = null;
 					const fuzzLog = [];
 					for (const [run, note] of [[1, 'Markdown in cells'], [2, 'Cell moves'], [3, 'Table 2000 by 12']]) {
@@ -2333,6 +2340,8 @@
 								await settle();
 							}
 							await frames(2);
+							oc(view)?.flush();
+							await frames(1);
 							const s = cellSteady(view);
 							fuzzLog.push(what);
 							if (!cellSteadyOk(s)) cellsBad = { run, step, what, steady: s, texts: oc(view)?.texts(), last: fuzzLog.slice(-8) };
@@ -2342,6 +2351,163 @@
 						await restore(view, text);
 					}
 					check('Own 64: after each of 3 × 200 seeded random steps in open cells, nothing crashed, the drawing matches the text, and the open cell holds its note text', !cellsBad, cellsBad);
+
+					// Typing held until a pause (BMT-163), with the pause users have: the note gets nothing while keys come, the
+					// typing in one change at the pause, and all of it before any way out of the cell. Each way out is checked
+					// well inside the pause, so the timer can't be what wrote it.
+					view = await open('Cell moves');
+					await restore(view, cellsText);
+					const typeFast = async (text) => {
+						for (const char of text) {
+							const event = { key: char, code: `Key${char.toUpperCase()}`, text: char, unmodifiedText: char, windowsVirtualKeyCode: char.toUpperCase().charCodeAt(0) };
+							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
+							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						}
+					};
+					const pressAt = async ({ x, y }) => {
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+					};
+					const has = (view, text) => lineOf(view, text) !== null;
+					await openText(view, 'Tomato');
+					await typeFast('abcde');
+					const whileTyping = { holding: oc(view)?.holding(), note: has(view, '| Tomato '), cell: oc(view)?.view.state.doc.toString() };
+					await sleep(700);
+					const atPause = { holding: oc(view)?.holding(), note: has(view, '| Tomatoabcde'), open: where(view), inCell: oc(view)?.holds(view.state.selection.main.from, view.state.selection.main.to), steady: cellSteady(view) };
+					await key('z', { meta: true });
+					const oneStep = has(view, '| Tomato ') && oc(view)?.view.state.doc.toString() === 'Tomato';
+					check('Own 220: five letters typed fast stay in the cell, reach the note in one change when the typing pauses, the caret kept, and one Undo takes them back',
+						whileTyping.holding === true && whileTyping.note && whileTyping.cell === 'Tomatoabcde' && atPause.holding === false && atPause.note && atPause.open === '3,1 11' && atPause.inCell === true && cellSteadyOk(atPause.steady) && oneStep,
+						{ whileTyping, atPause, oneStep });
+					await key('Escape');
+					await key('Escape');
+					await restore(view, cellsText);
+
+					const belowTable = () => {
+						const line = Array.from(view.contentDOM.querySelectorAll('.cm-line')).find((el) => el.textContent.startsWith('A line of text below the table'));
+						const r = line.getBoundingClientRect();
+						return { x: r.left + 40, y: r.top + r.height / 2 };
+					};
+					const waysOut = {
+						Escape: () => key('Escape'),
+						Enter: () => key('Enter'),
+						Tab: () => key('Tab'),
+						'a click on another cell': async () => (await pressAt(endOf(cellNamed(view, 'A2'))), await frames(2)),
+						'a click outside the table': async () => (await pressAt(belowTable()), await frames(2)),
+						'a right-click in the cell': async () => {
+							const r = oc(view).view.dom.getBoundingClientRect();
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: r.left + 5, y: r.top + r.height / 2, button: 'right', clickCount: 1 });
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: r.left + 5, y: r.top + r.height / 2, button: 'right', clickCount: 1 });
+							await frames(2);
+						},
+						'a key with Cmd and Ctrl, as a hotkey has': () => key('j', { meta: true, ctrl: true }),
+						'the palette': async () => (app.commands.executeCommandById('command-palette:open'), await frames(2)),
+						'the plugin\'s table turned off': async () => (preview.use(false), await frames(2)),
+					};
+					const outs = {};
+					for (const [name, leave] of Object.entries(waysOut)) {
+						await openText(view, 'Tomato');
+						const started = performance.now();
+						await typeFast('abcde');
+						const held = oc(view)?.holding() === true && has(view, '| Tomato ');
+						await leave();
+						const took = Math.round(performance.now() - started);
+						outs[name] = { held, written: has(view, '| Tomatoabcde'), took, inTime: took < 450 };
+						// Put back as it was: a menu or the palette closed, the table drawn again, the cell closed.
+						await key('Escape');
+						if (!preview.isOn()) {
+							preview.use(true);
+							await sleep(500);
+							view = await open('Cell moves');
+						}
+						await key('Escape');
+						await key('Escape');
+						await restore(view, cellsText);
+						await sleep(150);
+					}
+					const outsBad = Object.entries(outs).filter(([, out]) => !out.held || !out.written || !out.inTime).map(([name]) => name);
+					check('Own 221: typing still held is in the note right after each way out of the cell, before the pause could have written it', outsBad.length === 0, { outsBad, outs });
+
+					// Undo's steps, one for each pause, from the cell: the first Undo writes the last word, then takes it back.
+					await openText(view, 'Tomato');
+					const stepsSeen = [];
+					const cellLine = () => lineOf(view, '| B1')?.split('|')[2].trim();
+					await typeFast('one');
+					await sleep(700);
+					await typeFast('two');
+					await sleep(700);
+					await typeFast('three');
+					for (let i = 0; i < 3; i++) (await key('z', { meta: true }), stepsSeen.push(cellLine()));
+					for (let i = 0; i < 3; i++) (await key('z', { meta: true, shift: true }), stepsSeen.push(cellLine()));
+					const stepsCell = oc(view)?.view.state.doc.toString();
+					await key('Escape');
+					// From the note, the cell selected: the same three steps.
+					for (let i = 0; i < 3; i++) (await key('z', { meta: true }), stepsSeen.push(cellLine()));
+					await key('Escape');
+					await restore(view, cellsText);
+					// Typing over a selected cell: one Undo takes back the typing and the emptying.
+					await openText(view, 'Tomato');
+					await key('Escape');
+					await typeFast('xy');
+					const overHeld = oc(view)?.holding();
+					await sleep(700);
+					const overWritten = cellLine();
+					await key('z', { meta: true });
+					const overUndone = cellLine();
+					check('Own 222: three words typed with a pause after each are three Undo steps from the cell and from the note, Redo brings them back, and typing over a selected cell is one step',
+						stepsSeen.join(' ') === 'Tomatoonetwo Tomatoone Tomato Tomatoone Tomatoonetwo Tomatoonetwothree Tomatoonetwo Tomatoone Tomato' && stepsCell === 'Tomatoonetwothree' && overHeld === true && overWritten === 'xy' && overUndone === 'Tomato',
+						{ stepsSeen, stepsCell, overHeld, overWritten, overUndone });
+					await key('Escape');
+					await key('Escape');
+					await restore(view, cellsText);
+
+					// Edits from elsewhere while typing is held, as Sync and a second pane send them: one on another line goes in
+					// beside the typing, one to the cell's own text loses to the typing, and a row put in above takes the cell,
+					// its typing and its caret down a row.
+					{
+						const remote = view.state.update({}).constructor.remote;
+						await openText(view, 'Tomato');
+						await typeFast('ab');
+						const first = view.state.doc.line(1);
+						view.dispatch({ changes: { from: first.to, insert: ' e' }, annotations: remote.of(true) });
+						await frames(2);
+						const beside = { holding: oc(view)?.holding(), cell: oc(view)?.view.state.doc.toString(), heading: view.state.doc.line(1).text };
+						await typeFast('c');
+						const inCell = view.state.doc.toString().indexOf('| Tomato') + 2;
+						view.dispatch({ changes: { from: inCell, to: inCell + 6, insert: 'Potato' }, annotations: remote.of(true) });
+						await frames(2);
+						const over = { holding: oc(view)?.holding(), cell: oc(view)?.view.state.doc.toString(), note: has(view, '| Potato') };
+						await typeFast('d');
+						const row = view.state.doc.lineAt(view.state.doc.toString().indexOf('| B1'));
+						view.dispatch({ changes: { from: row.from, insert: '| A9   | Kale                        |               |\n' }, annotations: remote.of(true) });
+						await sleep(200);
+						const moved = { open: where(view), cell: oc(view)?.view.state.doc.toString() };
+						await sleep(700);
+						const after = { tomato: cellLine(), kale: has(view, '| A9   | Kale'), heading: view.state.doc.line(1).text, open: where(view), steady: cellSteady(view) };
+						check('Own 223: with typing held, an edit from elsewhere on another line goes in beside it, one to the cell\'s own text loses to it, and a row put in above takes the cell and its typing down a row',
+							beside.holding === true && beside.cell === 'Tomatoab' && beside.heading.endsWith(' e') && over.cell === 'Tomatoabc' && moved.open === '4,1 10' && moved.cell === 'Tomatoabcd' && after.tomato === 'Tomatoabcd' && after.kale && after.heading.endsWith(' e') && after.open === '4,1 10' && cellSteadyOk(after.steady),
+							{ beside, over, moved, after });
+						await key('Escape');
+						await key('Escape');
+						await restore(view, cellsText);
+					}
+
+					// Deep in a long note Obsidian's parser sends the note a change with no text about 120 ms after each key: the
+					// cell's caret stays where the typing left it, so the letters land in order.
+					{
+						view = await open('Table 2000 by 12');
+						const bigBefore = view.state.doc.toString();
+						await openText(view, 'Row 40');
+						for (const letter of 'abcdef') (await typeFast(letter), await sleep(140));
+						const slow = oc(view)?.view.state.doc.toString();
+						await sleep(700);
+						check('Own 224: letters typed 140 ms apart in a 2,000-row table land in order, and reach the note at the pause', slow === 'Row 40abcdef' && has(view, '| Row 40abcdef'), { slow, holding: oc(view)?.holding() });
+						await key('Escape');
+						await key('Escape');
+						await restore(view, bigBefore);
+					}
+					preview.holdFor(0);
 					view = await open('Watering schedule');
 					await sleep(300);
 					for (const name of touched) {
@@ -9148,6 +9314,7 @@
 			} finally {
 				preview.skew(0);
 				preview.setClickSelects(clicksWere);
+				preview.holdFor();
 				preview.use(false);
 				await sleep(300);
 			}
@@ -9312,6 +9479,7 @@
 		results.push({ name: 'putting the notes back', ok: false, detail: String(error) });
 	}
 	if (drewAtStart) app.plugins.plugins['selectable-tables']?.debug?.use(true);
+	app.plugins.plugins['selectable-tables']?.debug?.holdFor?.();
 	if (attachedHere) cdp.detach();
 
 	const failed = results.filter((r) => !r.ok);

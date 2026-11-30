@@ -224,11 +224,16 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 	plugin.addCommand(tidyCommand());
 	// The note's editors answer for an open cell while it's open; their own answers come back as the plugin unloads.
 	plugin.register(stopAnsweringAll);
+	// Unloading runs these last to first, so this one, added after the editor extensions were registered, runs before
+	// they're taken off: typing held in an open cell is written while its editor can still take it.
+	plugin.register(() => own.writeHeld());
 	// Formatting on the plugin's table: each note's editor hands it to the selected cells or the open cell's own editor
 	// while the plugin draws its tables, and has its own back as the plugin unloads.
 	plugin.register(giveBackAll);
 	/** Draws the plugin's tables, or leaves every table to Obsidian, adding nothing to any editor. */
 	const use = (drawing: boolean) => {
+		// Typing held in an open cell goes to its note first: the cell closes inside the editor's update.
+		if (!drawing) own.writeHeld();
 		on = drawing;
 		extensions.length = 0;
 		// The freeze items in a table's right-click menu stay, on the plugin's table's cells and its pinned copies.

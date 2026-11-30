@@ -262,7 +262,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		if (ranges.length !== 1) return null;
 		const models = state.field(tables, false)?.models;
 		const caret = cellCaret(state);
-		if (caret) return models?.find((model) => caret.from === model.from && caret.at > model.from && caret.at < model.to) ?? null;
+		if (caret) return models?.find((model) => caret.from === model.from && caret.at >= model.from && caret.at <= model.to) ?? null;
 		if (main.empty) return null;
 		return models?.find((model) => main.from === model.from && main.to === model.to) ?? null;
 	};

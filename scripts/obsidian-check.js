@@ -228,7 +228,7 @@
 				const { ranges, main } = view.state.selection;
 				const record = preview.record(view.state);
 				if (ranges.length !== 1) return false;
-				if (record?.at !== undefined) return record.from === model.from && main.empty && main.head === record.at && record.at > model.from && record.at < model.to;
+				if (record?.at !== undefined) return record.from === model.from && main.empty && main.head === record.at && record.at >= model.from && record.at <= model.to;
 				return main.from === model.from && main.to === model.to;
 			};
 			// The plugin's blocks: a table's one block, or the blocks in the box around a longer table's.
@@ -7663,7 +7663,8 @@
 							await scrollToTable(view, long, view.lineBlockAt(row1000.from).top - view.lineBlockAt(long.from).top + 300);
 							const layout = long.columnLayout();
 							const pane = view.scrollDOM.getBoundingClientRect();
-							const at = layout ? { x: layout.left + (layout.columns[3].start + layout.columns[3].end) / 2, y: pane.top + pane.height / 2 } : null;
+							// Column 0, Row N, is plain text: the other columns start with a link, a tag or code, which a press leaves alone.
+							const at = layout ? { x: layout.left + (layout.columns[0].start + layout.columns[0].end) / 2, y: pane.top + pane.height / 2 } : null;
 							const found = { name, cell: at ? long.cellAtPoint(at.x, at.y) : null };
 							if (at && found.cell) {
 								let boxesIn = 0;

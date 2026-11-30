@@ -105,9 +105,10 @@ export function selectedTable(state: EditorState, layout: Layout): Span | null {
 	const record = state.field(selectedRecord, false);
 	const recorded = record ? layout.tableAt(record.from) : null;
 	if (recorded && recorded.from === record!.from) {
-		// The field keeps a caret only while the note's selection is that caret.
+		// The field keeps a caret only while the note's selection is that caret. Redo can put it back on the table's edge, at
+		// the end of a row it rewrote.
 		const at = record!.at;
-		if (at === undefined ? covers(state, recorded) : at > recorded.from && at < recorded.to) return recorded;
+		if (at === undefined ? covers(state, recorded) : at >= recorded.from && at <= recorded.to) return recorded;
 	}
 	const { main } = state.selection;
 	if (main.empty) return null;

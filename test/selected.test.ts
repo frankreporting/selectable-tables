@@ -217,6 +217,13 @@ describe("the plugin's caret for a selected cell (BMT-159)", () => {
 		assert.equal(landing(tr, { layout: layoutOf(tr.startState), active: true, vim: false, left: null, cellSelected: false }), null);
 	});
 
+	test('holds when the same caret is set again, as Obsidian sets it after a press', () => {
+		const state = byFern();
+		const again = apply(state, { selection: state.selection });
+		assert.deepEqual(record(again), record(state));
+		assert.deepEqual(selected(again), SPAN);
+	});
+
 	test('a table selected whole again keeps its side, for Escape', () => {
 		const state = byFern();
 		const whole = apply(state, wholeTable(SPAN, record(state)!.fromAbove, record(state)!.goal));
@@ -260,6 +267,14 @@ describe("the plugin's caret for a selected cell (BMT-159)", () => {
 		assert.equal(redone.doc.toString(), cleared.doc.toString());
 		assert.deepEqual(record(redone), record(cleared));
 		assert.deepEqual(selected(redone), SPAN);
+		// A write that rewrites the row moves the caret Redo puts back, mapped through it: the record takes it, and the table
+		// stays selected.
+		const fernLine = state.doc.lineAt(fern);
+		const rewritten = apply(state, { changes: { from: fernLine.from, to: fernLine.to, insert: '| Fern  | Hall  |' }, ...byCell(SPAN, caretAt(state.changes({ from: fernLine.from, to: fernLine.to, insert: '| Fern  | Hall  |' }).apply(state.doc), SPAN, FERN), true, 30), annotations: isolateHistory.of('full') });
+		const back = command(command(rewritten, undo), redo);
+		assert.equal(back.doc.toString(), rewritten.doc.toString());
+		assert.equal(record(back)?.at, back.selection.main.head);
+		assert.deepEqual(selected(back), SPAN);
 		// Undo after the caret left: the caret and its record come back together, and the table is selected by them.
 		const away = command(apply(cleared, { selection: EditorSelection.cursor(0), userEvent: 'select' }), undo);
 		assert.deepEqual(record(away), record(state));

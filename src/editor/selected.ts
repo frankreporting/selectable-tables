@@ -45,12 +45,19 @@ export const selectedRecord = StateField.define<Selected | null>({
 			next = effect.value;
 			recorded = true;
 		}
-		if (!next || (tr.selection && !recorded)) return null;
+		if (!next) return null;
 		const { ranges, main } = tr.newSelection;
 		if (ranges.length !== 1) return null;
-		// The record goes with the selection over its table, which starts where the table does, or with the plugin's caret.
-		if (next.at === undefined) return !main.empty && main.from === next.from ? next : null;
-		return main.empty && main.head === next.at ? next : null;
+		// The record goes with the selection over its table, which starts where the table does, and any other selection
+		// forgets it.
+		if (next.at === undefined) return !(tr.selection && !recorded) && !main.empty && main.from === next.from ? next : null;
+		if (!main.empty) return null;
+		// Put back with a caret, the record takes that caret: Redo puts back the selection from before a change mapped through
+		// it, which a write that rewrites the table's lines moves within the table. `selectedTable` checks it's still inside.
+		if (recorded) return main.head === next.at ? next : { ...next, at: main.head };
+		// With the plugin's caret, any other selection forgets it, but the same caret set again: Obsidian sets the selection
+		// again 50 ms after a press that moved it, to draw Live Preview again (1.15.1's mouse handler, `F2`).
+		return main.head === next.at ? next : null;
 	},
 	// Undo puts back the record a change started from, as it puts back the selection the change started from; with none, its
 	// selection forgets any. Changes the history joins into one step undo with the oldest's record, which comes last and wins.

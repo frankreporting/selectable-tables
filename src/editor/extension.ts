@@ -277,11 +277,12 @@ export function escapeCell(view: EditorView): EditorView | null {
  */
 function escapeOwnCell(own: OwnCell): EditorView {
 	const main = own.note;
-	const table = own.table();
 	const { cell } = own;
 	const cells = main.plugin(cellSelection);
-	const fromAbove = table ? (cells?.fromAbove(table) ?? false) : false;
+	// Read once the cell's typing is in the note, which closing writes.
 	own.close();
+	const table = own.table();
+	const fromAbove = table ? (cells?.fromAbove(table) ?? false) : false;
 	main.contentDOM.focus({ preventScroll: true });
 	if (!table) return main;
 	const spec = toCell(main, table, cell, fromAbove);
@@ -483,7 +484,9 @@ function copyCells(view: EditorView, data: DataTransfer | null): boolean {
 
 const keepSelectedTable = EditorState.transactionFilter.of((tr) => {
 	const table = tr.docChanged ? selectedTables.get(tr.startState) : undefined;
-	return table && stopsEdit(tr, table, cellSelected(tr.startState)) ? [] : tr;
+	// The plugin's caret for a selected cell guards as a selected cell does, even in the moment the cell has gone and the
+	// table is about to be selected whole again: Backspace or Cut at the caret would change the cell's row.
+	return table && stopsEdit(tr, table, cellSelected(tr.startState) || cellCaret(tr.startState) !== null) ? [] : tr;
 });
 
 /**

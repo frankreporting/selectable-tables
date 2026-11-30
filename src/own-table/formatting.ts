@@ -24,7 +24,7 @@ import { lineClassProp } from './tree-rows';
  * `clearMarkdownFormatting()`. Each acts on `getFormattingRanges()`, the cells of Obsidian's range or else the
  * selection, and reads what's already formatted from the syntax tree of `cm`, the note's view. The note's tree has
  * nothing inside the plugin's tables (hide-rows.ts), so on their own they only ever add formatting there, and on a
- * selected cell the edit guard stops them, since the note's selection is the whole table.
+ * selected cell the edit guard stops them, since the note's selection is the table's, the plugin's caret in the cell's row.
  *
  * So each note's `Editor` gets the four as instance methods, while the plugin's table is drawn, which hand over:
  *

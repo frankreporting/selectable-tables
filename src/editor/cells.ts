@@ -183,6 +183,9 @@ class CellSelection implements PluginValue, Cells {
 			if (at?.table()?.from === this.start) return;
 		}
 		this.forget();
+		// A press that leaves the note's selection alone, such as a right-click on text, leaves the plugin's caret with no
+		// cell: once the press is handled, after its own listeners, the table is selected whole (`settle`).
+		(this.view.dom.ownerDocument.defaultView ?? window).setTimeout(this.settle, 0);
 	};
 
 	/** The same for anything inside the content taking the focus, such as a cell's editor. */
@@ -203,9 +206,9 @@ class CellSelection implements PluginValue, Cells {
 
 	/**
 	 * The plugin's caret with no cell selected and none opening, as Undo puts it back after the cell went, or a press that
-	 * left the note's selection alone: the table is selected whole, as it was before a cell was, so Copy and Cut take the
-	 * table, not the caret's line. Read again once the task's other dispatches are in, since a click or Escape selects the
-	 * cell right after putting the caret there.
+	 * left the note's selection alone (`onLeave`): the table is selected whole, as it was before a cell was, so Copy and Cut
+	 * take the table, not the caret's line. Read again once the task's other dispatches are in, since a click or Escape
+	 * selects the cell right after putting the caret there.
 	 */
 	private settleLater(state: EditorState) {
 		if (this.side === null && cellCaret(state)) queueMicrotask(this.settle);

@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { history, isolateHistory, redo, undo } from '@codemirror/commands';
-import { EditorSelection, EditorState, type StateCommand, type TransactionSpec } from '@codemirror/state';
+import { EditorSelection, EditorState, type StateCommand, Transaction, type TransactionSpec } from '@codemirror/state';
 import { caretInTable, noCells, selectedTable, typeBelow } from '../src/editor/decide';
 import { selectedRecord, wholeTable } from '../src/editor/selected';
 import type { Span } from '../src/editor/table-text';
@@ -106,6 +106,32 @@ describe("the plugin's record of the selected table", () => {
 		const redone = command(undone, redo);
 		assert.equal(record(redone), null);
 		assert.deepEqual(selected(redone), SPAN);
+	});
+
+	test('Redo after another table was selected keeps no record of that one', () => {
+		const second = `${TEXT}\n\n${TABLE}\n`;
+		const other: Span = { from: second.lastIndexOf(TABLE), to: second.lastIndexOf(TABLE) + TABLE.length };
+		const written = apply(start(second), wholeTable(SPAN, true), { changes: { from: SPAN.from + 2, insert: 'Big ' }, ...wholeTable({ from: SPAN.from, to: SPAN.to + 4 }, true), annotations: isolateHistory.of('full') });
+		const moved = apply(written, { ...wholeTable({ from: other.from + 4, to: other.to + 4 }, true), userEvent: 'select' });
+		const redone = command(command(moved, undo), redo);
+		assert.notEqual(record(redone)?.from, other.from + 4);
+		assert.deepEqual(selected(redone), { from: SPAN.from, to: SPAN.to + 4 });
+	});
+
+	test('goes when an edit from elsewhere leaves the selection no longer on its table', () => {
+		const state = apply(start(), wholeTable(SPAN, true), { changes: { from: SPAN.from, to: SPAN.to }, userEvent: 'set' });
+		assert.equal(record(state), null);
+		assert.equal(selected(state), null);
+	});
+
+	test('a step kept out of the history is still dropped from it, as before', () => {
+		// Typing, a move, more typing, then a change kept out of the history that takes the second typing away: Undo takes
+		// back the first.
+		let state = apply(start(), { changes: { from: 0, insert: 'Q' }, selection: EditorSelection.cursor(1), userEvent: 'input.type' });
+		state = apply(state, { selection: EditorSelection.cursor(TEXT.length + 1), userEvent: 'select' });
+		state = apply(state, { changes: { from: TEXT.length + 1, insert: 'Z' }, selection: EditorSelection.cursor(TEXT.length + 2), userEvent: 'input.type' });
+		state = apply(state, { changes: { from: TEXT.length + 1, to: TEXT.length + 2 }, annotations: Transaction.addToHistory.of(false) });
+		assert.equal(command(state, undo).doc.toString(), TEXT);
 	});
 
 	test('a selection change alone adds no step to the history', () => {

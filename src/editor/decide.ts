@@ -232,7 +232,7 @@ function move({ state, layout, leavesLine, stops }: Context, direction: Directio
 		const forward = direction === 'down' || direction === 'right';
 		// Stopped on by ↑ or ↓, the table is one stop in the flow: the caret goes on to the line beyond at its place across.
 		// The place across is read from the whole-table selection itself, which carries it as the plugin's record does.
-		const kept =(direction === 'down' || direction === 'up') && state.selection.main.goalColumn !== undefined;
+		const kept = (direction === 'down' || direction === 'up') && state.selection.main.goalColumn !== undefined;
 		return kept && textBeyond(state, layout, selected, forward) ? { type: 'pass', table: selected, forward } : beyond(state, layout, selected, forward);
 	}
 

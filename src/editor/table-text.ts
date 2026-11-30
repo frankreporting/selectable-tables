@@ -199,6 +199,19 @@ export function cellAt(doc: Text, table: Span, pos: number): Cell {
 	return { row: index <= 1 ? 0 : index - 1, column: Math.max(0, column < 0 ? segments.length - 1 : column) };
 }
 
+/**
+ * Where the note's selection sits while a cell is selected (BMT-159): a caret at the end of the cell's text in its row's line,
+ * which `cellAt` reads back as that cell. It's in the cell's block of rows, so CodeMirror keeps only that block in the page
+ * for it, and never on the table's edge, where a caret is the keys' to take.
+ */
+export function caretAt(doc: Text, table: Span, { row, column }: Cell): number {
+	const line = rowLine(doc, table, row);
+	const segments = segmentsIn(line.text);
+	const segment = segments[Math.min(column, segments.length - 1)];
+	const pos = line.from + (segment ? segment.to : 0);
+	return Math.max(table.from + 1, Math.min(table.to - 1, pos));
+}
+
 /** Text rewritten, and the changes that rewrote it, to map places in the old text to the new. */
 export interface Rewritten {
 	text: string;

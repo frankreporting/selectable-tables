@@ -2,7 +2,8 @@ import type { EditorState } from '@codemirror/state';
 import { EditorView, PluginValue, ViewPlugin, ViewUpdate } from '@codemirror/view';
 import { Cells, Grid, noCells, sameCell, selectedTable } from './decide';
 import { type DrawnTable, ownTables, viewLayout } from './layout';
-import type { Cell, Span } from './table-text';
+import { byCell, cellCaret, type Selecting, selectedRecord, sideOf, wholeTable } from './selected';
+import { type Cell, caretAt, cellAt, type Span } from './table-text';
 
 /** On a table's box, the plugin's and Obsidian's widget alike, and so around an open cell's editor. */
 export const TABLE_CLASS = 'cm-table-widget';
@@ -19,10 +20,30 @@ export function cellSelected(state: EditorState): boolean {
 }
 
 /**
- * The selected cell of an editor's selected table. The note's selection stays on the whole table, and the
- * selected cell is only a class on it, which the table draws. A move dispatches no transaction: in Live Preview
- * each one walks the whole note and runs every plugin's listeners, while swapping a class inside a widget costs
- * the same on any note, and CodeMirror doesn't take it for an edit.
+ * What a dispatch takes to put the note's selection by a cell of a table, the plugin's caret in the cell's row (`byCell`),
+ * or null when it's already in the cell's block of rows: CodeMirror keeps the block holding the selection in the page, and
+ * a block is one line block to it, so a caret anywhere in the block keeps the same blocks in the page. A table already
+ * selected keeps its side and place across; else it's selected from above as `fromAbove` says.
+ */
+export function toCell(view: EditorView, table: Span, cell: Cell, fromAbove = false): Selecting | null {
+	const { state } = view;
+	const own = state.facet(ownTables)?.table(view, table.from);
+	const record = state.field(selectedRecord, false);
+	const ours = record?.from === table.from ? record : null;
+	const side = ours ? ours.fromAbove : selectedTable(state, viewLayout(view))?.from === table.from ? sideOf(state) : fromAbove;
+	if (!own) return wholeTable(table, side, ours?.goal);
+	const caret = cellCaret(state);
+	if (ours && caret && own.blockOf(cellAt(state.doc, table, caret.at).row) === own.blockOf(cell.row)) return null;
+	return byCell(table, caretAt(state.doc, table, cell), side, ours?.goal);
+}
+
+/**
+ * The selected cell of an editor's selected table. The selected cell is only a class on the table, which the table draws,
+ * and the note's selection is the plugin's caret, hidden, in the cell's block of rows (BMT-159): over the whole table, it
+ * would keep the table's first and last blocks in the page, and opening a cell deep in a long table would rebuild the box
+ * around its blocks. A move dispatches no transaction while it stays in the block: in Live Preview each one walks the whole
+ * note and runs every plugin's listeners, while swapping a class inside a widget costs the same on any note, and
+ * CodeMirror doesn't take it for an edit. A move into another block moves the caret there, one dispatch per block.
  */
 class CellSelection implements PluginValue, Cells {
 	/** The selected cell, or the end of a range of cells moved to last. */
@@ -32,7 +53,7 @@ class CellSelection implements PluginValue, Cells {
 	left: Cell | null = null;
 	/** Where the table all this belongs to starts. */
 	private start: number | null = null;
-	/** Whether the table was selected from above, kept while a cell is open so Escape can come back to it. */
+	/** Whether the table was selected from above, kept while a cell is opening or open so Escape can come back to it. */
 	private side: boolean | null = null;
 	/** The table drawing the selected cell. */
 	private drawing: DrawnTable | null = null;
@@ -53,9 +74,12 @@ class CellSelection implements PluginValue, Cells {
 		this.selected = cell;
 		this.anchor = null;
 		this.left = null;
+		this.side = null;
 		statesWithCell.add(view.state);
 		const own = this.ownTable();
-		if (own && this.draw(own)) own.showCell(cell, toward);
+		if (!own || !this.draw(own)) return;
+		this.follow();
+		own.showCell(cell, toward);
 	}
 
 	/**
@@ -71,16 +95,25 @@ class CellSelection implements PluginValue, Cells {
 		this.selected = cell;
 		this.anchor = sameCell(anchor, cell) ? null : anchor;
 		this.left = null;
+		this.side = null;
 		statesWithCell.add(view.state);
 		if (!this.draw(own)) return;
+		this.follow();
 		if (show) own.showCell(cell, toward);
 		else own.holdStill();
 	}
 
-	/** Escape on the selected cell: back to the selected table, remembering the cell for Enter. */
+	/**
+	 * Escape on the selected cell: back to the selected table, remembering the cell for Enter. The note's selection covers
+	 * the table again, from the side and with the place across it was selected with.
+	 */
 	climb() {
+		const { view } = this;
+		const table = selectedTable(view.state, viewLayout(view));
+		const record = cellCaret(view.state);
 		this.left = this.selected;
 		this.deselect();
+		if (table && record) view.dispatch({ ...wholeTable(table, record.fromAbove, record.goal), userEvent: 'select' });
 	}
 
 	/**
@@ -88,9 +121,7 @@ class CellSelection implements PluginValue, Cells {
 	 * cell comes off first, and the side the table was selected from is kept for Escape.
 	 */
 	opening() {
-		// The side is read from the whole-table selection itself, which carries it as the plugin's record does.
-		const { main } = this.view.state.selection;
-		this.side = main.anchor < main.head;
+		this.side = sideOf(this.view.state);
 		this.deselect();
 	}
 
@@ -105,7 +136,10 @@ class CellSelection implements PluginValue, Cells {
 	}
 
 	update(update: ViewUpdate) {
-		if (this.start === null) return;
+		if (this.start === null) {
+			this.settleLater(update.state);
+			return;
+		}
 		const layout = viewLayout(this.view);
 		const start = update.changes.mapPos(this.start, 1);
 		const { head } = update.state.selection.main;
@@ -124,6 +158,7 @@ class CellSelection implements PluginValue, Cells {
 		} else {
 			this.forget();
 		}
+		if (!this.selected) this.settleLater(update.state);
 	}
 
 	destroy() {
@@ -153,6 +188,35 @@ class CellSelection implements PluginValue, Cells {
 	/** The same for anything inside the content taking the focus, such as a cell's editor. */
 	private readonly onFocus = (event: FocusEvent) => {
 		if (event.target !== this.view.contentDOM) this.onLeave(event);
+	};
+
+	/**
+	 * Keeps the note's selection by the selected cell, the cell moved to last of a range: the plugin's caret in its block
+	 * of rows (`toCell`), moved there when the cell has left the block it was in, or from a table selected whole.
+	 */
+	private follow() {
+		const { view, selected } = this;
+		const table = selected && selectedTable(view.state, viewLayout(view));
+		const spec = table && toCell(view, table, selected);
+		if (spec) view.dispatch(spec);
+	}
+
+	/**
+	 * The plugin's caret with no cell selected and none opening, as Undo puts it back after the cell went, or a press that
+	 * left the note's selection alone: the table is selected whole, as it was before a cell was, so Copy and Cut take the
+	 * table, not the caret's line. Read again once the task's other dispatches are in, since a click or Escape selects the
+	 * cell right after putting the caret there.
+	 */
+	private settleLater(state: EditorState) {
+		if (this.side === null && cellCaret(state)) queueMicrotask(this.settle);
+	}
+
+	private readonly settle = () => {
+		const { view } = this;
+		const record = cellCaret(view.state);
+		if (this.selected || this.side !== null || !record || view.composing) return;
+		const table = selectedTable(view.state, viewLayout(view));
+		if (table) view.dispatch(wholeTable(table, record.fromAbove, record.goal));
 	};
 
 	private deselect() {

@@ -222,6 +222,15 @@
 			const crashed = (view) => view.plugins.filter((plugin) => !plugin.spec).length;
 			const spansOf = (list) => (list ?? []).map(({ from, to }) => `${from}-${to}`).join(' ');
 			const models = (view) => preview.models(view);
+			// Whether a table is selected: the note's selection over exactly its text, or, with one of its cells selected, the
+			// plugin's caret in its row, which the plugin's record says is its own (BMT-159).
+			const tableSelected = (view, model) => {
+				const { ranges, main } = view.state.selection;
+				const record = preview.record(view.state);
+				if (ranges.length !== 1) return false;
+				if (record?.at !== undefined) return record.from === model.from && main.empty && main.head === record.at && record.at > model.from && record.at < model.to;
+				return main.from === model.from && main.to === model.to;
+			};
 			// The plugin's blocks: a table's one block, or the blocks in the box around a longer table's.
 			const ownBoxes = (view) => view.contentDOM.querySelectorAll(':scope > .cm-table-widget.selectable-tables-own, :scope > .selectable-tables-blocks > .selectable-tables-own');
 			const obsidianBoxes = (view) => view.contentDOM.querySelectorAll(':scope > .cm-table-widget:not(.selectable-tables-own, .selectable-tables-blocks)');
@@ -1080,10 +1089,7 @@
 						return { crashed: crashed(view), rows: rowsRight(view).length, marks };
 					};
 					const steadyOk = (s, cell) => s.crashed === 0 && s.rows === 0 && (cell ? s.marks === 1 : s.marks === 0);
-					const whole = (view, model) => {
-						const { from, to } = view.state.selection.main;
-						return view.state.selection.ranges.length === 1 && from === model.from && to === model.to;
-					};
+					const whole = (view, model) => tableSelected(view, model);
 					const cellOf = (view) => {
 						const el = view.contentDOM.querySelector('.selectable-tables-cell');
 						if (!el) return null;
@@ -1613,7 +1619,7 @@
 						const tr = el.parentElement;
 						return `${tr.parentElement.localName === 'thead' ? 0 : Number(tr.getAttribute('aria-rowindex')) - 1},${el.cellIndex}`;
 					};
-					const whole = (view, model) => view.state.selection.ranges.length === 1 && view.state.selection.main.from === model.from && view.state.selection.main.to === model.to;
+					const whole = (view, model) => tableSelected(view, model);
 					// After every step: nothing crashed, every drawn row shows its line, and an open cell holds its note text.
 					const cellSteady = (view) => {
 						const c = oc(view);
@@ -7642,6 +7648,39 @@
 						check('Own 162: deep in Frozen table 2000 by 12, a click on a pinned header cell selects it without moving the note', !!headerAt && pinned.cell?.row === 0 && pinned.selected?.at === `0,${pinned.cell.column}` && !pinned.selected.open && Math.abs(pinned.selected.moved) < 1, pinned);
 						check('Own 162: a double-click on it opens it where it\'s pinned, with the note where it was', !!headerAt && pinned.opened?.open === `0,${pinned.cell?.column}` && pinned.opened.there && Math.abs(pinned.opened.moved) < 2, pinned);
 						check('Own 162: in Plants slid sideways, a double-click on Plant 4 in the frozen Name column opens it where it shows', strip.cell?.row === 4 && strip.cell.column === 0 && strip.open === '4,0' && strip.there, strip);
+
+						// Own 225 (BMT-159): a double-click on a cell around row 1,000 of Table 2000 by 12 and Frozen table 2000 by 12
+						// opens it with no box put in around the table's blocks: the note's selection stays by the cell's row, so
+						// CodeMirror brings no other block into the page, where a selection over the whole table brought in its first
+						// and last, and its open took them out again.
+						const deepOpens = [];
+						for (const name of ['Table 2000 by 12', 'Frozen table 2000 by 12']) {
+							view = await open(name);
+							await sleep(1500);
+							const long = models(view)[0];
+							const { doc } = view.state;
+							const row1000 = doc.line(doc.lineAt(long.from).number + 1001);
+							await scrollToTable(view, long, view.lineBlockAt(row1000.from).top - view.lineBlockAt(long.from).top + 300);
+							const layout = long.columnLayout();
+							const pane = view.scrollDOM.getBoundingClientRect();
+							const at = layout ? { x: layout.left + (layout.columns[3].start + layout.columns[3].end) / 2, y: pane.top + pane.height / 2 } : null;
+							const found = { name, cell: at ? long.cellAtPoint(at.x, at.y) : null };
+							if (at && found.cell) {
+								let boxesIn = 0;
+								const watch = new MutationObserver((records) => {
+									for (const record of records) for (const node of record.addedNodes) if (node.classList?.contains('selectable-tables-blocks')) boxesIn++;
+								});
+								watch.observe(view.contentDOM, { childList: true });
+								await doubleClick(at);
+								await sleep(400);
+								await frames(4);
+								watch.disconnect();
+								Object.assign(found, { open: opened(view), boxesIn });
+							}
+							await leaveAll(view);
+							deepOpens.push(found);
+						}
+						check('Own 225: a double-click on a cell around row 1,000 of Table 2000 by 12 and Frozen table 2000 by 12 opens it, and puts in no box around the table\'s blocks', deepOpens.every((each) => each.cell?.row > 900 && each.open === `${each.cell.row},${each.cell.column}` && each.boxesIn === 0), deepOpens);
 
 						// Own 163: a click selects a cell, always, with no setting for it (BMT-137, Brian 11/26): the settings tab has no
 						// switch for clicks, and its first is Tab and Enter add a row, on by default (BMT-138); Freeze tables and its rows

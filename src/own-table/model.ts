@@ -453,6 +453,11 @@ export class Model implements Span, DrawnTable, DragTable {
 
 	// The selected cell and Find ---------------------------------------------------------------------------------
 
+	/** The block a row is drawn in, the header being row 0, in the first. */
+	blockOf(row: number): number {
+		return row <= 0 ? 0 : blockOf(this.count, row - 1);
+	}
+
 	/** The table's rows and cells for the keys, the header being row 0: every row has every column, as drawn. */
 	get grid(): Grid {
 		const columns = this.columns;
@@ -767,7 +772,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * The body row drawn wherever the pane is, besides the open cell's, or -1: a pinned cell's about to open, or else the
 	 * selected cell's. Typing on a selected cell opens its editor inside the key's own event, so the key types there, which
 	 * needs the cell drawn: a pinned row's real row sits at the table's top, far from where it shows deep in a long table,
-	 * and CodeMirror keeps that block in the page while the table is selected, since the note's selection starts there.
+	 * and CodeMirror keeps that block in the page while the cell is selected, since the note's selection, the plugin's caret
+	 * for the selected cell, sits in the cell's row (BMT-159).
 	 */
 	private keptRow(): number {
 		const cell = this.coming ?? this.cell;

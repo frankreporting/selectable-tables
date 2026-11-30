@@ -1,14 +1,15 @@
 import { isolateHistory } from '@codemirror/commands';
+import { ChangeSet } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { type Command, type Editor, editorInfoField, type IconName, type MarkdownFileInfo, type MarkdownView, Menu, Notice } from 'obsidian';
-import { cellSelection } from './cells';
+import { cellSelection, toCell } from './cells';
 import { boundsOf, selectedTable, writesTable } from './decide';
 import { escapeCell, noteView } from './extension';
 import { defaultFreeze, freezeOf, hasMark, MAX_FROZEN_COLUMNS } from './freeze-mark';
 import { FreezeCommand, freezeAt, freezeChanges } from './freeze-write';
 import { openCells, ownTables, viewLayout } from './layout';
-import { wholeTable } from './selected';
-import type { Cell, Span } from './table-text';
+import { byCell, selectedRecord, sideOf } from './selected';
+import { type Cell, caretAt, type Span } from './table-text';
 
 /** The commands, which the right-click menu offers too. */
 const FREEZES: { id: string; name: string; icon: IconName; command: FreezeCommand }[] = [
@@ -68,7 +69,7 @@ function offered(command: FreezeCommand, view: EditorView, table: Span): boolean
 
 /**
  * Writes a table's new freeze mark, in one step that Undo takes back alone. An open cell closes first, as Escape
- * closes it, and is selected. The selected cell stays selected, and the whole table stays selected underneath it.
+ * closes it, and is selected. The selected cell stays selected, with the plugin's caret in its row.
  */
 function run(view: EditorView, command: FreezeCommand) {
 	const found = targetIn(view);
@@ -87,10 +88,12 @@ function run(view: EditorView, command: FreezeCommand) {
 		return;
 	}
 	if (!written.changes.length) return;
-	const { main } = view.state.selection;
-	// Kept apart in the history, so that Undo takes back the freeze alone, even with another edit right after it. The side
-	// is read from the whole-table selection itself, which carries it as the plugin's record does.
-	view.dispatch({ changes: written.changes, ...wholeTable({ from: table.from, to: written.to }, main.anchor < main.head), annotations: [writesTable.of('freeze'), isolateHistory.of('full')] });
+	const { doc } = view.state;
+	const span = { from: table.from, to: written.to };
+	const at = caretAt(ChangeSet.of(written.changes, doc.length).apply(doc), span, cell);
+	// Kept apart in the history, so that Undo takes back the freeze alone, even with another edit right after it.
+	const selecting = byCell(span, at, sideOf(view.state), view.state.field(selectedRecord, false)?.goal);
+	view.dispatch({ changes: written.changes, ...selecting, annotations: [writesTable.of('freeze'), isolateHistory.of('full')] });
 	if (command !== 'none' && !pins(view)) new Notice('This device can\'t pin a table\'s rows, so its tables scroll as usual.');
 }
 
@@ -106,9 +109,9 @@ export function selectAt(view: EditorView, place: Place): boolean {
 	const table = place.table();
 	const { cell } = place;
 	if (!table) return false;
-	const { main } = view.state.selection;
-	// A table already selected whole, as the whole-table selection itself says, keeps its side.
-	if (main.from !== table.from || main.to !== table.to) view.dispatch({ ...wholeTable(table, false), userEvent: 'select' });
+	// A table already selected keeps its side, and a caret already in the cell's block stays.
+	const spec = toCell(view, table, cell);
+	if (spec) view.dispatch({ ...spec, userEvent: 'select' });
 	view.focus();
 	view.plugin(cellSelection)?.select(cell);
 	return true;

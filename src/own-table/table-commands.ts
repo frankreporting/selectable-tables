@@ -3,13 +3,14 @@ import { ChangeSet, EditorSelection } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { type Command, editorInfoField, htmlToMarkdown, type IconName, Menu, type MenuItem, Platform } from 'obsidian';
 import { cellSelection } from '../editor/cells';
+import { selectedTable } from '../editor/decide';
 import { type Bounds, boundsOf, type Grid, sameCell, writesTable } from '../editor/decide';
 import { escapeCell, noteView } from '../editor/extension';
 import { type Place, selectAt, targetIn } from '../editor/freeze-commands';
 import { hasMark, markText, readFreeze, withoutMark } from '../editor/freeze-mark';
-import { type DrawnTable, openCells, type OwnCell, ownTables } from '../editor/layout';
-import { wholeTable } from '../editor/selected';
-import { type Cell, type Span, toCellSource } from '../editor/table-text';
+import { type DrawnTable, openCells, type OwnCell, ownTables, viewLayout } from '../editor/layout';
+import { byCell, selectedRecord, sideOf, wholeTable } from '../editor/selected';
+import { type Cell, caretAt, type Span, toCellSource } from '../editor/table-text';
 import { cellPlace, difference, paddingFor, writeCell } from './cell-write';
 import { ADDS, editCells, type Edited, editTable, type LineChange, lineChanges, readTableData, shownText, type TableEdit } from './table-edits';
 
@@ -151,16 +152,22 @@ function commit(view: EditorView, table: Span, own: DrawnTable, edited: Edited, 
 }
 
 /**
- * Writes changes to a table, in one step that Undo takes back alone, with the table still selected whole from the side it
- * was selected from, and the keys in the note. The cell `at` is selected, and opened, once its row is drawn from the new
- * text: right after the edit, the row drawn there can be one from before.
+ * Writes changes to a table, in one step that Undo takes back alone, with the table still selected from the side it was
+ * selected from, and the keys in the note. The cell `at` is selected, and opened, once its row is drawn from the new
+ * text: right after the edit, the row drawn there can be one from before. With a cell of the table selected, as for
+ * Backspace, Delete, Cut and Paste, the note's selection is the plugin's caret in `at`'s row (BMT-159), so the cell stays
+ * selected through the step; otherwise it covers the table, until `at` is selected.
  */
 function write(view: EditorView, table: Span, own: DrawnTable, changes: readonly LineChange[], to: number, at: Cell, end: Commit): boolean {
-	const { main } = view.state.selection;
+	const { state } = view;
+	const { main } = state.selection;
 	const inTable = main.from >= table.from && main.to <= table.to;
+	const side = inTable && sideOf(state);
+	const span = { from: table.from, to };
+	const held = !!view.plugin(cellSelection)?.selected && selectedTable(state, viewLayout(view))?.from === table.from;
+	const selecting = held ? byCell(span, caretAt(ChangeSet.of(changes, state.doc.length).apply(state.doc), span, at), side, state.field(selectedRecord, false)?.goal) : wholeTable(span, side);
 	const annotations = [writesTable.of(end.kind), isolateHistory.of('full')];
-	// The side is read from the whole-table selection itself, which carries it as the plugin's record does.
-	if (changes.length) view.dispatch({ changes, ...wholeTable({ from: table.from, to }, inTable && main.anchor < main.head), annotations, scrollIntoView: false });
+	if (changes.length) view.dispatch({ changes, ...selecting, annotations, scrollIntoView: false });
 	// The keys go to the note, as they do after a menu's edit: a + button or a handle leaves them where they were.
 	if (!view.hasFocus) view.focus();
 	const now = changes.length ? ownTable(view, { from: table.from, to }) : own;

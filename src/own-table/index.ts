@@ -7,7 +7,7 @@ import { cellSelection } from '../editor/cells';
 import { showsCellAfter } from '../editor/decide';
 import { canFreeze } from '../editor/freeze';
 import { inOwnCell, openCells, ownTables as ownTablesFacet } from '../editor/layout';
-import { wholeTable } from '../editor/selected';
+import { cellCaret, wholeTable } from '../editor/selected';
 import { type Cell, frontmatterEnd, type Span } from '../editor/table-text';
 import { endOfNextLine, findTables, type Found, lineChange, updateTables } from './find';
 import { OBSIDIAN_ROW, ROW_CLASS } from './hide-rows';
@@ -253,13 +253,18 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 	}
 
 	/**
-	 * Whether the selection is exactly one of the tables, as a press or Backspace below a table leaves it: the whole-table
-	 * selection itself, which the table draws.
+	 * The table that's selected, which the table draws: the one the selection is exactly, as a press or Backspace below a
+	 * table leaves it, or the one whose selected cell has the plugin's caret (BMT-159), so a table looks the same selected
+	 * whole and holding a cell, as when the selection covered it then too.
 	 */
 	const selectedModel = (state: EditorState): Model | null => {
 		const { ranges, main } = state.selection;
-		if (ranges.length !== 1 || main.empty) return null;
-		return state.field(tables, false)?.models.find((model) => main.from === model.from && main.to === model.to) ?? null;
+		if (ranges.length !== 1) return null;
+		const models = state.field(tables, false)?.models;
+		const caret = cellCaret(state);
+		if (caret) return models?.find((model) => caret.from === model.from && caret.at > model.from && caret.at < model.to) ?? null;
+		if (main.empty) return null;
+		return models?.find((model) => main.from === model.from && main.to === model.to) ?? null;
 	};
 
 	const attributes = EditorView.editorAttributes.of((view) => ({

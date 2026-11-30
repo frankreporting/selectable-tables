@@ -354,37 +354,26 @@ body {
 
 /*
  * Frozen rows and columns, on a computer (pins.ts). No box scrolls the table sideways, so rows stick to the note with
- * plain sticky: a table of one block's real frozen rows, and in a table of more blocks a copy of them in each block,
- * on a rail the block clips, so at a seam one block's copy hands over to the next one's. The frozen columns are a strip
- * beside the table that doesn't take its sideways move, with a corner over the copy where frozen rows and columns
- * meet. Nothing shows until the theme's colors are read.
+ * plain sticky: a table of one block's real frozen rows, and for a table of more blocks one copy of them, in a header
+ * outside its blocks (below). The frozen columns are a strip beside the table that doesn't take its sideways move, with
+ * a corner over the copy where frozen rows and columns meet. Nothing shows until the theme's colors are read.
  */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own:not(.selectable-tables-pins) > :is(.selectable-tables-strip, .selectable-tables-rail),
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own:not(.selectable-tables-pins) > .table-wrapper > .selectable-tables-strip {
 	display: none;
 }
 
-.markdown-source-view.mod-cm6.mod-cm6 .cm-content .cm-table-widget.selectable-tables-blocks > .cm-table-widget.selectable-tables-own.selectable-tables-own.selectable-tables-own.selectable-tables-pins.selectable-tables-pin-rows:not(.selectable-tables-carries) {
-	overflow-x: visible;
-	overflow-y: clip;
-}
-
 /*
  * An open cell of the frozen rows in a table of more blocks (pins.ts, `carry`): its real row, in the first block, is
  * carried down with the note by an animation on the note's own scroll, which runs where the scroll does, so it lies
- * where the blocks' copies pin, and its copies hide. It rests in its place before the scroll offset where it reaches
- * its pin, and leaves with the table's end after the other. The first block draws above the later ones while it
- * carries the row, and doesn't clip it; its rail clips the copy at the block's end instead.
+ * where the one header pins, and the header's copy of it hides. It rests in its place before the scroll offset where it
+ * reaches its pin, and leaves with the table's end after the other. The first block draws above the later ones while it
+ * carries the row, and doesn't clip it.
  */
 .markdown-source-view.mod-cm6.mod-cm6 .cm-content .cm-table-widget.selectable-tables-blocks > .cm-table-widget.selectable-tables-own.selectable-tables-carries {
 	position: relative;
 	z-index: 3;
 	overflow: visible;
-}
-
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-carries > .selectable-tables-rail {
-	overflow-x: visible;
-	overflow-y: clip;
 }
 
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins tr.selectable-tables-carried {
@@ -429,29 +418,11 @@ body {
 	pointer-events: none;
 }
 
-/*
- * The copy sticks inside its block, which clips it. Chromium paints only what of the copy was inside the clip when it
- * last painted, and doesn't paint again as the copy sticks, which happens where the scroll runs: across a seam, the
- * part of the next block's copy that slid into view showed its cells with no text, for a pinned rows' height of
- * scrolling. A transform animation has Chromium paint everything under it, so the copy carries one that never moves
- * anything, on the note's scroll, which runs where the scroll does.
- */
+/* What's on a rail has no height and sticks where rows pin, while the rail crosses that line. */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own > .selectable-tables-rail > .selectable-tables-copy {
 	position: sticky;
 	top: var(--selectable-tables-own-pin, 0);
 	height: 0;
-	animation: selectable-tables-still linear both;
-	animation-timeline: scroll();
-}
-
-@keyframes selectable-tables-still {
-	from {
-		transform: translateX(0);
-	}
-
-	to {
-		transform: translateX(0);
-	}
 }
 
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own .selectable-tables-copy > :is(.selectable-tables-copy-slides, .selectable-tables-corner) {
@@ -645,8 +616,8 @@ body {
 
 /*
  * A copy over a cell that's open: the open row's in the strip, and, for an open cell in a frozen row of a table of more
- * blocks, the first block's copy of the frozen rows, which lies over its real rows, while those pin themselves. Only
- * the copies' cells take presses, so one where a copy's row is hidden reaches the open cell under it.
+ * blocks, the one header's copy of that row, which lies over the real row carried down under it. Only the copies' cells
+ * take presses, so one where a copy's row is hidden reaches the open cell under it.
  */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own > .selectable-tables-strip,
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own > .table-wrapper > .selectable-tables-strip {
@@ -660,6 +631,15 @@ body {
 
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own .selectable-tables-hidden-copy {
 	visibility: hidden;
+}
+
+/*
+ * The one header lies over the note's text, so a row hidden in its copy has to show the open row carried down under it.
+ * Only the copy's rows and cells paint, which are solid themselves: a theme's color on a table or its body, as Baseline
+ * has, lay over the open row and left it blank.
+ */
+.markdown-source-view.mod-cm6.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-one.selectable-tables-one .selectable-tables-copy :is(table, thead, tbody) {
+	background: none;
 }
 
 /*
@@ -689,21 +669,21 @@ body {
  * theme draws it on the cells passing under, as Baseline does, it brings that line back (STA-41). Each fades by an
  * opacity animation on a timeline the scroll drives, so it keeps up with any flick and nothing runs on the page.
  *
- * The rows' fades by a view timeline of each block's own table: in over the first 16 px after the table's top passes
- * where rows pin, on the first block, and out over the 16 px before the rows leave with the table's end, on the last.
- * It rides each block's rail under its copy of the rows (pins.ts), so across a seam it hands over as they do, and a
- * table of one block has a rail for it alone, above its real pinned rows. It moves sideways with the table, inside a
- * box that stays put and clips it at the table's start while frozen columns pin: the box's padding beside them is
- * outside the table.
+ * The rows' fades by a view timeline as tall as the table, a table of one block's own table or the one header's span
+ * (below): in over the first 16 px after the table's top passes where rows pin, and out over the 16 px before the rows
+ * leave with the table's end. It rides the one header's rail under its copy of the rows (pins.ts), and a table of one
+ * block has a rail for it alone, above its real pinned rows. It moves sideways with the table, inside a box that stays
+ * put and clips it at the table's start while frozen columns pin: the box's padding beside them is outside the table.
  */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pin-rows {
-	/* As deep as pins.ts's SHADE_DEPTH, which starts the rails that much higher. */
 	--selectable-tables-shade-depth: 8px;
+}
 
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pin-rows:is(.selectable-tables-single, .selectable-tables-one) {
 	timeline-scope: --selectable-tables-rows;
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pin-rows > .table-wrapper > table {
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-single.selectable-tables-pin-rows > .table-wrapper > table {
 	view-timeline: --selectable-tables-rows block;
 
 	/* Rows pin a band below the pane's top (pins.ts), so the timeline's top edge is there too. */
@@ -785,8 +765,8 @@ body {
 
 /*
  * The columns' shadow, beside the strip, fades in over the first 24 px the table moves sideways, on its scrollbar's
- * timeline, and stays until the table is back at its start. In a table of more blocks the copy of the pinned rows
- * lies over the strip beside them, so the corner over that copy has one too.
+ * timeline, and stays until the table is back at its start. In a table of more blocks the one header's copy of the
+ * pinned rows lies over the strip beside them, so the corner over that copy has one too.
  */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins.selectable-tables-slides > .selectable-tables-strip::after,
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins.selectable-tables-slides > .table-wrapper > .selectable-tables-strip::after,
@@ -816,16 +796,14 @@ body {
 /*
  * The band above the pinned rows (STA-116). Rows pin a grip's height below the pane's top (pins.ts), so the pinned
  * header's column grips, which sit just above it, stay in the pane. What pins draws the band, under the grips: the
- * real header in a table of one block, and the strip's, and in a table of more blocks the boxes holding each block's
- * copy of the rows and its corner, at the top of their table, which a theme can border above the header. So it moves
- * sideways with what draws it. It's painted with what shows behind the table, so nothing passing under shows there.
- * A press on it selects the table, as one beside the cells does.
+ * real header in a table of one block, and the strip's, and in a table of more blocks the boxes holding the one
+ * header's copy of the rows and its corner, at the top of their table, which a theme can border above the header. So it
+ * moves sideways with what draws it. It's painted with what shows behind the table, so nothing passing under shows
+ * there. A press on it selects the table, as one beside the cells does.
  *
- * On the first block it grows from the table's top as the table's top passes where rows pin, on the timeline the
- * shadow under the rows follows, so it covers just the rows passing up there: at rest it would lie over the table's
- * top padding and hide the selected table's frame. A later block's lies above the block, which clips it, until the
- * block's top passes where rows pin. A transform, where the scroll runs: the same with opacity drew a faint line
- * where two blocks met inside the band.
+ * It grows from the table's top as the table's top passes where rows pin, on the timeline the shadow under the rows
+ * follows, so it covers just the rows passing up there: at rest it would lie over the table's top padding and hide the
+ * selected table's frame. A transform, where the scroll runs.
  *
  * A theme's border on the header, as some set, draws nothing where cells draw their own borders, as a pinned table's
  * do, but it shrinks the box the header's tint is laid in (below), which then stops short of the header's edge.
@@ -867,24 +845,16 @@ body {
 /*
  * A table selected whole: its tint and frame lie over everything in the table. Once rows pin, the band has to stay
  * plain, so a real pinned header goes above them with it and takes the tint as a piece of its own, the strip's with
- * the frame's edge at the table's start, which the strip draws; and the rails go above them too, the shadow's and
- * those of a table of more blocks, whose copies have their own tint. At rest they stay under the tint, so its frame
- * draws whole round the header. Each switches on the timeline the band follows: main-thread animations, while the
- * table is selected.
+ * the frame's edge at the table's start, which the strip draws; and the shadow's rail goes above them too. At rest they
+ * stay under the tint, so its frame draws whole round the header. Each switches on the timeline the band follows:
+ * main-thread animations, while the table is selected. The one header of a table of more blocks lies above its blocks
+ * anyway, with a tint of its own on its copy, and hides until then (below).
  */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins.selectable-tables-pin-rows.is-selected table:not(.selectable-tables-holds-cell) > thead.selectable-tables-pinned-row,
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins.selectable-tables-pin-rows.is-selected > .selectable-tables-rail {
 	animation: selectable-tables-raise linear both;
 	animation-timeline: --selectable-tables-rows;
 	animation-range: exit-crossing 0 exit-crossing 1px;
-}
-
-/*
- * A later block's copy starts showing as the block's top comes within the rows' height of where they pin, before the
- * block's own table passes it, so its rail is lifted at once: at rest the block clips the copy anyway.
- */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins.selectable-tables-pin-rows.is-selected:not(.selectable-tables-first) > .selectable-tables-rail {
-	z-index: 5;
 }
 
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins.selectable-tables-pin-rows.is-selected table:not(.selectable-tables-holds-cell) > thead.selectable-tables-pinned-row::after {
@@ -920,12 +890,11 @@ body {
 }
 
 /*
- * A long table's frozen rows as one header (header.ts, BMT-169), behind a debug switch: a track in the note's scroller,
- * beside the note's text, as tall as the table and as wide as its box, which clips the table's sideways move as the
- * box does. It lies over the note's text, above everything a table layers in it: where a theme leaves the note's text
- * without a stacking order of its own, as Primary does, a selected table's tint (4) and its raised rails (5) are ordered
- * against the track, and the tint lay over the header. Presses pass through all of it but its cells and the band above
- * them, which do nothing with one yet (BMT-170).
+ * A long table's frozen rows as one header (header.ts, BMT-168): a track in the note's scroller, beside the note's
+ * text, as tall as the table and as wide as its box, which clips the table's sideways move as the box does. It lies
+ * over the note's text, above everything a table layers in it: where a theme leaves the note's text without a stacking
+ * order of its own, as Primary does, a selected table's tint (4) and its raised shadow (5) are ordered against the
+ * track, and the tint lay over the header. Presses pass through all of it but its cells and the band above them.
  */
 .markdown-source-view.mod-cm6 .cm-scroller > .selectable-tables-header {
 	position: absolute;
@@ -980,11 +949,6 @@ body {
 	visibility: hidden;
 	view-timeline: --selectable-tables-rows block;
 	view-timeline-inset: var(--selectable-tables-band, 0px) 0;
-}
-
-/* With one header, each block's copy of the frozen rows hides, its shadow and band with it, and takes no press. */
-.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-headed > .selectable-tables-rail {
-	visibility: hidden;
 }
 
 /*

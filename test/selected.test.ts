@@ -2,9 +2,9 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { history, isolateHistory, redo, undo } from '@codemirror/commands';
 import { EditorSelection, EditorState, type StateCommand, Transaction, type TransactionSpec } from '@codemirror/state';
-import { caretInTable, noCells, selectedTable, typeBelow } from '../src/editor/decide';
-import { selectedRecord, wholeTable } from '../src/editor/selected';
-import type { Span } from '../src/editor/table-text';
+import { caretInTable, escape, landing, noCells, selectedTable, typeBelow } from '../src/editor/decide';
+import { byCell, cellCaret, selectedRecord, sideOf, wholeTable } from '../src/editor/selected';
+import { caretAt, cellAt, type Span } from '../src/editor/table-text';
 import { layoutOf } from './notes';
 
 const TABLE = '| Plant  | Room |\n| ------ | ---- |\n| Fern   | Hall |';
@@ -180,5 +180,104 @@ describe('the caret rule', () => {
 		assert.equal(caretInTable(whole, layoutOf(whole)), null);
 		const inside = apply(whole, { selection: EditorSelection.cursor(SPAN.from + 3) });
 		assert.deepEqual(caretInTable(inside, layoutOf(inside)), { table: SPAN, cell: { row: 0, column: 0 } });
+	});
+});
+
+describe("the plugin's caret for a selected cell (BMT-159)", () => {
+	const FERN = { row: 1, column: 0 };
+	const HALL = { row: 1, column: 1 };
+	/** The table selected by a cell, from above with a place across, as a click or Escape out of a cell leaves it. */
+	const byFern = (state = start()) => apply(state, byCell(SPAN, caretAt(state.doc, SPAN, FERN), true, 30));
+
+	test('sits in the cell, never on the table\'s edge, and reads back as that cell', () => {
+		const doc = start().doc;
+		for (const cell of [{ row: 0, column: 0 }, { row: 0, column: 1 }, FERN, HALL]) {
+			const at = caretAt(doc, SPAN, cell);
+			assert.ok(at > SPAN.from && at < SPAN.to, `${cell.row},${cell.column}`);
+			assert.deepEqual(cellAt(doc, SPAN, at), cell);
+		}
+		// A table with no pipes at its ends: the first cell's caret is still past the table's start, the last's before its end.
+		const bare = 'Plant | Room\n----- | ----\nFern | Hall';
+		const span = { from: 0, to: bare.length };
+		const bareDoc = start(bare).doc;
+		assert.ok(caretAt(bareDoc, span, { row: 0, column: 0 }) > 0);
+		assert.ok(caretAt(bareDoc, span, HALL) < bare.length);
+	});
+
+	test('selects its table, with the side and place across, and the caret rule and the keys leave it alone', () => {
+		const state = byFern();
+		assert.ok(state.selection.main.empty);
+		assert.deepEqual(record(state), { from: SPAN.from, fromAbove: true, goal: 30, at: caretAt(state.doc, SPAN, FERN) });
+		assert.deepEqual(cellCaret(state), record(state));
+		assert.deepEqual(selected(state), SPAN);
+		assert.equal(sideOf(state), true);
+		assert.equal(caretInTable(state, layoutOf(state)), null);
+		// The check on key moves takes no dispatch of the plugin's own, though it comes with `select`.
+		const tr = start().update({ ...byCell(SPAN, caretAt(start().doc, SPAN, FERN), true), userEvent: 'select' });
+		assert.equal(landing(tr, { layout: layoutOf(tr.startState), active: true, vim: false, left: null, cellSelected: false }), null);
+	});
+
+	test('holds when the same caret is set again, as Obsidian sets it after a press', () => {
+		const state = byFern();
+		const again = apply(state, { selection: state.selection });
+		assert.deepEqual(record(again), record(state));
+		assert.deepEqual(selected(again), SPAN);
+	});
+
+	test('a table selected whole again keeps its side, for Escape', () => {
+		const state = byFern();
+		const whole = apply(state, wholeTable(SPAN, record(state)!.fromAbove, record(state)!.goal));
+		assert.deepEqual(record(whole), { from: SPAN.from, fromAbove: true, goal: 30 });
+		assert.deepEqual(escape({ state: whole, layout: layoutOf(whole), cells: noCells }), { type: 'caret', pos: SPAN.from - 1 });
+	});
+
+	test('is forgotten by any other caret, even in the same table, which the caret rule then takes', () => {
+		const state = byFern();
+		const moved = apply(state, { selection: EditorSelection.cursor(caretAt(state.doc, SPAN, HALL)) });
+		assert.equal(record(moved), null);
+		assert.equal(selected(moved), null);
+		assert.deepEqual(caretInTable(moved, layoutOf(moved)), { table: SPAN, cell: HALL });
+	});
+
+	test('follows the table and the caret through an edit from elsewhere', () => {
+		const state = byFern();
+		const above = apply(state, { changes: { from: 0, insert: 'More ' }, userEvent: 'set' });
+		const span = { from: SPAN.from + 5, to: SPAN.to + 5 };
+		assert.deepEqual(record(above), { from: span.from, fromAbove: true, goal: 30, at: caretAt(above.doc, span, FERN) });
+		assert.deepEqual(selected(above), span);
+		// A cell changed before the caret, in its row: the caret moves with the text, and stays the plugin's.
+		const fern = above.doc.toString().indexOf('Fern');
+		const renamed = apply(above, { changes: { from: fern, to: fern + 4, insert: 'Palm tree' }, userEvent: 'set' });
+		assert.equal(record(renamed)?.at, renamed.selection.main.head);
+		assert.deepEqual(selected(renamed), { from: span.from, to: span.to + 5 });
+	});
+
+	test('Undo and Redo of a write to a selected cell put back the caret and its record, so the table stays selected', () => {
+		// Backspace on Fern: the cell emptied, the caret put back in its row in the new text, in a step of its own.
+		const state = byFern();
+		const fern = TEXT.indexOf('Fern');
+		const after = state.changes({ from: fern, to: fern + 4, insert: '    ' }).apply(state.doc);
+		const cleared = apply(state, { changes: { from: fern, to: fern + 4, insert: '    ' }, ...byCell(SPAN, caretAt(after, SPAN, FERN), true, 30), annotations: isolateHistory.of('full') });
+		assert.deepEqual(selected(cleared), SPAN);
+		const undone = command(cleared, undo);
+		assert.equal(undone.doc.toString(), TEXT);
+		assert.deepEqual(record(undone), record(state));
+		assert.deepEqual(selected(undone), SPAN);
+		const redone = command(undone, redo);
+		assert.equal(redone.doc.toString(), cleared.doc.toString());
+		assert.deepEqual(record(redone), record(cleared));
+		assert.deepEqual(selected(redone), SPAN);
+		// A write that rewrites the row moves the caret Redo puts back, mapped through it: the record takes it, and the table
+		// stays selected.
+		const fernLine = state.doc.lineAt(fern);
+		const rewritten = apply(state, { changes: { from: fernLine.from, to: fernLine.to, insert: '| Fern  | Hall  |' }, ...byCell(SPAN, caretAt(state.changes({ from: fernLine.from, to: fernLine.to, insert: '| Fern  | Hall  |' }).apply(state.doc), SPAN, FERN), true, 30), annotations: isolateHistory.of('full') });
+		const back = command(command(rewritten, undo), redo);
+		assert.equal(back.doc.toString(), rewritten.doc.toString());
+		assert.equal(record(back)?.at, back.selection.main.head);
+		assert.deepEqual(selected(back), SPAN);
+		// Undo after the caret left: the caret and its record come back together, and the table is selected by them.
+		const away = command(apply(cleared, { selection: EditorSelection.cursor(0), userEvent: 'select' }), undo);
+		assert.deepEqual(record(away), record(state));
+		assert.deepEqual(selected(away), SPAN);
 	});
 });

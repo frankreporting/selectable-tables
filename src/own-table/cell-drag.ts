@@ -1,9 +1,8 @@
 import type { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { cellSelection } from '../editor/cells';
+import { cellSelection, toCell } from '../editor/cells';
 import { type Grid, sameCell, selectedTable } from '../editor/decide';
 import { escapeCell } from '../editor/extension';
-import { wholeTable } from '../editor/selected';
 import { openCells, viewLayout } from '../editor/layout';
 import type { Cell, Span } from '../editor/table-text';
 import { clickOpens, type DragArea, type Extent, landing, lookAt, overPinned, zoneScroll } from './drag-sums';
@@ -126,18 +125,18 @@ function anchorIn(view: EditorView, table: Span): Cell | null {
 }
 
 /**
- * Selects the range from `anchor` to `head`: an open cell closes first, as Escape closes it, and the table is selected
- * whole, in one step, the range's way in, as for a selected cell. Nothing scrolls: the pointer is on the cell already.
- * The note takes the keyboard unless `focus` is false. Says whether the range is there.
+ * Selects the range from `anchor` to `head`: an open cell closes first, as Escape closes it, and the table is selected by
+ * the cell, the note's selection the plugin's caret in `head`'s row, in one step, the range's way in, as for a selected
+ * cell. Nothing scrolls: the pointer is on the cell already. The note takes the keyboard unless `focus` is false. Says
+ * whether the range is there.
  */
 function enter(view: EditorView, table: Span, anchor: Cell, head: Cell, focus = true): boolean {
 	const open = openCells.get(view);
 	if (open && open.note === view && !escapeCell(open.view)) return false;
-	const { from, to } = table;
-	const { main } = view.state.selection;
 	// CodeMirror puts a pointer's selection in the page even without focus, which focuses the note: a tap's is a plain one.
-	// A table already selected whole, as the whole-table selection itself says, keeps its side.
-	if (main.from !== from || main.to !== to) view.dispatch({ ...wholeTable({ from, to }, false), userEvent: focus ? 'select.pointer' : 'select' });
+	// A table already selected keeps its side, and a caret already in `head`'s block stays.
+	const spec = toCell(view, { from: table.from, to: table.to }, head);
+	if (spec) view.dispatch({ ...spec, userEvent: focus ? 'select.pointer' : 'select' });
 	// The press's own default is prevented, so the keyboard comes to the note here, for Copy, Escape and the arrows.
 	if (focus && !view.hasFocus) view.contentDOM.focus({ preventScroll: true });
 	const cells = view.plugin(cellSelection);

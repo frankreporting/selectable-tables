@@ -5,6 +5,7 @@ import { EditorView, ViewPlugin } from '@codemirror/view';
 import type { NodeProp, TreeCursor } from '@lezer/common';
 import { editorInfoField, type IconName, MarkdownView, type Menu, Notice } from 'obsidian';
 import { boundsOf } from '../editor/decide';
+import { cellCaret } from '../editor/selected';
 import { openCells } from '../editor/layout';
 import { writtenByObsidian } from '../editor/table-text';
 import { cellFormatter } from './cell-editor';
@@ -24,7 +25,7 @@ import { lineClassProp } from './tree-rows';
  * `clearMarkdownFormatting()`. Each acts on `getFormattingRanges()`, the cells of Obsidian's range or else the
  * selection, and reads what's already formatted from the syntax tree of `cm`, the note's view. The note's tree has
  * nothing inside the plugin's tables (hide-rows.ts), so on their own they only ever add formatting there, and on a
- * selected cell the edit guard stops them, since the note's selection is the whole table.
+ * selected cell the edit guard stops them, since the note's selection is the table's, the plugin's caret in the cell's row.
  *
  * So each note's `Editor` gets the four as instance methods, while the plugin's table is drawn, which hand over:
  *
@@ -49,7 +50,7 @@ export type Formatting = (typeof FORMATTING)[number];
 type Method = (...args: unknown[]) => unknown;
 
 /** Obsidian's own method, up an object's prototypes, past any of the instance's own. */
-function methodOf(object: object, name: Formatting): Method | null {
+function methodOf(object: object, name: Formatting | 'somethingSelected'): Method | null {
 	for (let proto = Object.getPrototypeOf(object) as object | null; proto; proto = Object.getPrototypeOf(proto) as object | null) {
 		const value: unknown = Object.getOwnPropertyDescriptor(proto, name)?.value;
 		if (typeof value === 'function') return value as Method;
@@ -172,13 +173,27 @@ function takeOver(editor: object): boolean {
 			},
 		});
 	}
+	// Obsidian offers Clear formatting only with something selected (1.15.1's `editor:clear-formatting`), as when the note's
+	// selection covered a table whose cell was selected: the plugin's caret for a selected cell is empty (BMT-159).
+	if (methodOf(editor, 'somethingSelected')) {
+		Object.defineProperty(editor, 'somethingSelected', {
+			configurable: true,
+			writable: true,
+			value(this: { cm?: unknown }) {
+				const view = this.cm;
+				if (view instanceof EditorView && cellCaret(view.state)) return true;
+				const original = methodOf(this, 'somethingSelected');
+				return original ? Reflect.apply(original, this, []) : false;
+			},
+		});
+	}
 	taken.add(editor);
 	return true;
 }
 
 function giveBack(editor: object): void {
 	if (!taken.delete(editor)) return;
-	for (const name of FORMATTING) delete (editor as Record<string, unknown>)[name];
+	for (const name of [...FORMATTING, 'somethingSelected']) delete (editor as Record<string, unknown>)[name];
 }
 
 /** Gives every note's editor its own formatting back, as the plugin unloads. */

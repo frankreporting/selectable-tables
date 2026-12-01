@@ -1,10 +1,10 @@
 import { EditorSelection, EditorState, Extension, Prec, SelectionRange, Transaction, TransactionSpec } from '@codemirror/state';
 import { EditorView, KeyBinding, keymap, ViewPlugin } from '@codemirror/view';
 import { type Editor, editorEditorField, editorInfoField, editorLivePreviewField, Platform } from 'obsidian';
-import { cellSelected, cellSelection, TABLE_CLASS } from './cells';
+import { cellSelected, cellSelection, TABLE_CLASS, toCell } from './cells';
 import { Action, arrow, backspace, blankLinesAbove, caretInTable, clearCells, Context, copied, deleteForward, Direction, enter, escape, Landing, landing, noCells, noteEnd, option, page, rowEnd, selectedTable, shifted, shiftedRowEnd, stay, stopsEdit, tab, typeBelow, typeOn, typesText, writesCell, composes } from './decide';
 import { openCells, type OwnCell, ownSpans, ownTables, viewLayout } from './layout';
-import { selectedRecord, wholeTable } from './selected';
+import { cellCaret, selectedRecord, wholeTable } from './selected';
 import type { Cell, Span } from './table-text';
 
 /** On the editor while a table is selected; styles.css hides the caret then, as Obsidian does for images. */
@@ -271,19 +271,22 @@ export function escapeCell(view: EditorView): EditorView | null {
 }
 
 /**
- * The cell closes, and is selected, with its table selected whole from the side it was selected from. The note takes
- * the keyboard first, or CodeMirror would read the browser's old selection back right after.
+ * The cell closes, and is selected, with its table selected from the side it was selected from: the note's selection is
+ * the plugin's caret in the cell's row (`toCell`). The note takes the keyboard first, or CodeMirror would read the
+ * browser's old selection back right after.
  */
 function escapeOwnCell(own: OwnCell): EditorView {
 	const main = own.note;
-	const table = own.table();
 	const { cell } = own;
 	const cells = main.plugin(cellSelection);
-	const fromAbove = table ? (cells?.fromAbove(table) ?? false) : false;
+	// Read once the cell's typing is in the note, which closing writes.
 	own.close();
+	const table = own.table();
+	const fromAbove = table ? (cells?.fromAbove(table) ?? false) : false;
 	main.contentDOM.focus({ preventScroll: true });
 	if (!table) return main;
-	main.dispatch({ ...wholeTable(table, fromAbove), userEvent: 'select' });
+	const spec = toCell(main, table, cell, fromAbove);
+	if (spec) main.dispatch({ ...spec, userEvent: 'select' });
 	cells?.select(cell);
 	return main;
 }
@@ -377,8 +380,8 @@ const bindings: KeyBinding[] = [
 const selectedTables = new WeakMap<EditorState, Span>();
 
 const markSelectedTable = EditorView.editorAttributes.of((view) => {
-	// A table selected whole is never an empty selection: the whole-table selection itself.
-	if (view.state.selection.main.empty || view.state.field(editorLivePreviewField, false) !== true) return null;
+	// A selected table is never an empty selection but for the plugin's caret for a selected cell, which its record says.
+	if ((view.state.selection.main.empty && !cellCaret(view.state)) || view.state.field(editorLivePreviewField, false) !== true) return null;
 	const table = selectedTable(view.state, viewLayout(view));
 	if (!table) return null;
 	selectedTables.set(view.state, table);
@@ -481,7 +484,9 @@ function copyCells(view: EditorView, data: DataTransfer | null): boolean {
 
 const keepSelectedTable = EditorState.transactionFilter.of((tr) => {
 	const table = tr.docChanged ? selectedTables.get(tr.startState) : undefined;
-	return table && stopsEdit(tr, table, cellSelected(tr.startState)) ? [] : tr;
+	// The plugin's caret for a selected cell guards as a selected cell does, even in the moment the cell has gone and the
+	// table is about to be selected whole again: Backspace or Cut at the caret would change the cell's row.
+	return table && stopsEdit(tr, table, cellSelected(tr.startState) || cellCaret(tr.startState) !== null) ? [] : tr;
 });
 
 /**
@@ -541,7 +546,8 @@ const cellsFromCarets = ViewPlugin.define((view) => ({
 			if (view.compositionStarted || vimDriving(view) || inOpenCell(view)) return;
 			const found = caretInTable(view.state, viewLayout(view));
 			if (!found) return;
-			view.dispatch(wholeTable(found.table, true));
+			const spec = toCell(view, found.table, found.cell, true);
+			if (spec) view.dispatch(spec);
 			view.plugin(cellSelection)?.select(found.cell);
 		});
 	},

@@ -51,6 +51,8 @@ export interface DrawnTable {
 	readonly rtl: boolean;
 	/** Whether any of the table's blocks is in the page. */
 	readonly shown: boolean;
+	/** The block of rows a row is drawn in, the header's being the first: a block is one line block to CodeMirror. */
+	blockOf(row: number): number;
 }
 
 /** On the editor of an open cell of the plugin's own table: the plugin's other editor extensions stand aside in it. */

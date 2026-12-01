@@ -1,7 +1,7 @@
 import { Annotation, EditorState, Line, MapMode, Transaction } from '@codemirror/state';
 import { withoutMark } from './freeze-mark';
 import type { Layout } from './layout';
-import { selectedRecord } from './selected';
+import { recordTable, selectedRecord, sideOf } from './selected';
 import { Cell, cellAt, cellSource, frontmatterEnd, Span, tableInText } from './table-text';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
@@ -97,13 +97,19 @@ export interface Context extends TableContext {
 
 /**
  * The table that is selected, which everything that asks reads here. It's the table in the plugin's own record
- * (`selectedRecord`, in selected.ts) while the note's selection still covers exactly its text. A selection that covers a
- * rendered table's text some other way, by Shift, Select all or another plugin, selects it too.
+ * (`selectedRecord`, in selected.ts) while the note's selection still covers exactly its text, or, with one of its cells
+ * selected, is the plugin's caret in it (BMT-159). A selection that covers a rendered table's text some other way, by Shift,
+ * Select all or another plugin, selects it too.
  */
 export function selectedTable(state: EditorState, layout: Layout): Span | null {
 	const record = state.field(selectedRecord, false);
 	const recorded = record ? layout.tableAt(record.from) : null;
-	if (recorded && recorded.from === record!.from && covers(state, recorded)) return recorded;
+	if (recorded && recorded.from === record!.from) {
+		// The field keeps a caret only while the note's selection is that caret. Redo can put it back on the table's edge, at
+		// the end of a row it rewrote.
+		const at = record!.at;
+		if (at === undefined ? covers(state, recorded) : at >= recorded.from && at <= recorded.to) return recorded;
+	}
 	const { main } = state.selection;
 	if (main.empty) return null;
 	const table = layout.tableAt(main.from);
@@ -337,9 +343,7 @@ export function escape({ state, layout, cells }: TableContext): Action | null {
 	if (cells.selected) return cells.anchor ? { type: 'cell', cell: cells.selected } : { type: 'table' };
 	const table = selectedTable(state, layout);
 	if (!table) return escapeOntoTable(state, layout);
-	// The side is read from the whole-table selection itself, which carries it as the plugin's record does.
-	const { anchor, head } = state.selection.main;
-	const below = anchor > head;
+	const below = !sideOf(state);
 	return beyond(state, layout, table, below) ?? beyond(state, layout, table, !below);
 }
 
@@ -583,6 +587,8 @@ function keyMove(tr: Transaction): boolean {
  */
 export function landing(tr: Transaction, { layout, active, vim, left, cellSelected }: Landing): Action | null {
 	if (!tr.selection || tr.docChanged || !keyMove(tr) || tr.annotation(writesCell)) return null;
+	// The plugin's own selection of a table, such as its caret for a selected cell (BMT-159), comes with its record.
+	if (tr.effects.some((effect) => effect.is(recordTable))) return null;
 	if (!active || vim || left === 'arrow') return null;
 	const { ranges, main } = tr.selection;
 	if (ranges.length !== 1 || !main.empty) return null;

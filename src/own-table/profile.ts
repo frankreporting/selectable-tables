@@ -4,10 +4,12 @@
  * first: that work is the parser's, which it does whether the plugin asks or not. `cell` is an open cell's own work:
  * what a write sends the note, and taking the note's changes, apart from the editors' updates. `drag` is a dragged
  * handle's work, or a drag across cells', on each frame and pointer move, and `frames` counts the frames it ran on.
+ * `grip` is finding the row a pointer move is over and putting its handle there, `grips` counts those moves, and
+ * `gripMax` is the longest.
  */
-export const profile = { on: false, field: 0, tree: 0, editor: 0, draw: 0, measure: 0, mount: 0, cell: 0, drag: 0, frames: 0 };
+export const profile = { on: false, field: 0, tree: 0, editor: 0, draw: 0, measure: 0, mount: 0, cell: 0, drag: 0, frames: 0, grip: 0, grips: 0, gripMax: 0 };
 
-type Part = 'field' | 'tree' | 'editor' | 'draw' | 'measure' | 'mount' | 'cell' | 'drag';
+type Part = 'field' | 'tree' | 'editor' | 'draw' | 'measure' | 'mount' | 'cell' | 'drag' | 'grip';
 
 /** Runs `work`, adding its time to `part` while profiling is on. */
 export function timed<T>(part: Part, work: () => T): T {
@@ -16,6 +18,11 @@ export function timed<T>(part: Part, work: () => T): T {
 	try {
 		return work();
 	} finally {
-		profile[part] += performance.now() - start;
+		const spent = performance.now() - start;
+		profile[part] += spent;
+		if (part === 'grip') {
+			profile.grips++;
+			profile.gripMax = Math.max(profile.gripMax, spent);
+		}
 	}
 }

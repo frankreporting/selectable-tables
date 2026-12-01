@@ -7,6 +7,7 @@ import type { Cell } from '../editor/table-text';
 import { type Paint, readPaint } from '../editor/theme-paint';
 import { EMPTY_EVEN, EMPTY_ODD } from './empty-rows';
 import { SLIDE_VARIABLE, SLIDES_CLASS, TIMELINE_VARIABLE, usesBars } from './bar';
+import { MOVING_GRIP_CLASS } from './grips';
 import { Header, type HeadPlace } from './header';
 import { type LineMatch, paintMatches } from './matches';
 import { carryRange, frozenIn, pinsFit, railOf, stickyTops, stripWidth } from './pin-sums';
@@ -280,10 +281,14 @@ function filler(): HTMLTableCellElement {
 	return createEl('td', { cls: FILLER_CLASS });
 }
 
-/** A cell as drawn, for a copy: no open editor in it, and none of the marks the table draws on a cell. */
+/**
+ * A cell as drawn, for a copy: no open editor in it, none of the marks the table draws on a cell, and not the row's
+ * handle that follows the pointer, which goes in the copy itself when the pointer is over it.
+ */
 function cellCopy(cell: HTMLTableCellElement): HTMLTableCellElement {
 	const copy = cell.cloneNode(true) as HTMLTableCellElement;
 	copy.classList.remove(CELL_CLASS, LIFTED_CLASS, ...MATCH_CLASSES, ...RANGE_CLASSES);
+	for (const grip of Array.from(copy.getElementsByClassName(MOVING_GRIP_CLASS))) grip.remove();
 	for (const box of Array.from(copy.querySelectorAll('.table-cell-wrapper'))) {
 		if (box.querySelector('.cm-editor')) box.remove();
 		else box.classList.remove(OPEN_TEXT_CLASS);

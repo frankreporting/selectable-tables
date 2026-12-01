@@ -24,7 +24,7 @@ import { type PinHost, Pins, ROW_ATTRIBUTE } from './pins';
 import { showDown } from './pin-sums';
 import { cellPlace } from './cell-write';
 import { clickLinksAsContent, hoverLinksAsEditor } from './hover-links';
-import { ACTIVE_COLUMN_CLASS, ACTIVE_ROW_CLASS, addButtons, addGrips, BUTTONS, gripOf, GRIPS, tableControls } from './grips';
+import { ACTIVE_COLUMN_CLASS, ACTIVE_ROW_CLASS, addButtons, addGrips, BUTTONS, gripOf, GRIPS, MovingGrip, tableControls } from './grips';
 import type { DragTable } from './drag';
 import { columnExtents, type DragArea, type Extent } from './drag-sums';
 import { type Align, alignOf, cellsOf, columnAt, type LineChange, linesOf, markdownOf, rowSplices, type TableLines } from './shape';
@@ -612,6 +612,11 @@ export class Model implements Span, DrawnTable, DragTable {
 	/** The cells whose handles show on a phone or tablet, as marked. */
 	private handleEls: [HTMLTableCellElement | null, HTMLTableCellElement | null] = [null, null];
 	private focusShown = false;
+	/** A row's handle: in the row the pointer is over, on a computer, and in the selected or open cell's row on a phone or tablet. */
+	private readonly hoverGrip = new MovingGrip();
+	private readonly activeGrip = new MovingGrip();
+	/** The cell the pointer was last over, if any: a move inside it leaves the handle where it is. */
+	private hoverCell: Element | null = null;
 
 	/**
 	 * On a phone or tablet, Obsidian shows the handles only for the open cell's row and column, and the + buttons only
@@ -635,11 +640,51 @@ export class Model implements Span, DrawnTable, DragTable {
 		}
 		this.handleEls = [row, column];
 		const mobile = !!this.view?.dom.ownerDocument.body.hasClass('is-mobile');
+		// Its row's handle, which only a phone or tablet shows there: nothing pins on one, so the real row is on top.
+		this.activeGrip.place(mobile ? row : null);
 		const focus = open !== null || (mobile && !!this.cell);
 		if (focus === this.focusShown && !focus) return;
 		this.focusShown = focus;
 		for (const block of this.blocks) block?.dom.toggleClass('has-focus', focus);
 		this.pins.dressHead();
+	}
+
+	/**
+	 * The pointer moved over a block, or over the one header: a row's handle goes in the row drawn on top at the pointer's
+	 * height, at the table's first column, so it's there before the pointer reaches its place beside the row, from the
+	 * margin too, where the pointer crosses no cell; and with a frozen column or a pinned row, in that copy of the row. A
+	 * move inside the cell it was last over leaves it, and so does a scroll under a still pointer, since a change in the
+	 * page is what each frame of a fast scroll would pay for (BMT-152). A phone or tablet shows only the selected or open
+	 * cell's row's handle (`paintHandles`).
+	 */
+	private hoverRow(event: PointerEvent, dom: HTMLElement): void {
+		if (event.pointerType === 'touch' || event.buttons || this.dragging) return;
+		const target = event.target as Element;
+		if (target.closest(GRIPS)) return;
+		const cell = target.closest('td, th');
+		if (cell && cell === this.hoverCell && this.hoverGrip.shown()) return;
+		this.hoverCell = cell;
+		if (dom.ownerDocument.body.hasClass('is-mobile')) return;
+		timed('grip', () => this.hoverGrip.place(this.firstCellAt(dom, event.clientY)));
+	}
+
+	/**
+	 * The first cell of the row drawn on top at a height on the screen, found at the table's first column, or where the
+	 * block shows the table from, where it has moved sideways; null where no row of the table is, as below it.
+	 */
+	private firstCellAt(dom: HTMLElement, y: number): HTMLTableCellElement | null {
+		const table = this.blocks.find((block) => block?.dom === dom)?.table ?? dom.querySelector('table');
+		if (!table) return null;
+		const box = dom.getBoundingClientRect();
+		const edges = table.getBoundingClientRect();
+		const style = getComputedStyle(dom);
+		const x = this.rtl
+			? Math.min(edges.right, box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight)) - 2
+			: Math.max(edges.left, box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)) + 2;
+		const hit = dom.ownerDocument.elementFromPoint(x, y)?.closest('td, th');
+		if (!hit?.instanceOf(HTMLTableCellElement) || !this.owns(hit) || !this.cellOf(hit)) return null;
+		const tr = hit.parentElement;
+		return tr?.instanceOf(HTMLTableRowElement) ? (tr.cells[0] ?? null) : null;
 	}
 
 	/** The cell an element of the table's blocks is in, a pinned copy's being its real cell; null outside its cells. */
@@ -1486,6 +1531,12 @@ export class Model implements Span, DrawnTable, DragTable {
 			event.preventDefault();
 			if (tableControls()?.clickCell(this, event, cell, touched)) return;
 			this.open(this, cell, { x: event.clientX, y: event.clientY, visible: visibleAt(el as HTMLTableCellElement, event.clientX, event.clientY) });
+		});
+		// A row's handle comes into the row the pointer is over, and leaves with the pointer (BMT-152).
+		dom.addEventListener('pointermove', (event) => this.hoverRow(event, dom));
+		dom.addEventListener('pointerleave', () => {
+			this.hoverCell = null;
+			if (!this.dragging && this.hoverGrip.shown(dom)) this.hoverGrip.place(null);
 		});
 		// A picture that loads changes its row's height, and can widen its column, as in Obsidian's table, where the
 		// browser lays the table out again. A video does once it knows its size.

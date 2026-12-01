@@ -79,8 +79,10 @@ test('text wraps at spaces to the width it has', () => {
 
 test('columns take their longest line when it fits, and their widest word when nothing fits', () => {
 	assert.deepEqual(fitColumns([40, 50], [100, 120], metrics), [120, 140]);
-	// As narrow as its widest word, a column takes a 64th more, as the page lays a word out a hair wider than measured.
-	assert.deepEqual(fitColumns([300, 400], [900, 900], metrics), [320 + 1 / 64, 420 + 1 / 64]);
+	// As narrow as its widest word, a column takes a 128th more, as the page lays a word out a hair wider than measured,
+	// then up to the next 64th.
+	const up = (width: number) => Math.ceil(width * 64) / 64;
+	assert.deepEqual(fitColumns([300, 400], [900, 900], metrics), [up(320 + 1 / 128), up(420 + 1 / 128)]);
 	const shared = fitColumns([40, 40], [400, 800], metrics);
 	assert.ok(shared[0]! >= 60 && shared[1]! > shared[0]! && shared[0]! + shared[1]! <= 601);
 	assert.deepEqual(fitColumns([0], [0], metrics), [30]);
@@ -93,7 +95,7 @@ test('WebKit shares the room by how wide each column wants to be, in order, and 
 	assert.ok(Math.abs(a! - 239.6) < 0.05 && Math.abs(b! - 359.4) < 0.05, `${a} ${b}`);
 	// The second column can't be narrower than 220, so the first gives back what that takes beyond the room.
 	const [c, d] = fitColumns([30, 200], [300, 210], { ...webkit, available: 300 });
-	assert.ok(Math.abs(c! - 79) < 0.05 && d === 220 + 1 / 64, `${c} ${d}`);
+	assert.ok(Math.abs(c! - 79) < 0.05 && d === Math.ceil((220 + 1 / 128) * 64) / 64, `${c} ${d}`);
 });
 
 test("a row is as tall as its tallest cell's lines", () => {

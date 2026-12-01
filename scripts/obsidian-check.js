@@ -4427,6 +4427,44 @@
 						check('Own 92: a row\'s grip, a column\'s grip, the + below and the + at the side sit where Obsidian\'s own table has them, within 1 px', named.every((n) => within(placesOn[n].box, placesOff[n].box)), { on: placesOn, off: placesOff });
 						check('Own 92: each is hidden at rest and shows on hover, and a press there reaches it', named.every((n) => placesOn[n].resting === '0' && placesOn[n].hovered === '1' && placesOn[n].hit), placesOn);
 						check('Own 92: a row\'s handle is in the page only while the pointer is over its row, and shows when the pointer comes straight from the margin to beside a row', placesOn.away === 0 && placesOn.over?.count === 1 && placesOn.over.inBasil && placesOn.margin?.count === 1 && placesOn.margin.opacity === '1' && placesOn.left === 0, { away: placesOn.away, over: placesOn.over, margin: placesOn.margin, left: placesOn.left });
+						// BMT-152: deep in a long frozen table, where the box around its blocks holds the space beside the rows, a row's
+						// handle shows too when the pointer comes straight from the margin, crossing no cell (Brian's hand check, 12/1).
+						const longMargin = {};
+						{
+							preview.use(true);
+							await sleep(400);
+							view = await open('Frozen table 2000 by 12');
+							await sleep(800);
+							await leaveAll(view);
+							const big = models(view)[0];
+							const first = view.state.doc.lineAt(big.from).number;
+							view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(first + 2 + 300).from, { y: 'center' }) });
+							await sleep(600);
+							await frames(4);
+							await hoverAt({ x: 5, y: 5 });
+							const pane = view.scrollDOM.getBoundingClientRect();
+							let row = -1;
+							for (let r = 280; r <= 320 && row < 0; r++) {
+								const c = big.cellElement({ row: r, column: 0 })?.getBoundingClientRect();
+								if (c && Math.abs(c.top + c.height / 2 - (pane.top + pane.height / 2)) < 60) row = r;
+							}
+							const cell = row > 0 ? big.cellElement({ row, column: 0 }).getBoundingClientRect() : null;
+							const box = big.boxes.find((b) => b.isConnected)?.parentElement;
+							longMargin.row = row;
+							if (cell && box) {
+								const size = parseFloat(getComputedStyle(box).getPropertyValue('--table-drag-handle-size')) || 16;
+								const at = { x: cell.left - size / 2, y: cell.top + cell.height / 2 };
+								await hoverAt(at);
+								const grip = Array.from(document.querySelectorAll('.selectable-tables-moving-grip')).find((g) => g.isConnected);
+								longMargin.gripRow = grip ? big.cellAt(grip)?.row : null;
+								longMargin.opacity = grip ? getComputedStyle(grip).opacity : null;
+								longMargin.hit = !!grip && document.elementFromPoint(Math.round(at.x), Math.round(at.y))?.closest('.table-row-drag-handle') === grip;
+							}
+							await hoverAt({ x: 5, y: 5 });
+						}
+						check('Own 92: deep in a long frozen table, a row\'s handle shows when the pointer comes straight from the margin to beside the row', longMargin.row > 0 && longMargin.gripRow === longMargin.row && longMargin.opacity === '1' && longMargin.hit, longMargin);
+						view = await open('Two report tables');
+						await sleep(300);
 						check('Own 92: the + buttons say what they do, as Obsidian\'s do', placesOn.below.tip === placesOff.below.tip && placesOn.side.tip === placesOff.side.tip && !!placesOn.below.tip, { on: [placesOn.below.tip, placesOn.side.tip], off: [placesOff.below.tip, placesOff.side.tip] });
 
 						// Own 93: dragging Cactus above Fern, then Room past Notes, against the same drags with the switch off.

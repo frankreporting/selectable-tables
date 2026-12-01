@@ -668,6 +668,37 @@ export class Model implements Span, DrawnTable, DragTable {
 		timed('grip', () => this.hoverGrip.place(this.firstCellAt(dom, event.clientY)));
 	}
 
+	/** The pointer left a block, the box around the blocks, or the one header: the row's handle goes, if it's in there. */
+	private leaveRows(dom: HTMLElement | null): void {
+		this.hoverCell = null;
+		if (dom && !this.dragging && this.hoverGrip.shown(dom)) this.hoverGrip.place(null);
+	}
+
+	private readonly onBoxMove = (event: PointerEvent) => {
+		if (this.sideBox) this.hoverRow(event, this.sideBox);
+	};
+
+	private readonly onBoxLeave = () => {
+		this.leaveRows(this.sideBox);
+	};
+
+	/** Puts the box around the blocks in `sideBox`, hearing its scroll and the pointer over it, or none with null. */
+	private bindBox(box: HTMLElement | null): void {
+		const was = this.sideBox;
+		if (was === box) return;
+		if (was) {
+			was.removeEventListener('scroll', this.onSideways);
+			was.removeEventListener('pointermove', this.onBoxMove);
+			was.removeEventListener('pointerleave', this.onBoxLeave);
+		}
+		this.sideBox = box;
+		if (box) {
+			box.addEventListener('scroll', this.onSideways, { passive: true });
+			box.addEventListener('pointermove', this.onBoxMove);
+			box.addEventListener('pointerleave', this.onBoxLeave);
+		}
+	}
+
 	/**
 	 * The first cell of the row drawn on top at a height on the screen, found at the table's first column, or where the
 	 * block shows the table from, where it has moved sideways; null where no row of the table is, as below it.
@@ -1109,8 +1140,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.component.unload();
 		this.bar?.destroy();
 		this.bar = null;
-		this.sideBox?.removeEventListener('scroll', this.onSideways);
-		this.sideBox = null;
+		this.bindBox(null);
 		this.view = null;
 	}
 
@@ -1532,11 +1562,14 @@ export class Model implements Span, DrawnTable, DragTable {
 			if (tableControls()?.clickCell(this, event, cell, touched)) return;
 			this.open(this, cell, { x: event.clientX, y: event.clientY, visible: visibleAt(el as HTMLTableCellElement, event.clientX, event.clientY) });
 		});
-		// A row's handle comes into the row the pointer is over, and leaves with the pointer (BMT-152).
-		dom.addEventListener('pointermove', (event) => this.hoverRow(event, dom));
+		// A row's handle comes into the row the pointer is over, and leaves with the pointer (BMT-152). In a table of more
+		// blocks the box around them hears these instead, since the space beside the rows is its padding (`placeBox`).
+		const boxed = () => !header && !!this.sideBox?.contains(dom);
+		dom.addEventListener('pointermove', (event) => {
+			if (!boxed()) this.hoverRow(event, dom);
+		});
 		dom.addEventListener('pointerleave', () => {
-			this.hoverCell = null;
-			if (!this.dragging && this.hoverGrip.shown(dom)) this.hoverGrip.place(null);
+			if (!boxed()) this.leaveRows(dom);
 		});
 		// A picture that loads changes its row's height, and can widen its column, as in Obsidian's table, where the
 		// browser lays the table out again. A video does once it knows its size.
@@ -2334,19 +2367,14 @@ export class Model implements Span, DrawnTable, DragTable {
 	placeBox(added: HTMLElement | null): void {
 		if (this.blockCount < 2) {
 			// A table back to one block has no box, and starts again at its left edge if it grows past 100 rows.
-			this.sideBox?.removeEventListener('scroll', this.onSideways);
-			this.sideBox = null;
+			this.bindBox(null);
 			this.scrollX = 0;
 			return;
 		}
 		const box = added ?? this.blocks.find((block) => block?.dom.isConnected)?.dom.parentElement ?? null;
 		if (!box?.hasClass(BOX_CLASS)) return;
 		if (!added && box === this.sideBox) return;
-		if (box !== this.sideBox) {
-			this.sideBox?.removeEventListener('scroll', this.onSideways);
-			this.sideBox = box;
-			box.addEventListener('scroll', this.onSideways, { passive: true });
-		}
+		this.bindBox(box);
 		if (Math.abs(box.scrollLeft - this.scrollX) > 0.5) box.scrollLeft = this.scrollX;
 	}
 

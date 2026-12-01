@@ -6,10 +6,15 @@ import { domOf } from './dom';
 
 /**
  * Obsidian's drag handles and + buttons, on the plugin's own table, as its table widget makes them (read from 1.15.1's
- * `render` and `createDragHandle`): a handle for dragging a row in each row's first cell, one for dragging a column in
+ * `render` and `createDragHandle`): a handle for dragging a row in a row's first cell, one for dragging a column in
  * each header cell, and in the table's box, a + below the table that adds a row and one at its side that adds a
  * column. They carry Obsidian's classes, so its look and a theme's land on them, and they show by CSS alone, on hover
  * on a computer, and for the selected or open cell's row and column on a phone or tablet.
+ *
+ * Obsidian's table puts a row's handle in every row. The plugin's puts one only in the row the pointer is over, and on
+ * a phone or tablet in the selected or open cell's row (`MovingGrip`), since Obsidian's rules on the app's outer
+ * containers restyle every icon in the page on any change there: a fast scroll restyled an icon in every drawn row each
+ * frame (BMT-152). The header's column handles stay in its cells.
  */
 
 export const ROW_GRIP_CLASS = 'table-row-drag-handle';
@@ -23,7 +28,13 @@ export const BUTTONS = `.${ROW_BUTTON_CLASS}, .${COLUMN_BUTTON_CLASS}`;
 export const ACTIVE_ROW_CLASS = 'mod-active-row-handle';
 export const ACTIVE_COLUMN_CLASS = 'mod-active-col-handle';
 
-/** A handle of each kind, made once per window and copied into each row drawn: a row is drawn often, an icon made rarely. */
+/** On a row's handle that moves from row to row (`MovingGrip`), so a copy of its row's cells leaves it out (pins.ts). */
+export const MOVING_GRIP_CLASS = 'selectable-tables-moving-grip';
+
+/** For the theme survey's pictures, which compare every handle with Obsidian's: a row's handle in every row drawn, as before. */
+export const gripDebug = { everyRow: false };
+
+/** A handle of each kind, made once per window and copied where it goes: a row is drawn often, an icon made rarely. */
 const templates = new WeakMap<Document, { row: HTMLElement; column: HTMLElement }>();
 
 function templatesFor(doc: Document): { row: HTMLElement; column: HTMLElement } {
@@ -41,12 +52,42 @@ function templatesFor(doc: Document): { row: HTMLElement; column: HTMLElement } 
 	return made;
 }
 
-/** Puts the handles in a drawn row: a column's in each header cell, then a row's in the first cell, as Obsidian orders them. */
+/** Puts the handles in a drawn row: a column's in each header cell. A row's comes with the pointer (`MovingGrip`). */
 export function addGrips(tr: HTMLTableRowElement, header: boolean): void {
 	const { row, column } = templatesFor(tr.ownerDocument);
 	const cells = Array.from(tr.cells);
 	if (header) for (const cell of cells) cell.appendChild(column.cloneNode(true));
-	cells[0]?.appendChild(row.cloneNode(true));
+	if (gripDebug.everyRow) cells[0]?.appendChild(row.cloneNode(true));
+}
+
+/**
+ * A table's handle for dragging a row, put in the first cell of the row it's for, and moved to another as that changes:
+ * one element, made the first time it's needed. A cell with a row's handle of its own, as the theme survey draws every
+ * row, gets none.
+ */
+export class MovingGrip {
+	private el: HTMLElement | null = null;
+
+	/** Puts the handle in `cell`, the first cell of a row, or takes it out of the page with null. */
+	place(cell: HTMLTableCellElement | null): void {
+		let el = this.el;
+		if (!el) {
+			if (!cell) return;
+			el = this.el = templatesFor(cell.ownerDocument).row.cloneNode(true) as HTMLElement;
+			el.addClass(MOVING_GRIP_CLASS);
+		}
+		if (!cell || (el.parentElement !== cell && cell.querySelector(`:scope > .${ROW_GRIP_CLASS}`))) {
+			if (el.parentElement) el.remove();
+			return;
+		}
+		if (el.parentElement !== cell) cell.appendChild(el);
+	}
+
+	/** Whether the handle is in the page now, and in `within` if that's given. */
+	shown(within?: Element): boolean {
+		const el = this.el;
+		return !!el?.isConnected && (!within || within.contains(el));
+	}
 }
 
 /** The kind of handle an element is in, if it's in one. */

@@ -219,6 +219,17 @@
 			const frames = async (n = 2) => {
 				for (let i = 0; i < n; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
 			};
+			// A row's handle is in the page only while the pointer is over its row (BMT-152): a check that presses one moves the
+			// pointer onto the row's first cell first, then finds the handle the plugin put there, in the cell or in its copy on
+			// top, a frozen column's or a pinned row's.
+			const rowGripOf = async (model, row) => {
+				const cell = model.cellElement({ row, column: 0 });
+				if (!cell) return null;
+				const r = cell.getBoundingClientRect();
+				await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2) });
+				await frames(2);
+				return Array.from(document.querySelectorAll('.selectable-tables-moving-grip')).find((grip) => grip.isConnected && model.cellAt(grip)?.row === row) ?? null;
+			};
 			const crashed = (view) => view.plugins.filter((plugin) => !plugin.spec).length;
 			const spansOf = (list) => (list ?? []).map(({ from, to }) => `${from}-${to}`).join(' ');
 			const models = (view) => preview.models(view);
@@ -4377,7 +4388,9 @@
 								return [r.left - table.left, r.top - table.top, r.width, r.height].map((v) => Math.round(v * 10) / 10);
 							};
 							const out = {};
-							for (const [name, el] of [['basil', gripOf(view, on, null, 'row', 2)], ['room', gripOf(view, on, null, 'column', 1)], ['below', widget.querySelector('.table-row-btn')], ['side', widget.querySelector('.table-col-btn')]]) {
+							// A row's handle comes in with the pointer over its row (BMT-152): over Basil's first cell, not yet on the handle.
+							const basilGrip = on ? await rowGripOf(tableAt(view, null), 2) : gripOf(view, false, null, 'row', 2);
+							for (const [name, el] of [['basil', basilGrip], ['room', gripOf(view, on, null, 'column', 1)], ['below', widget.querySelector('.table-row-btn')], ['side', widget.querySelector('.table-col-btn')]]) {
 								out[name] = { box: rel(el), resting: el && getComputedStyle(el).opacity };
 								if (el) await hoverAt(centre(el));
 								await sleep(200);
@@ -4386,6 +4399,25 @@
 								out[name].tip = el?.getAttribute('aria-label') ?? null;
 							}
 							await hoverAt({ x: 5, y: 5 });
+							if (on) {
+								// BMT-152: with the pointer away, no row has a handle; over Basil's row, that row alone; and with the pointer
+								// brought straight from the margin to the space beside the next row, crossing no cell, that row's shows.
+								const count = () => widget.querySelectorAll('.table-row-drag-handle').length;
+								out.away = count();
+								const basil = cellOf(view, true, null, 2, 0);
+								const b = basil.getBoundingClientRect();
+								await hoverAt({ x: b.left + 20, y: b.top + b.height / 2 });
+								out.over = { count: count(), inBasil: !!basil.querySelector(':scope > .table-row-drag-handle') };
+								await hoverAt({ x: 5, y: 5 });
+								const next = cellOf(view, true, null, 3, 0);
+								const n = next.getBoundingClientRect();
+								const size = parseFloat(getComputedStyle(widget).getPropertyValue('--table-drag-handle-size')) || 16;
+								await hoverAt({ x: n.left - size / 2, y: n.top + n.height / 2 });
+								const grip = next.querySelector(':scope > .table-row-drag-handle');
+								out.margin = { count: count(), opacity: grip && getComputedStyle(grip).opacity };
+								await hoverAt({ x: 5, y: 5 });
+								out.left = count();
+							}
 							return out;
 						};
 						const placesOff = await placesFor(false);
@@ -4394,6 +4426,45 @@
 						const named = ['basil', 'room', 'below', 'side'];
 						check('Own 92: a row\'s grip, a column\'s grip, the + below and the + at the side sit where Obsidian\'s own table has them, within 1 px', named.every((n) => within(placesOn[n].box, placesOff[n].box)), { on: placesOn, off: placesOff });
 						check('Own 92: each is hidden at rest and shows on hover, and a press there reaches it', named.every((n) => placesOn[n].resting === '0' && placesOn[n].hovered === '1' && placesOn[n].hit), placesOn);
+						check('Own 92: a row\'s handle is in the page only while the pointer is over its row, and shows when the pointer comes straight from the margin to beside a row', placesOn.away === 0 && placesOn.over?.count === 1 && placesOn.over.inBasil && placesOn.margin?.count === 1 && placesOn.margin.opacity === '1' && placesOn.left === 0, { away: placesOn.away, over: placesOn.over, margin: placesOn.margin, left: placesOn.left });
+						// BMT-152: deep in a long frozen table, where the box around its blocks holds the space beside the rows, a row's
+						// handle shows too when the pointer comes straight from the margin, crossing no cell (Brian's hand check, 12/1).
+						const longMargin = {};
+						{
+							preview.use(true);
+							await sleep(400);
+							view = await open('Frozen table 2000 by 12');
+							await sleep(800);
+							await leaveAll(view);
+							const big = models(view)[0];
+							const first = view.state.doc.lineAt(big.from).number;
+							view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(first + 2 + 300).from, { y: 'center' }) });
+							await sleep(600);
+							await frames(4);
+							await hoverAt({ x: 5, y: 5 });
+							const pane = view.scrollDOM.getBoundingClientRect();
+							let row = -1;
+							for (let r = 280; r <= 320 && row < 0; r++) {
+								const c = big.cellElement({ row: r, column: 0 })?.getBoundingClientRect();
+								if (c && Math.abs(c.top + c.height / 2 - (pane.top + pane.height / 2)) < 60) row = r;
+							}
+							const cell = row > 0 ? big.cellElement({ row, column: 0 }).getBoundingClientRect() : null;
+							const box = big.boxes.find((b) => b.isConnected)?.parentElement;
+							longMargin.row = row;
+							if (cell && box) {
+								const size = parseFloat(getComputedStyle(box).getPropertyValue('--table-drag-handle-size')) || 16;
+								const at = { x: cell.left - size / 2, y: cell.top + cell.height / 2 };
+								await hoverAt(at);
+								const grip = Array.from(document.querySelectorAll('.selectable-tables-moving-grip')).find((g) => g.isConnected);
+								longMargin.gripRow = grip ? big.cellAt(grip)?.row : null;
+								longMargin.opacity = grip ? getComputedStyle(grip).opacity : null;
+								longMargin.hit = !!grip && document.elementFromPoint(Math.round(at.x), Math.round(at.y))?.closest('.table-row-drag-handle') === grip;
+							}
+							await hoverAt({ x: 5, y: 5 });
+						}
+						check('Own 92: deep in a long frozen table, a row\'s handle shows when the pointer comes straight from the margin to beside the row', longMargin.row > 0 && longMargin.gripRow === longMargin.row && longMargin.opacity === '1' && longMargin.hit, longMargin);
+						view = await open('Two report tables');
+						await sleep(300);
 						check('Own 92: the + buttons say what they do, as Obsidian\'s do', placesOn.below.tip === placesOff.below.tip && placesOn.side.tip === placesOff.side.tip && !!placesOn.below.tip, { on: [placesOn.below.tip, placesOn.side.tip], off: [placesOff.below.tip, placesOff.side.tip] });
 
 						// Own 93: dragging Cactus above Fern, then Room past Notes, against the same drags with the switch off.
@@ -4405,7 +4476,7 @@
 							await leaveAll(view);
 							const text = view.state.doc.toString();
 							const out = {};
-							const cactus = gripOf(view, on, null, 'row', 3);
+							const cactus = on ? await rowGripOf(tableAt(view, null), 3) : gripOf(view, false, null, 'row', 3);
 							const from = centre(cactus);
 							await press(from);
 							const fern = cellOf(view, on, null, 1, 0).getBoundingClientRect();
@@ -4461,7 +4532,7 @@
 							await leaveAll(view);
 							const out = {};
 							for (const [kind, index] of [['row', 2], ['column', 1]]) {
-								const p = centre(gripOf(view, on, null, kind, index));
+								const p = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index) : gripOf(view, on, null, kind, index));
 								await press(p, 'right');
 								await release(p, 'right');
 								await sleep(200);
@@ -4469,7 +4540,7 @@
 								await closeMenus();
 								await leaveAll(view);
 								if (!on) continue;
-								const q = centre(gripOf(view, on, null, kind, index));
+								const q = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index) : gripOf(view, on, null, kind, index));
 								await press(q);
 								await release(q);
 								await sleep(200);
@@ -4554,7 +4625,7 @@
 						// drag is left.
 						{
 							const text = view.state.doc.toString();
-							const grip = gripOf(view, true, null, 'row', 3);
+							const grip = await rowGripOf(tableAt(view, null), 3);
 							const from = centre(grip);
 							await press(from);
 							const fern = cellOf(view, true, null, 1, 0).getBoundingClientRect();
@@ -4628,7 +4699,7 @@
 						const tidyText = view.state.doc.toString();
 						const linesBefore = bigLines();
 						const pane = view.scrollDOM.getBoundingClientRect();
-						const rowGrip = gripOf(view, true, null, 'row', 3);
+						const rowGrip = await rowGripOf(models(view)[0], 3);
 						const rowFrom = centre(rowGrip);
 						preview.profile.on = true;
 						preview.profile.drag = 0;
@@ -4739,7 +4810,7 @@
 							const hit = document.elementFromPoint(pane.left + 100, pane.top + 260)?.closest('tr');
 							const rowIndex = hit ? (on ? tableAt(view, 'Plants').cellAt(hit.cells[0])?.row : hit.rowIndex) : null;
 							out.row = rowIndex;
-							const rowGripEl = rowIndex ? gripOf(view, on, 'Plants', 'row', rowIndex) : null;
+							const rowGripEl = rowIndex ? (on ? await rowGripOf(tableAt(view, 'Plants'), rowIndex) : gripOf(view, false, 'Plants', 'row', rowIndex)) : null;
 							if (rowGripEl) {
 								const from = centre(rowGripEl);
 								const above = cellOf(view, on, 'Plants', rowIndex - 1, 0).getBoundingClientRect();
@@ -5956,7 +6027,7 @@
 						await release(leaveDry);
 						alone.plus = noRange();
 						await leaveAll(view);
-						const grip = model.cellElement({ row: 3, column: 0 }).querySelector('.table-row-drag-handle');
+						const grip = await rowGripOf(model, 3);
 						const gripAt = await centreOf(grip);
 						await press(gripAt);
 						await glide(gripAt, { x: gripAt.x, y: basil.y }, {}, 4);
@@ -8144,7 +8215,7 @@
 						const first = () => models(view)[0];
 						const gripOf = (kind, index) => (kind === 'row' ? first().cellElement({ row: index, column: 0 }) : first().cellElement({ row: 0, column: index }))?.querySelector(`:scope > .table-${kind === 'row' ? 'row' : 'col'}-drag-handle`) ?? null;
 						const grips = {};
-						let at = centre(gripOf('row', 2));
+						let at = centre(await rowGripOf(first(), 2));
 						await click(at);
 						grips.basil = { at: where(view), menus: menusShown().length };
 						await key('Backspace');
@@ -8159,7 +8230,7 @@
 						await key('Escape');
 						grips.room.escaped = where(view);
 						await leave(view);
-						const cactus = centre(gripOf('row', 3));
+						const cactus = centre(await rowGripOf(first(), 3));
 						await press(cactus);
 						grips.cactus = { pressed: where(view) };
 						const fern = first().cellElement({ row: 1, column: 0 }).getBoundingClientRect();
@@ -8196,7 +8267,7 @@
 						await toTop();
 						const bigGrip = (kind, index) => (kind === 'row' ? big().cellElement({ row: index, column: 0 }) : big().cellElement({ row: 0, column: index }))?.querySelector(`:scope > .table-${kind === 'row' ? 'row' : 'col'}-drag-handle`) ?? null;
 						const far = {};
-						await click(centre(bigGrip('row', 3)));
+						await click(centre(await rowGripOf(big(), 3)));
 						far.at = where(view);
 						// Row 3's line: the header, the delimiter, then rows 1, 2 and 3.
 						const rowLine = view.state.doc.lineAt(big().from).number + 4;
@@ -8220,7 +8291,7 @@
 						await leave(view);
 						for (const [kind, index] of [['row', 5], ['column', 2]]) {
 							await toTop();
-							const grip = bigGrip(kind, index);
+							const grip = kind === 'row' ? await rowGripOf(big(), index) : bigGrip(kind, index);
 							if (!grip) continue;
 							await rightClick(centre(grip));
 							far[`${kind} menu`] = shapeOf(menusShown()[0]).length;

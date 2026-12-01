@@ -4438,7 +4438,7 @@
 							await leaveAll(view);
 							const text = view.state.doc.toString();
 							const out = {};
-							const cactus = gripOf(view, on, null, 'row', 3);
+							const cactus = on ? await rowGripOf(tableAt(view, null), 3) : gripOf(view, false, null, 'row', 3);
 							const from = centre(cactus);
 							await press(from);
 							const fern = cellOf(view, on, null, 1, 0).getBoundingClientRect();
@@ -4494,7 +4494,7 @@
 							await leaveAll(view);
 							const out = {};
 							for (const [kind, index] of [['row', 2], ['column', 1]]) {
-								const p = centre(gripOf(view, on, null, kind, index));
+								const p = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index) : gripOf(view, on, null, kind, index));
 								await press(p, 'right');
 								await release(p, 'right');
 								await sleep(200);
@@ -4502,7 +4502,7 @@
 								await closeMenus();
 								await leaveAll(view);
 								if (!on) continue;
-								const q = centre(gripOf(view, on, null, kind, index));
+								const q = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index) : gripOf(view, on, null, kind, index));
 								await press(q);
 								await release(q);
 								await sleep(200);
@@ -4587,7 +4587,7 @@
 						// drag is left.
 						{
 							const text = view.state.doc.toString();
-							const grip = gripOf(view, true, null, 'row', 3);
+							const grip = await rowGripOf(tableAt(view, null), 3);
 							const from = centre(grip);
 							await press(from);
 							const fern = cellOf(view, true, null, 1, 0).getBoundingClientRect();

@@ -199,7 +199,10 @@ export function sideOf(column: number, columns: number, metrics: Metrics): numbe
  */
 export function fitColumns(mins: readonly number[], maxs: readonly number[], metrics: Metrics): number[] {
 	const count = mins.length;
-	const least = mins.map((min, c) => Math.max(metrics.minColumn, min + sideOf(c, count, metrics)));
+	// A word the page lays out can still be up to about a hundredth of a pixel wider than measured (`measure` in
+	// metrics.ts): a column as narrow as its widest word takes a 64th more, so the word fits it in an open cell's editor
+	// too, which wraps a word too wide for its column (BMT-174).
+	const least = mins.map((min, c) => Math.max(metrics.minColumn, (min > 0 ? min + 1 / 64 : 0) + sideOf(c, count, metrics)));
 	const most = maxs.map((max, c) => Math.max(least[c]!, max + sideOf(c, count, metrics)));
 	const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 	const sumLeast = sum(least);

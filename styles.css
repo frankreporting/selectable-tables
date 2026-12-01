@@ -172,6 +172,12 @@ body {
 	pointer-events: none;
 }
 
+/* A line of text in a probe's cell, for how wide the page lays out its font (metrics.ts), off to the side, on one line. */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-probe .selectable-tables-sample {
+	position: absolute;
+	white-space: pre;
+}
+
 /*
  * A copy of a cell holding a picture or a player, alone in the probe: squeezed for its narrowest, spread for its
  * widest. Its table takes only the room its cell asks for, whatever width a theme gives tables (Baseline's 100%).
@@ -634,11 +640,13 @@ body {
 }
 
 /*
- * The one header lies over the note's text, so a row hidden in its copy has to show the open row carried down under it.
- * Only the copy's rows and cells paint, which are solid themselves: a theme's color on a table or its body, as Baseline
- * has, lay over the open row and left it blank.
+ * A row hidden in a copy has to show the open cell under it: the one header's copy lies over the note's text and the
+ * open row carried down under it, and the frozen columns' strip over an open cell in a frozen column. Only a copy's
+ * rows and cells paint, which are solid themselves: a theme's color on a table or its body, as Baseline has, lay over
+ * the open cell and left it blank.
  */
-.markdown-source-view.mod-cm6.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-one.selectable-tables-one .selectable-tables-copy :is(table, thead, tbody) {
+.markdown-source-view.mod-cm6.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-one.selectable-tables-one .selectable-tables-copy :is(table, thead, tbody),
+.markdown-source-view.mod-cm6.mod-cm6 .cm-table-widget.selectable-tables-own .selectable-tables-strip :is(table, thead, tbody) {
 	background: none;
 }
 

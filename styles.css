@@ -1019,3 +1019,12 @@ body {
 .markdown-source-view.mod-cm6 .cm-editor.selectable-tables-click-selects .cm-table-widget.selectable-tables-own :is(td, th) .cm-editor {
 	cursor: text;
 }
+
+/*
+ * The line a screen reader reads out as the keys move the selected cell, kept off screen as CodeMirror keeps its own
+ * announcements.
+ */
+.cm-editor > .selectable-tables-announce {
+	position: fixed;
+	top: -10000px;
+}

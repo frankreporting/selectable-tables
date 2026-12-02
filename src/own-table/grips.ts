@@ -43,6 +43,9 @@ function templatesFor(doc: Document): { row: HTMLElement; column: HTMLElement } 
 	const grip = (cls: string, icon: string) => {
 		const el = domOf(doc).createDiv({ cls });
 		setIcon(el, icon);
+		// A screen reader skips it, as it did read the icon as an image with nothing to say which row it was (BMT-178): a
+		// handle takes no keys, and its row's and column's actions are in a cell's menu and the commands.
+		el.setAttribute('aria-hidden', 'true');
 		// Obsidian's swipes on a phone, which open the sidebars, leave a handle's drag alone.
 		el.dataset.ignoreSwipe = 'true';
 		return el;
@@ -105,6 +108,8 @@ export function addButtons(wrapper: HTMLElement, add: (what: 'row' | 'column') =
 		const el = wrapper.createDiv(cls);
 		setIcon(el, 'lucide-plus');
 		setTooltip(el, tooltip);
+		// A screen reader skips it, as it does the handles: adding a row or column is a command too.
+		el.setAttribute('aria-hidden', 'true');
 		// The keys stay where they are on a press, as on Obsidian's buttons.
 		el.addEventListener('mousedown', (event) => event.preventDefault());
 		el.addEventListener('click', (event) => {

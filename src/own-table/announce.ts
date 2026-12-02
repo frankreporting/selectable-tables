@@ -1,0 +1,103 @@
+import type { EditorView } from '@codemirror/view';
+import type { Cell } from '../editor/table-text';
+
+/**
+ * A hidden line of text a screen reader reads out as the plugin's keys move the selected cell (BMT-178): its row, its
+ * column's name and its text. A long table draws only the rows near the pane, so a screen reader's own table keys stop
+ * at the last row drawn, and nothing tells the page where they are; the plugin's keys draw the rows they reach, and
+ * this says where they are. One line per editor, so a second pane never speaks the first one's cell. It sits in the
+ * editor's element, outside the content CodeMirror watches for edits, off screen as CodeMirror's own announcements are.
+ * Obsidian has no way to tell a screen reader is on, so it's there for everyone: one line of text changes per move.
+ */
+
+export const ANNOUNCE_CLASS = 'selectable-tables-announce';
+
+/** What a screen reader hears for a cell. Rows count as `aria-rowindex` does, the header being row 1 of the table's rows. */
+export function cellMessage({ row, column }: Cell, rows: number, header: string, text: string): string {
+	const where = `Row ${row + 1} of ${rows}`;
+	if (row === 0) return `${where}, header, Column ${column + 1}: ${text || 'blank'}`;
+	return `${where}, Column ${column + 1}${header ? ` ${header}` : ''}: ${text || 'blank'}`;
+}
+
+/** Escaped punctuation stands in as a character of its own while the marks around it are taken out. */
+const ESCAPED = 0xe000;
+const escaped = /[-]/g;
+
+/**
+ * A cell's Markdown as a screen reader should hear it, close to the text it draws: links as their text, and formatting,
+ * comments and tags of HTML left out. Code keeps its text as typed.
+ */
+export function spokenText(markdown: string): string {
+	let said = '';
+	let last = 0;
+	for (const match of markdown.matchAll(/(`+)([^`]+?)\1(?!`)/g)) {
+		said += plainText(markdown.slice(last, match.index)) + (match[2] ?? '');
+		last = match.index + match[0].length;
+	}
+	said += plainText(markdown.slice(last));
+	return said.replace(/\s+/g, ' ').trim();
+}
+
+function plainText(text: string): string {
+	let plain = text
+		.replace(/\\([!-/:-@[-`{-~])/g, (_, mark: string) => String.fromCharCode(ESCAPED + mark.charCodeAt(0)))
+		// A comment draws as nothing, a freeze mark among them.
+		.replace(/%%[\s\S]*?(%%|$)/g, '')
+		.replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, target: string, alias?: string) => alias?.trim() || target.replace(/#\^?/g, ' > ').replace(/^ > /, ''))
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+		.replace(/<\/?[a-z][^>]*>/gi, ' ');
+	for (let before = ''; before !== plain; ) {
+		before = plain;
+		plain = plain.replace(/(\*\*|__|~~|==)(?=\S)(.*?\S)\1/g, '$2');
+	}
+	plain = plain.replace(/\*(?=\S)([^*]*?\S)\*/g, '$1').replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_]*?\S)_(?![\p{L}\p{N}_])/gu, '$1$2');
+	return plain.replace(escaped, (mark) => String.fromCharCode(mark.charCodeAt(0) - ESCAPED));
+}
+
+interface Line {
+	el: HTMLElement;
+	/** The table that spoke last, and what about: a cell, the table's rows, or null once that cell is let go. */
+	owner: object | null;
+	key: string | null;
+}
+
+const lines = new WeakMap<EditorView, Line>();
+
+function lineFor(view: EditorView): Line {
+	let line = lines.get(view);
+	if (line?.el.isConnected) return line;
+	const el = view.dom.ownerDocument.createElement('div');
+	el.className = ANNOUNCE_CLASS;
+	el.setAttribute('aria-live', 'polite');
+	el.setAttribute('aria-atomic', 'true');
+	view.dom.appendChild(el);
+	line = { el, owner: null, key: null };
+	lines.set(view, line);
+	return line;
+}
+
+/**
+ * Says a table's selected cell, unless it said that cell last: `key` names it, and `message` is read only when it's
+ * new. The same cell selected again after it was let go speaks again, though its text is the same.
+ */
+export function announce(view: EditorView, owner: object, key: string, message: () => string): void {
+	const line = lineFor(view);
+	if (line.owner === owner && line.key === key) return;
+	line.owner = owner;
+	line.key = key;
+	const text = message();
+	// The same words again are a change all the same, so a screen reader reads them out.
+	line.el.textContent = line.el.textContent === text ? `${text}\u00a0` : text;
+}
+
+/** The table's cell is let go, or became a range: the next cell it selects speaks, whichever it is. */
+export function letGo(view: EditorView, owner: object): void {
+	const line = lines.get(view);
+	if (line?.owner === owner) line.key = null;
+}
+
+/** Takes the editor's line out of the page, as the plugin's table leaves it. */
+export function removeAnnouncer(view: EditorView): void {
+	lines.get(view)?.el.remove();
+	lines.delete(view);
+}

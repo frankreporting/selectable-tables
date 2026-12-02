@@ -29,12 +29,6 @@ test('a cell\'s Markdown is said as the text it draws', () => {
 		['**bold** and *italic* and _also_', 'bold and italic and also'],
 		['__strong__ ~~gone~~ ==marked==', 'strong gone marked'],
 		['***both***', 'both'],
-		['[[Meadow note]]', 'Meadow note'],
-		['[[Meadow note|the meadow]]', 'the meadow'],
-		['[[Meadow note#Thistles]]', 'Meadow note > Thistles'],
-		['![[canvas.png]]', 'canvas.png'],
-		['[a link](https://example.com/x)', 'a link'],
-		['![a picture](picture.png)', 'a picture'],
 		['<span class="x">styled</span> text', 'styled text'],
 		['before %%a comment%% after', 'before after'],
 		['Name %%freeze 1 0%%', 'Name'],
@@ -43,9 +37,34 @@ test('a cell\'s Markdown is said as the text it draws', () => {
 		['snake_case_word', 'snake_case_word'],
 		['2 * 3 * 4', '2 * 3 * 4'],
 		['a < b > c', 'a < b > c'],
-		['#tag', '#tag'],
+		['1,000 and 2,000', '1,000 and 2,000'],
 		['  spaced \n out  ', 'spaced out'],
 		['', ''],
+	];
+	for (const [markdown, said] of cases) assert.equal(spokenText(markdown), said, markdown);
+});
+
+test('links, tags and web addresses are said as links, and pictures as pictures, as Obsidian\'s own table gives them', () => {
+	const cases: [string, string][] = [
+		['[[Meadow note]]', 'link Meadow note'],
+		['[[Meadow note|the meadow]]', 'link the meadow'],
+		['[[Meadow note#Thistles]]', 'link Meadow note > Thistles'],
+		['[a link](https://example.com/x)', 'link a link'],
+		['see [[Meadow note]] today', 'see link Meadow note, today'],
+		['[[Meadow note]] and [[Thistle note]]', 'link Meadow note, and link Thistle note'],
+		['[[Meadow note]] [[Thistle note]]', 'link Meadow note, link Thistle note'],
+		['see [[Meadow note]].', 'see link Meadow note.'],
+		['#seed/late', 'link #seed/late'],
+		['issue #12 is open', 'issue #12 is open'],
+		['see https://example.com/a now', 'see link https://example.com/a, now'],
+		['![[canvas.png]]', 'image canvas.png'],
+		['![[folder/canvas.png|60]]', 'image canvas.png'],
+		['![[canvas.png|a fern|60]]', 'image a fern'],
+		['![[canvas.png|60]] [[Meadow note]]', 'image canvas.png, link Meadow note'],
+		['![a picture](picture.png)', 'image a picture'],
+		['![](picture.png)', 'image'],
+		['![[Meadow note]]', 'Meadow note'],
+		['`[[not a link]]`', '[[not a link]]'],
 	];
 	for (const [markdown, said] of cases) assert.equal(spokenText(markdown), said, markdown);
 });

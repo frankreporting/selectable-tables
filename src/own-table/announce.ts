@@ -21,11 +21,19 @@ export function cellMessage({ row, column }: Cell, rows: number, header: string,
 
 /** Escaped punctuation stands in as a character of its own while the marks around it are taken out. */
 const ESCAPED = 0xe000;
-const escaped = /[-]/g;
+const NO_BREAK = String.fromCharCode(0xa0);
+const escaped = new RegExp(`[${String.fromCharCode(ESCAPED)}-${String.fromCharCode(ESCAPED + 0x7f)}]`, 'g');
+/** Around a link or a picture said with its kind, so a comma can follow it where words do. */
+const OPEN = String.fromCharCode(0xe100);
+const CLOSE = String.fromCharCode(0xe101);
+
+/** What Obsidian draws as a picture, embedded. */
+const PICTURE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|tiff?)$/i;
 
 /**
- * A cell's Markdown as a screen reader should hear it, close to the text it draws: links as their text, and formatting,
- * comments and tags of HTML left out. Code keeps its text as typed.
+ * A cell's Markdown as a screen reader should hear it, close to what Obsidian's own table gives one: the text it draws,
+ * with formatting, comments and HTML's tags left out, links (tags and web addresses among them) said as links, and
+ * pictures as pictures. Code keeps its text as typed.
  */
 export function spokenText(markdown: string): string {
 	let said = '';
@@ -35,7 +43,20 @@ export function spokenText(markdown: string): string {
 		last = match.index + match[0].length;
 	}
 	said += plainText(markdown.slice(last));
-	return said.replace(/\s+/g, ' ').trim();
+	return said
+		.replace(/\s+/g, ' ')
+		.replace(new RegExp(`${CLOSE}(?= ?[\\p{L}\\p{N}${OPEN}])`, 'gu'), ',')
+		.replace(new RegExp(`[${OPEN}${CLOSE}]`, 'g'), '')
+		.trim();
+}
+
+const kind = (what: 'link' | 'image', text: string) => `${OPEN}${what}${text ? ` ${text}` : ''}${CLOSE}`;
+
+/** An embed's file name, or the words given for a picture, which a size isn't. */
+function embedded(target: string, alias: string | undefined): string {
+	const words = alias?.split('|').map((part) => part.trim()).find((part) => part && !/^\d+(x\d+)?$/.test(part));
+	const name = target.split('#')[0]?.split('/').pop()?.trim() ?? '';
+	return PICTURE.test(name) ? kind('image', words || name) : name;
 }
 
 function plainText(text: string): string {
@@ -43,9 +64,13 @@ function plainText(text: string): string {
 		.replace(/\\([!-/:-@[-`{-~])/g, (_, mark: string) => String.fromCharCode(ESCAPED + mark.charCodeAt(0)))
 		// A comment draws as nothing, a freeze mark among them.
 		.replace(/%%[\s\S]*?(%%|$)/g, '')
-		.replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, target: string, alias?: string) => alias?.trim() || target.replace(/#\^?/g, ' > ').replace(/^ > /, ''))
-		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-		.replace(/<\/?[a-z][^>]*>/gi, ' ');
+		.replace(/(!?)\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, embed: string, target: string, alias?: string) =>
+			embed ? embedded(target, alias) : kind('link', alias?.trim() || target.replace(/#\^?/g, ' > ').replace(/^ > /, '')),
+		)
+		.replace(/(!?)\[([^\]]*)\]\([^)]*\)/g, (_, picture: string, words: string) => kind(picture ? 'image' : 'link', words.trim()))
+		.replace(/<\/?[a-z][^>]*>/gi, ' ')
+		.replace(/(^|\s)(https?:\/\/[^\s<]+)/g, (_, before: string, address: string) => before + kind('link', address))
+		.replace(/(^|\s)(#[\p{L}\p{N}_/-]*[\p{L}_/-][\p{L}\p{N}_/-]*)/gu, (_, before: string, tag: string) => before + kind('link', tag));
 	for (let before = ''; before !== plain; ) {
 		before = plain;
 		plain = plain.replace(/(\*\*|__|~~|==)(?=\S)(.*?\S)\1/g, '$2');
@@ -87,7 +112,7 @@ export function announce(view: EditorView, owner: object, key: string, message: 
 	line.key = key;
 	const text = message();
 	// The same words again are a change all the same, so a screen reader reads them out.
-	line.el.textContent = line.el.textContent === text ? `${text}\u00a0` : text;
+	line.el.textContent = line.el.textContent === text ? `${text}${NO_BREAK}` : text;
 }
 
 /** The table's cell is let go, or became a range: the next cell it selects speaks, whichever it is. */

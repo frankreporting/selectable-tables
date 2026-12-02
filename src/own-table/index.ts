@@ -12,6 +12,7 @@ import { type Cell, frontmatterEnd, type Span } from '../editor/table-text';
 import { endOfNextLine, findTables, type Found, lineChange, updateTables } from './find';
 import { OBSIDIAN_ROW, ROW_CLASS } from './hide-rows';
 import { isCopy, knownLanguages, languageCopy } from './language';
+import { removeAnnouncer } from './announce';
 import { BARS_CLASS, useBoxes, usesBars } from './bar';
 import { CLICKS_CLASS, clickSelectsCells } from './cell-drag';
 import { blockSpans } from './blocks';
@@ -491,6 +492,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			this.view.contentDOM.removeEventListener('wheel', this.onWheel);
 			this.view.scrollDOM.removeEventListener('wheel', this.onWheelBeside);
 			this.boxes.disconnect();
+			removeAnnouncer(this.view);
 			editors.delete(this);
 			retire(this.models);
 		}

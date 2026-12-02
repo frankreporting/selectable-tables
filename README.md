@@ -22,6 +22,8 @@ Requires Obsidian 1.15.1 or later. On an older Obsidian, the plugin stays on ver
 
 Only the rows near the screen are drawn, and the rest stand in at their size, so a note with a long table opens, scrolls and takes typing as fast as one without. Columns keep their widths as you scroll. On a computer, a table wider than the note scrolls sideways with a scrollbar of its own, which stays at the bottom of the pane while the table's end is out of view. A trackpad's sideways swipe over the table moves it too.
 
+With a screen reader, a long table's rows past those near the screen aren't in the page, so move through it with the plugin's keys: select the table, press Enter, then use the arrows. As the selected cell moves, the screen reader hears its row, its column's name and its text, anywhere in the table.
+
 ## Selecting and moving
 
 **Next to a table** (the caret on the line just above or just below it):

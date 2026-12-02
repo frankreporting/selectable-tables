@@ -7,7 +7,8 @@ import { OWN_BORDERS_CLASS } from '../editor/freeze';
 import { markedCells } from '../editor/freeze-mark';
 import { readRowLook, type RowRead } from '../editor/theme-paint';
 import { type DrawnTable, openCells } from '../editor/layout';
-import { type Cell, rowCells, type Span } from '../editor/table-text';
+import { type Cell, cellSource, rowCells, type Span } from '../editor/table-text';
+import { announce, cellMessage, letGo, spokenText } from './announce';
 import { fitColumns, measureCell, type Metrics, rowHeight, type Words } from './estimate';
 import { Bar, SLIDE_VARIABLE, SLIDES_CLASS, TIMELINE_VARIABLE, usesBars } from './bar';
 import type { HeadPlace } from './header';
@@ -479,6 +480,29 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.pins.markRange(this.range);
 		this.pins.markCell(this.range ? null : cell);
 		this.paintCell();
+		this.announceCell();
+	}
+
+	/**
+	 * Says the selected cell to a screen reader as it moves, from the note's text, so it says the same pinned or not and
+	 * whether its row is drawn yet (`announce.ts`, BMT-178). It speaks again when the table's rows change around it, as a
+	 * row is added or deleted. A range says nothing yet.
+	 */
+	private announceCell(): void {
+		const view = this.view;
+		if (!view) return;
+		const cell = this.range ? null : this.cell;
+		if (!cell) {
+			letGo(view, this);
+			return;
+		}
+		const rows = this.count + 1;
+		announce(view, this, `${cell.row}:${cell.column}:${rows}`, () => {
+			const doc = view.state.doc;
+			const table = { from: this.from, to: this.to };
+			const header = cell.row === 0 ? '' : spokenText(cellSource(doc, table, { row: 0, column: cell.column }));
+			return cellMessage(cell, rows, header, spokenText(cellSource(doc, table, cell)));
+		});
 	}
 
 	/**

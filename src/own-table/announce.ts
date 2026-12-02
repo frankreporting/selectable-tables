@@ -79,11 +79,20 @@ function plainText(text: string): string {
 	return plain.replace(escaped, (mark) => String.fromCharCode(mark.charCodeAt(0) - ESCAPED));
 }
 
+/**
+ * How long the keys must pause before the line speaks: a held key moves the cell many times a second, and a screen
+ * reader queues every message, so it would go on reading rows long after the key was let go. Only where the cell stops
+ * is said.
+ */
+const PAUSE = 300;
+
 interface Line {
 	el: HTMLElement;
 	/** The table that spoke last, and what about: a cell, the table's rows, or null once that cell is let go. */
 	owner: object | null;
 	key: string | null;
+	/** The words waiting for the keys to pause. */
+	timer: number | null;
 }
 
 const lines = new WeakMap<EditorView, Line>();
@@ -96,14 +105,21 @@ function lineFor(view: EditorView): Line {
 	el.setAttribute('aria-live', 'polite');
 	el.setAttribute('aria-atomic', 'true');
 	view.dom.appendChild(el);
-	line = { el, owner: null, key: null };
+	line = { el, owner: null, key: null, timer: null };
 	lines.set(view, line);
 	return line;
 }
 
+function cancel(view: EditorView, line: Line): void {
+	if (line.timer === null) return;
+	(view.dom.ownerDocument.defaultView ?? window).clearTimeout(line.timer);
+	line.timer = null;
+}
+
 /**
- * Says a table's selected cell, unless it said that cell last: `key` names it, and `message` is read only when it's
- * new. The same cell selected again after it was let go speaks again, though its text is the same.
+ * Says a table's selected cell once the keys pause, unless it said that cell last: `key` names it, and `message` is
+ * read only when it's new, at once, so the words are the note's as the cell was reached. The same cell selected again
+ * after it was let go speaks again, though its text is the same.
  */
 export function announce(view: EditorView, owner: object, key: string, message: () => string): void {
 	const line = lineFor(view);
@@ -111,18 +127,29 @@ export function announce(view: EditorView, owner: object, key: string, message: 
 	line.owner = owner;
 	line.key = key;
 	const text = message();
-	// The same words again are a change all the same, so a screen reader reads them out.
-	line.el.textContent = line.el.textContent === text ? `${text}${NO_BREAK}` : text;
+	cancel(view, line);
+	line.timer = (view.dom.ownerDocument.defaultView ?? window).setTimeout(() => {
+		line.timer = null;
+		// The same words again are a change all the same, so a screen reader reads them out.
+		line.el.textContent = line.el.textContent === text ? `${text}${NO_BREAK}` : text;
+	}, PAUSE);
 }
 
-/** The table's cell is let go, or became a range: the next cell it selects speaks, whichever it is. */
+/**
+ * The table's cell is let go, or became a range: what it was about to say isn't said, so nothing speaks over an open
+ * cell's editor, and the next cell it selects speaks, whichever it is.
+ */
 export function letGo(view: EditorView, owner: object): void {
 	const line = lines.get(view);
-	if (line?.owner === owner) line.key = null;
+	if (line?.owner !== owner) return;
+	line.key = null;
+	cancel(view, line);
 }
 
 /** Takes the editor's line out of the page, as the plugin's table leaves it. */
 export function removeAnnouncer(view: EditorView): void {
-	lines.get(view)?.el.remove();
+	const line = lines.get(view);
+	if (line) cancel(view, line);
+	line?.el.remove();
 	lines.delete(view);
 }

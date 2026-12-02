@@ -127,8 +127,9 @@ function read(view: EditorView): Metrics {
 		const external = style(probe.querySelector('.external-link'));
 		const box = style(probe);
 		const available = probe.clientWidth - px(box.paddingLeft) - px(box.paddingRight);
-		return {
-			fonts: { body: fontOf(tdStyle), head: fontOf(thStyle), code: fontOf(code), tag: fontOf(tag), bold: fontOf(style(probe.querySelector('strong'))) },
+		const fonts = { body: fontOf(tdStyle), head: fontOf(thStyle), code: fontOf(code), tag: fontOf(tag), bold: fontOf(style(probe.querySelector('strong'))) };
+		const metrics: Metrics = {
+			fonts,
 			extra: { code: across(code), tag: across(tag), link: px(external.paddingLeft) + px(external.paddingRight), mark: across(mark) + px(mark.marginLeft) + px(mark.marginRight) },
 			side: { first: sideOf(tds[0]), middle: sideOf(tds[1]), last: sideOf(tds[2]), only: sideOf(tds[3]) },
 			padY: px(wrapStyle.paddingTop) + px(wrapStyle.paddingBottom) + px(tdStyle.paddingTop) + px(tdStyle.paddingBottom),
@@ -151,6 +152,15 @@ function read(view: EditorView): Metrics {
 			// Obsidian runs in WebKit only on an iPhone or iPad.
 			webkit: Platform.isIosApp,
 		};
+		// Read last, as the samples go in the probe's cells.
+		readScales([
+			[fonts.body, wrap],
+			[fonts.head, th?.firstElementChild ?? null],
+			[fonts.code, probe.querySelector('code')],
+			[fonts.tag, probe.querySelector('.tag')],
+			[fonts.bold, probe.querySelector('strong')],
+		]);
+		return metrics;
 	} finally {
 		stand.remove();
 	}
@@ -192,6 +202,7 @@ export function lookChanged(): void {
 	look++;
 	latest = null;
 	widths.clear();
+	scales.clear();
 }
 
 /** Forgets an editor's metrics, after its width or the theme changed. */
@@ -207,17 +218,56 @@ export function availableWidth(view: EditorView): number {
 
 const context = createEl('canvas').getContext('2d');
 const widths = new Map<string, number>();
+/**
+ * How much wider the page lays out each font's text than the canvas measures it, read with the metrics. At most sizes
+ * the two agree to a hundredth of a pixel, but at some fractional ones the page's text is wider throughout: at
+ * Baseline's 14.928 px by about 0.04%, a tenth of a pixel on a long word. A column as narrow as its widest word was then
+ * too narrow for it, which the drawn cell lets run over unseen, but an open cell's editor, which wraps a word too wide
+ * for its column, wrapped onto a line more, and the row grew as the cell opened (BMT-174).
+ */
+const scales = new Map<string, number>();
+/** Every letter and digit, so the page's and the canvas's widths of single glyphs even out. */
+const SAMPLE = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
-/** Text widths from a canvas, kept by font and word: the same words come back in every row. */
+/** A text's width as the canvas measures it. */
+function canvasWidth(font: string, text: string): number {
+	if (!context) return text.length * 8;
+	context.font = font;
+	return context.measureText(text).width;
+}
+
+/**
+ * Text widths from a canvas, as wide as the page lays the text out in its font, kept by font and word: the same words
+ * come back in every row.
+ */
 export const measure: Measure = (font, text) => {
 	const key = `${font}\u0001${text}`;
 	let width = widths.get(key);
 	if (width === undefined) {
-		if (!context) return text.length * 8;
-		context.font = font;
-		width = context.measureText(text).width;
+		width = canvasWidth(font, text) * (scales.get(font) ?? 1);
 		if (widths.size > 50000) widths.clear();
 		widths.set(key, width);
 	}
 	return width;
 };
+
+/**
+ * Reads how much wider the page lays out each font's text than the canvas measures it, from a sample in each element
+ * that holds the font in a probe, so a theme's spacing of letters counts too. One layout for them all. A change of
+ * scale forgets the widths kept.
+ */
+function readScales(fonts: [string, Element | null][]): void {
+	const samples = fonts.map(([font, el]) => [font, el?.createSpan({ cls: 'selectable-tables-sample', text: SAMPLE }) ?? null] as const);
+	const pages = samples.map(([, sample]) => sample?.getBoundingClientRect().width ?? 0);
+	for (const [, sample] of samples) sample?.remove();
+	let changed = false;
+	samples.forEach(([font], i) => {
+		const canvas = canvasWidth(font, SAMPLE);
+		const scale = canvas > 0 ? pages[i]! / canvas : 0;
+		// Anything far from 1 is a sample the theme hides or restyles, not the font's own width.
+		if (!(scale > 0.98 && scale < 1.02) || scales.get(font) === scale) return;
+		scales.set(font, scale);
+		changed = true;
+	});
+	if (changed) widths.clear();
+}

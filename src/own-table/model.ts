@@ -16,7 +16,7 @@ import { blockCount, blockHeight, blockOf, blockRows, blockSpans, bodyLayout, to
 import { EMPTY_BASE, EMPTY_EVEN, EMPTY_ODD, emptyRows } from './empty-rows';
 import { domOf, looseDiv } from './dom';
 import { BOX_CLASS, BOX_ID, turned } from './boxes';
-import { covers, Heights, type RowRange, type Visible, wanted } from './heights';
+import { covers, Heights, type Reach, type RowRange, type Visible, wanted, Way } from './heights';
 import { measure, measureContent } from './metrics';
 import { timed } from './profile';
 import { type LineMatch, type Match, MATCH_SELECTOR, matchSpans, paintMatches } from './matches';
@@ -35,24 +35,37 @@ import { copyRange, paintRange, rangeKey } from './range';
 const HTML_MARK = '<!-- obsidian -->';
 
 /**
- * Rows are drawn to OVER px past the pane, and drawn again once those drawn reach less than MARGIN past it. 1,000 px
- * left one blank band in 2,935 captures at 3,000 and 6,000 px a second (STA-86's timing runs). Real hard flicks and
- * fast mouse wheels run far faster, past 25,000 px a second, and there drawing farther ahead, 3,000 px the way the
- * note scrolls, changed nothing. What blanked the pane for seconds was each batch of rows taking longer than the
- * last, from the renderer's node iterators piling up in the page (see `renderBatch`).
+ * Rows are drawn to AHEAD px past the pane the way the note last scrolled and BEHIND px the other way, and drawn again
+ * once those drawn reach less than AHEAD_MARGIN or BEHIND_MARGIN past it (BMT-176). Every row in the page adds to each
+ * layout, while a cell opens and at each frame of a fast scroll: drawn 1,500 px both ways, about 100 rows deep in a
+ * long table against 55 to 60 near its ends, a cell in the middle opened slower than near the ends, and a fast scroll
+ * blanked more. At this reach a cell opened 50 to 80 ms faster everywhere, frames came about twice as often at a
+ * free-spinning wheel's speed, and a flick from rest or straight back ran past the rows no more than at 1,500 px
+ * (BMT-151's spike). Drawing less than this blanked more: frames got shorter, but the note moved past the pane between
+ * them. Before, 1,000 px both ways left one blank band in 2,935 captures at 3,000 and 6,000 px a second (STA-86's
+ * timing runs), and what blanked the pane for seconds was each batch of rows taking longer than the last, from the
+ * renderer's node iterators piling up in the page (see `renderBatch`).
  */
-const OVER = 1500;
-const MARGIN = 1300;
+const AHEAD = 750;
+const AHEAD_MARGIN = 600;
+const BEHIND = 300;
+const BEHIND_MARGIN = 200;
 /**
- * How far past the pane rows are drawn, and drawn again, for now: OVER and MARGIN, unless the debug switch holds rows
- * back (`drawAhead`), so empty rows can be looked at with the table still. Less than 0 leaves part of the pane to them.
+ * How far past the pane rows are drawn, and drawn again, for now: as above, unless the debug switch holds rows back
+ * (`drawAhead`), both ways alike, so empty rows can be looked at with the table still. Less than 0 leaves part of the
+ * pane to them.
  */
-let over = OVER;
-let margin = MARGIN;
-/** For checks: draws rows only to `px` past the pane, or as usual with null. Each model draws again on its next draw. */
+let held: number | null = null;
+/** For checks: draws rows only to `px` past the pane, both ways, or as usual with null. Each model draws again on its next draw. */
 export function drawAhead(px: number | null): void {
-	over = px ?? OVER;
-	margin = px ?? MARGIN;
+	held = px;
+}
+/** How far rows are drawn past the pane, and how far those drawn reach before they're drawn again, for the way it scrolls. */
+function reaches(way: 1 | -1): { reach: Reach; margin: Reach } {
+	if (held !== null) return { reach: { above: held, below: held }, margin: { above: held, below: held } };
+	return way > 0
+		? { reach: { above: BEHIND, below: AHEAD }, margin: { above: BEHIND_MARGIN, below: AHEAD_MARGIN } }
+		: { reach: { above: AHEAD, below: BEHIND }, margin: { above: AHEAD_MARGIN, below: BEHIND_MARGIN } };
 }
 /** A table of no more rows than this is drawn whole, as Obsidian draws it: no rows come in as it scrolls. */
 const WHOLE = 100;
@@ -358,6 +371,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	 */
 	private dir = '';
 	private drawn: RowRange = { first: 0, end: 0 };
+	/** Which way the table last scrolled, so rows are drawn farther that way. */
+	private readonly way = new Way();
 	private readonly dirty = new Set<number>();
 	private checkRows = false;
 	/** Something changed that the page doesn't show yet. */
@@ -2210,7 +2225,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	}
 
 	/**
-	 * Draws the rows within OVER px of the pane, unless those drawn already reach MARGIN past it, in their blocks, built
+	 * Draws the rows within reach of the pane, unless those drawn already reach its margin past it, in their blocks, built
 	 * here if CodeMirror hasn't asked for them yet. CodeMirror puts the next block in the page only once the screen is
 	 * about 250 px from its edge, so a block that came in empty and had its rows drawn then made that frame long, and a
 	 * hard flick ran past it into blank space. Drawn ahead, a block comes in with its rows.
@@ -2221,8 +2236,9 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.placeBox(null);
 		const whole = this.count <= WHOLE;
 		const coming = this.keptRow();
+		const { reach, margin } = reaches(this.way.at(this.heights, visible.top));
 		if (!force && !this.dirty.size && (coming < 0 || this.rendered.has(coming)) && (whole ? this.drawn.first === 0 && this.drawn.end === this.count : covers(this.heights, this.drawn, visible, margin))) return;
-		const { first, end } = whole ? { first: 0, end: this.count } : wanted(this.heights, visible, over);
+		const { first, end } = whole ? { first: 0, end: this.count } : wanted(this.heights, visible, reach);
 		// The row at the pane's top stays still while rows above it take their real heights. CodeMirror keeps the top
 		// of the block it anchors on still, and moves the note for any change in the blocks above it, so the anchor is
 		// kept in that block: by the estimates alone, near a seam, it could fall in the block above, and both would move

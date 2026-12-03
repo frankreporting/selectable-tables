@@ -92,16 +92,53 @@ export interface RowRange {
 	end: number;
 }
 
-/** The rows to have in the page for what's on screen: those within `over` px of it. */
-export function wanted(heights: Heights, visible: Visible, over: number): RowRange {
+/** How far past what's on screen, in px, above it and below it. */
+export interface Reach {
+	above: number;
+	below: number;
+}
+
+/** The rows to have in the page for what's on screen: those within `reach` of it. */
+export function wanted(heights: Heights, visible: Visible, reach: Reach): RowRange {
 	if (!heights.count) return { first: 0, end: 0 };
-	const first = heights.rowAt(Math.max(0, visible.top - over));
-	const end = Math.max(first, Math.min(heights.count, heights.rowAt(Math.max(0, visible.bottom + over)) + 1));
+	const first = heights.rowAt(Math.max(0, visible.top - reach.above));
+	const end = Math.max(first, Math.min(heights.count, heights.rowAt(Math.max(0, visible.bottom + reach.below)) + 1));
 	return { first, end };
 }
 
-/** Whether the rows in the page still reach `margin` px past what's on screen, both ways, as far as the table goes. */
-export function covers(heights: Heights, drawn: RowRange, visible: Visible, margin: number): boolean {
+/** Whether the rows in the page still reach `margin` past what's on screen, both ways, as far as the table goes. */
+export function covers(heights: Heights, drawn: RowRange, visible: Visible, margin: Reach): boolean {
 	if (drawn.end <= drawn.first) return !heights.count;
-	return heights.top(drawn.first) <= Math.max(0, visible.top - margin) && heights.top(drawn.end) >= Math.min(heights.total(), visible.bottom + margin);
+	return heights.top(drawn.first) <= Math.max(0, visible.top - margin.above) && heights.top(drawn.end) >= Math.min(heights.total(), visible.bottom + margin.below);
+}
+
+/** How far back the pane's top goes from the farthest it reached before the way it scrolls turns. */
+export const TURN = 50;
+
+/**
+ * Which way a table last scrolled, 1 down or -1 up, so rows are drawn farther that way. Down until it scrolls. It
+ * turns only once the pane's top has gone TURN px back from the farthest it reached, so reading a little up and down
+ * doesn't move the rows at each turn. Where the pane's top was is kept as a row and how far into it, so rows above it
+ * taking their real heights, which move the table under the still pane, don't count as a scroll.
+ */
+export class Way {
+	private way: 1 | -1 = 1;
+	private row = -1;
+	private into = 0;
+	private count = 0;
+
+	/** Takes where the pane's top is now, down from the body's top, and says which way the table last scrolled. */
+	at(heights: Heights, top: number): 1 | -1 {
+		if (!heights.count) return this.way;
+		// Rows put in or taken out move the rows under the mark: it starts again from here.
+		if (this.row >= 0 && heights.count === this.count) {
+			const moved = top - (heights.top(this.row) + this.into);
+			if (moved * this.way < 0 && Math.abs(moved) < TURN) return this.way;
+			if (moved * this.way < 0) this.way = this.way > 0 ? -1 : 1;
+		}
+		this.row = heights.rowAt(top);
+		this.into = top - heights.top(this.row);
+		this.count = heights.count;
+		return this.way;
+	}
 }

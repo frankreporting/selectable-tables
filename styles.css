@@ -995,6 +995,24 @@ body {
 }
 
 /*
+ * A pressed handle looks as Obsidian's held one does for the whole press (drag.ts, BMT-181): selecting its row can have
+ * the editor take a long table's blocks out of the page and put them back during the press, and the browser then drops
+ * `:active`. It shows even when the pointer hasn't moved since, as a handle otherwise shows only on its own hover.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own .selectable-tables-pressed-grip {
+	opacity: 1;
+}
+
+@media (hover: hover) {
+	.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own .selectable-tables-pressed-grip {
+		cursor: grabbing;
+		background-color: var(--table-drag-handle-background-active);
+		color: var(--table-drag-handle-color-active);
+		box-shadow: 0 0 0 var(--table-selection-border-width) var(--table-selection-border-color);
+	}
+}
+
+/*
  * A dragged handle's blue line in a table where rows or columns pin (drag.ts, BMT-180): in a layer of its own in the
  * note's scroller, above the one header and what a block pins, so it crosses them. The layer starts at the top of the
  * note's scrolling content, so the line moves with the note, and is as wide as the table's box, which clips the line as

@@ -16,7 +16,7 @@ import { blockCount, blockHeight, blockOf, blockRows, blockSpans, bodyLayout, to
 import { EMPTY_BASE, EMPTY_EVEN, EMPTY_ODD, emptyRows } from './empty-rows';
 import { domOf, looseDiv } from './dom';
 import { BOX_CLASS, BOX_ID, turned } from './boxes';
-import { covers, Heights, type Reach, type RowRange, type Visible, wanted, Way } from './heights';
+import { covers, Heights, keptDrawn, type Reach, type RowRange, type Visible, wanted, Way } from './heights';
 import { measure, measureContent } from './metrics';
 import { timed } from './profile';
 import { type LineMatch, type Match, MATCH_SELECTOR, matchSpans, paintMatches } from './matches';
@@ -60,9 +60,24 @@ let held: number | null = null;
 export function drawAhead(px: number | null): void {
 	held = px;
 }
+/**
+ * While a cell is open, rows already drawn are taken out only once they're KEEP_OPEN px past the pane, as before
+ * BMT-176. Taken out closer, a fast mouse wheel down a long table with a cell open far above left a picture of that
+ * cell's block's last rows on the screen, over the text after the table, until something drew over it. Only a real
+ * wheel, on a visible window, showed it; no scripted scroll did.
+ */
+const KEEP_OPEN = 1500;
+/** Before BMT-176: rows drawn to 1,500 px past the pane both ways, and drawn again once they reach less than 1,300 past it. */
+const BEFORE = { reach: { above: 1500, below: 1500 }, margin: { above: 1300, below: 1300 } };
+let before = false;
+/** For comparing by hand and timing runs: rows drawn as before BMT-176, or as now. Each model draws again on its next draw. */
+export function drawAsBefore(on: boolean): void {
+	before = on;
+}
 /** How far rows are drawn past the pane, and how far those drawn reach before they're drawn again, for the way it scrolls. */
 function reaches(way: 1 | -1): { reach: Reach; margin: Reach } {
 	if (held !== null) return { reach: { above: held, below: held }, margin: { above: held, below: held } };
+	if (before) return BEFORE;
 	return way > 0
 		? { reach: { above: BEHIND, below: AHEAD }, margin: { above: BEHIND_MARGIN, below: AHEAD_MARGIN } }
 		: { reach: { above: AHEAD, below: BEHIND }, margin: { above: AHEAD_MARGIN, below: BEHIND_MARGIN } };
@@ -2238,7 +2253,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		const coming = this.keptRow();
 		const { reach, margin } = reaches(this.way.at(this.heights, visible.top));
 		if (!force && !this.dirty.size && (coming < 0 || this.rendered.has(coming)) && (whole ? this.drawn.first === 0 && this.drawn.end === this.count : covers(this.heights, this.drawn, visible, margin))) return;
-		const { first, end } = whole ? { first: 0, end: this.count } : wanted(this.heights, visible, reach);
+		let { first, end } = whole ? { first: 0, end: this.count } : wanted(this.heights, visible, reach);
+		if (!whole && this.openRow && !before && held === null) ({ first, end } = keptDrawn(this.heights, this.drawn, { first, end }, visible, KEEP_OPEN));
 		// The row at the pane's top stays still while rows above it take their real heights. CodeMirror keeps the top
 		// of the block it anchors on still, and moves the note for any change in the blocks above it, so the anchor is
 		// kept in that block: by the estimates alone, near a seam, it could fall in the block above, and both would move

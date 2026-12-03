@@ -106,6 +106,17 @@ export function wanted(heights: Heights, visible: Visible, reach: Reach): RowRan
 	return { first, end };
 }
 
+/**
+ * The rows to have in the page, `want`, with those already drawn next to them kept out to `keep` px past what's on
+ * screen. Rows past `want` are only kept, never drawn: rows already drawn that don't touch `want` go.
+ */
+export function keptDrawn(heights: Heights, drawn: RowRange, want: RowRange, visible: Visible, keep: number): RowRange {
+	if (drawn.end <= drawn.first || drawn.end < want.first || drawn.first > want.end) return want;
+	const first = Math.min(want.first, Math.max(drawn.first, heights.rowAt(Math.max(0, visible.top - keep))));
+	const end = Math.max(want.end, Math.min(drawn.end, heights.rowAt(Math.max(0, visible.bottom + keep)) + 1));
+	return { first, end };
+}
+
 /** Whether the rows in the page still reach `margin` past what's on screen, both ways, as far as the table goes. */
 export function covers(heights: Heights, drawn: RowRange, visible: Visible, margin: Reach): boolean {
 	if (drawn.end <= drawn.first) return !heights.count;

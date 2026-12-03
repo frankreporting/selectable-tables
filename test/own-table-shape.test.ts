@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fitColumns, linesAt, measureCell, type Metrics, rowHeight } from '../src/own-table/estimate';
-import { covers, Heights, TURN, wanted, Way } from '../src/own-table/heights';
+import { covers, Heights, keptDrawn, TURN, wanted, Way } from '../src/own-table/heights';
 import { hidingRows, ROW_CLASS } from '../src/own-table/hide-rows';
 import { alignOf, cellsOf, columnAt, markdownOf, rowSplices } from '../src/own-table/shape';
 
@@ -150,6 +150,25 @@ test('the rows wanted reach farther one way than the other, each side drawn agai
 	assert.deepEqual(wanted(heights, { top: 9400, bottom: 10000 }, { above: 300, below: 750 }), { first: 910, end: 1000 });
 	assert.equal(covers(heights, { first: 0, end: 136 }, { top: 0, bottom: 600 }, margin), true);
 	assert.equal(covers(heights, { first: 910, end: 1000 }, { top: 9400, bottom: 10000 }, margin), true);
+});
+
+test('while a cell is open, rows already drawn are kept out to 1,500 px past the pane, and none drawn there', () => {
+	const heights = new Heights(Array.from({ length: 1000 }, () => 10));
+	const pane = { top: 5000, bottom: 5600 };
+	const want = wanted(heights, pane, { above: 300, below: 750 });
+	assert.deepEqual(want, { first: 470, end: 636 });
+	// Scrolled down from 4,000: the rows drawn behind stay out to 1,500 above, those farther go.
+	assert.deepEqual(keptDrawn(heights, { first: 370, end: 536 }, want, pane, 1500), { first: 370, end: 636 });
+	assert.deepEqual(keptDrawn(heights, { first: 200, end: 536 }, want, pane, 1500), { first: 350, end: 636 });
+	// Turned back up: the rows drawn ahead below stay the same way.
+	assert.deepEqual(keptDrawn(heights, { first: 520, end: 760 }, want, pane, 1500), { first: 470, end: 711 });
+	// None drawn beyond what's wanted: nothing more.
+	assert.deepEqual(keptDrawn(heights, { first: 480, end: 600 }, want, pane, 1500), want);
+	// Rows drawn far away, not touching those wanted, aren't kept: rows between them would have to be drawn.
+	assert.deepEqual(keptDrawn(heights, { first: 100, end: 200 }, want, pane, 1500), want);
+	assert.deepEqual(keptDrawn(heights, { first: 0, end: 0 }, want, pane, 1500), want);
+	// The table's top: kept as far as it goes.
+	assert.deepEqual(keptDrawn(heights, { first: 0, end: 200 }, wanted(heights, { top: 1000, bottom: 1600 }, { above: 300, below: 750 }), { top: 1000, bottom: 1600 }, 1500), { first: 0, end: 236 });
 });
 
 test('the way a table scrolls is down until it scrolls, and turns only once the pane goes a little way back', () => {

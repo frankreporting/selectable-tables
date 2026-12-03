@@ -5253,10 +5253,33 @@
 							const text = view.state.doc.toString();
 							const model = () => models(view)[0];
 							const first = view.state.doc.lineAt(model().from).number;
+							// The row in the pane's middle, its place held for two frames: right after a long jump, the rows above it
+							// are still taking their real heights. The table back at its start sideways, where an earlier check may have
+							// slid it.
 							const toRow = async () => {
-								view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(first + 1 + row).from, { y: 'center' }) });
-								await sleep(600);
-								await frames(4);
+								const sideways = model().sideways();
+								if (sideways.scroll) model().scrollSideways(-sideways.scroll);
+								for (let i = 0; i < 2; i++) {
+									view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(first + 1 + row).from, { y: 'center' }) });
+									await sleep(600);
+									let last = null;
+									for (let j = 0; j < 30; j++) {
+										await frames(2);
+										const top = model()?.cellElement({ row, column: 0 })?.getBoundingClientRect().top ?? null;
+										if (top !== null && last !== null && Math.abs(top - last) < 0.5) return;
+										last = top;
+									}
+								}
+							};
+							// A row's handle, looked for again with the pointer away first, as a move inside the cell it was last over
+							// finds nothing new.
+							const gripFor = async (r) => {
+								for (let i = 0; i < 3; i++) {
+									const grip = await rowGripOf(model(), r);
+									if (grip) return grip;
+									await hoverAt({ x: 5, y: 5 });
+								}
+								throw new Error(`no handle for row ${r}`);
 							};
 							const columns = model().grid.columns(0);
 							// A row selected as a range from its first cell to its last.
@@ -5265,58 +5288,66 @@
 								const anchor = preview.cells(view)?.anchor;
 								return cell?.row === r && cell.column === 0 && anchor?.row === r && anchor.column === columns - 1;
 							};
-							const selection = () => ({ cell: model()?.cell ?? null, anchor: preview.cells(view)?.anchor ?? null, whole: tableSelected(view, model()) });
+							// The table selected whole: the note's selection on it, with none of its cells selected.
+							const whole = () => tableSelected(view, model()) && !model()?.cell;
+							const selection = () => ({ cell: model()?.cell ?? null, anchor: preview.cells(view)?.anchor ?? null, whole: whole() });
 							const rowMiddle = (r) => {
 								const rect = model().cellElement({ row: r, column: 0 }).getBoundingClientRect();
 								return rect.top + rect.height / 2;
 							};
 							const out = { note };
-							await toRow();
-							// Steps 1 and 2: dragged two rows down and back without letting go, and let go where it started.
-							const grip = await rowGripOf(model(), row);
-							const from = centre(grip);
-							await press(from);
-							out.firstPress = heldLook(grip);
-							const down = { x: from.x, y: rowMiddle(row + 2) };
-							await glide(from, down);
-							out.dragging = !!view.contentDOM.querySelector('.cm-table-widget.is-dragging');
-							await glide(down, from);
-							await release(from);
-							out.kept = view.state.doc.toString() === text;
-							out.afterDrag = { row: selected(row), ...selection(), left: document.querySelectorAll(PRESSED).length };
-							// Step 2: right after, row+3's handle pressed and held.
-							const next = await rowGripOf(model(), row + 3);
-							const at = centre(next);
-							await press(at);
-							await sleep(400);
-							out.secondPress = heldLook(next);
-							// Step 3: still holding, moved down two rows and let go: the row lands there, selected, and Undo puts it back.
-							const to = { x: at.x, y: rowMiddle(row + 5) };
-							await glide(at, to);
-							out.secondDragging = !!view.contentDOM.querySelector('.cm-table-widget.is-dragging');
-							await release(to);
-							out.landed = view.state.doc.line(first + 1 + row + 5).text.startsWith(`| Row ${row + 3} `);
-							out.afterMove = { row: selected(row + 5), ...selection(), left: document.querySelectorAll(PRESSED).length };
-							await key('z', { meta: true });
-							out.undone = view.state.doc.toString() === text;
-							await leaveAll(view);
-							await restore(view, text);
-							// Step 5: the table selected whole, as a press beside it selects it, then a row's handle pressed and held.
-							await toRow();
-							model().select(model());
-							await sleep(300);
-							out.whole = tableSelected(view, model());
-							const third = await rowGripOf(model(), row + 3);
-							const there = centre(third);
-							await press(there);
-							await sleep(400);
-							out.wholePress = heldLook(third);
-							await release(there);
-							out.afterWholePress = { row: selected(row + 3), left: document.querySelectorAll(PRESSED).length };
+							try {
+								await toRow();
+								// Steps 1 and 2: dragged two rows down and back without letting go, and let go where it started.
+								const grip = await gripFor(row);
+								const from = centre(grip);
+								await press(from);
+								out.firstPress = heldLook(grip);
+								const down = { x: from.x, y: rowMiddle(row + 2) };
+								await glide(from, down);
+								out.dragging = !!view.contentDOM.querySelector('.cm-table-widget.is-dragging');
+								await glide(down, from);
+								await release(from);
+								out.kept = view.state.doc.toString() === text;
+								out.afterDrag = { row: selected(row), ...selection(), left: document.querySelectorAll(PRESSED).length };
+								// Step 2: right after, row+3's handle pressed and held.
+								const next = await gripFor(row + 3);
+								const at = centre(next);
+								await press(at);
+								await sleep(400);
+								out.secondPress = heldLook(next);
+								// Step 3: still holding, moved down two rows and let go: the row lands there, selected, and Undo puts it back.
+								const to = { x: at.x, y: rowMiddle(row + 5) };
+								await glide(at, to);
+								out.secondDragging = !!view.contentDOM.querySelector('.cm-table-widget.is-dragging');
+								await release(to);
+								out.landed = view.state.doc.line(first + 1 + row + 5).text.startsWith(`| Row ${row + 3} `);
+								out.afterMove = { row: selected(row + 5), ...selection(), left: document.querySelectorAll(PRESSED).length };
+								await key('z', { meta: true });
+								out.undone = view.state.doc.toString() === text;
+								await leaveAll(view);
+								await restore(view, text);
+								// Step 5: the table selected whole, as a press beside it selects it, then a row's handle pressed and held.
+								await toRow();
+								model().select(model());
+								await sleep(300);
+								out.whole = whole();
+								const third = await gripFor(row + 3);
+								const there = centre(third);
+								await press(there);
+								await sleep(400);
+								out.wholePress = heldLook(third);
+								await release(there);
+								out.afterWholePress = { row: selected(row + 3), left: document.querySelectorAll(PRESSED).length };
+							} catch (error) {
+								out.error = String(error?.stack ?? error).slice(0, 300);
+								await mouse('mouseReleased', { x: 5, y: 5 }, 0);
+							}
 							await leaveAll(view);
 							await restore(view, text);
 							out.crashed = crashed(view);
 							out.rows = rowsRight(view).length;
+							out.pressing = view.scrollDOM.matches('.selectable-tables-pressing');
 							return out;
 						};
 						const held = [await heldFor('Frozen table 2000 by 12', 300), await heldFor('Table 2000 by 12', 300)];
@@ -5352,12 +5383,12 @@
 							await leaveAll(view);
 							await restore(view, text);
 						}
-						check('Own 233: in both long notes, a row dragged two rows down and back, let go where it started, stays selected, with nothing moved and no handle left looking held', held.every((o) => o.dragging && o.kept && o.afterDrag.row && !o.afterDrag.whole && o.afterDrag.left === 0), held.map((o) => ({ note: o.note, dragging: o.dragging, kept: o.kept, afterDrag: o.afterDrag })));
-						check('Own 234: right after, a press on the handle three rows down looks held for the whole press: the closed hand and Obsidian\'s held colors, as the first press does', held.every((o) => o.firstPress.held && o.secondPress.held), held.map((o) => ({ note: o.note, first: o.firstPress, second: o.secondPress })));
-						check('Own 235: still holding, moved down two rows and let go, the row lands there and stays selected, and one Undo puts it back', held.every((o) => o.secondDragging && o.landed && o.afterMove.row && o.afterMove.left === 0 && o.undone), held.map((o) => ({ note: o.note, dragging: o.secondDragging, landed: o.landed, afterMove: o.afterMove, undone: o.undone })));
-						check('Own 236: with the table selected whole, a press on a row\'s handle looks held, and let go, selects the row', held.every((o) => o.whole && o.wholePress.held && o.afterWholePress.row && o.afterWholePress.left === 0), held.map((o) => ({ note: o.note, whole: o.whole, press: o.wholePress, after: o.afterWholePress })));
+						check('Own 233: in both long notes, a row dragged two rows down and back, let go where it started, stays selected, with nothing moved and no handle left looking held', held.every((o) => o.dragging && o.kept && o.afterDrag.row && !o.afterDrag.whole && o.afterDrag.left === 0), held.map((o) => ({ note: o.note, error: o.error, dragging: o.dragging, kept: o.kept, afterDrag: o.afterDrag })));
+						check('Own 234: right after, a press on the handle three rows down looks held for the whole press: the closed hand and Obsidian\'s held colors, as the first press does', held.every((o) => o.firstPress.held && o.secondPress.held), held.map((o) => ({ note: o.note, error: o.error, first: o.firstPress, second: o.secondPress })));
+						check('Own 235: still holding, moved down two rows and let go, the row lands there and stays selected, and one Undo puts it back', held.every((o) => o.secondDragging && o.landed && o.afterMove.row && o.afterMove.left === 0 && o.undone), held.map((o) => ({ note: o.note, error: o.error, dragging: o.secondDragging, landed: o.landed, afterMove: o.afterMove, undone: o.undone })));
+						check('Own 236: with the table selected whole, a press on a row\'s handle looks held, and let go, selects the row', held.every((o) => o.whole && o.wholePress.held && o.afterWholePress.row && o.afterWholePress.left === 0), held.map((o) => ({ note: o.note, error: o.error, whole: o.whole, press: o.wholePress, after: o.afterWholePress })));
 						check('Own 237: at the top of Table 2000 by 12, Column 2 dragged one column right and back, let go where it started, stays selected as a column', columnBack.grip && columnBack.dragging && columnBack.kept && columnBack.column && columnBack.left === 0, columnBack);
-						check('Own 238: no handle stays looking held after a click or a right-click on a handle, and nothing crashed', ['row', 'column'].every((kind) => gripMenusOn[`${kind} held after click`] === 0 && gripMenusOn[`${kind} held after right-click`] === 0) && held.every((o) => o.crashed === 0 && o.rows === 0), { clicks: ['row', 'column'].map((kind) => [gripMenusOn[`${kind} held after click`], gripMenusOn[`${kind} held after right-click`]]), held: held.map(({ note, crashed, rows }) => ({ note, crashed, rows })) });
+						check('Own 238: no handle stays looking held after a click or a right-click on a handle, the note\'s text can be selected again after a drag, and nothing crashed', ['row', 'column'].every((kind) => gripMenusOn[`${kind} held after click`] === 0 && gripMenusOn[`${kind} held after right-click`] === 0) && held.every((o) => o.crashed === 0 && o.rows === 0 && !o.pressing), { clicks: ['row', 'column'].map((kind) => [gripMenusOn[`${kind} held after click`], gripMenusOn[`${kind} held after right-click`]]), held: held.map(({ note, crashed, rows, pressing }) => ({ note, crashed, rows, pressing })) });
 					} finally {
 						await closeMenus();
 						preview.profile.on = false;

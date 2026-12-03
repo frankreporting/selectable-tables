@@ -30,7 +30,10 @@ import { gripMenu, moveTo, selectWhole } from './table-commands';
  * The pressed handle looks held for the whole press by a class of the plugin's (BMT-181), not by the browser's `:active`:
  * selecting the row can have the editor take the box around a long table's blocks out of the page and put it back
  * during the press, and the browser then drops `:active`, so the hand stayed open. The release of a drag ignores the
- * browser's click, which in a frozen table went to the block and selected the table whole.
+ * browser's click, which in a frozen table went to the block and selected the table whole. And while a mouse or a pen
+ * presses a handle, the note's text can't be selected: the browser's own selection by dragging moved the page's selection
+ * into the space above the drawn lines as the pointer moved, and the editor took that as a caret at the note's start, so
+ * a long table's row lost its selection as the drag began.
  */
 
 /** What a drag needs from the table: the model, in model.ts. */
@@ -65,7 +68,9 @@ export interface DragTable extends Span {
 /** On the copy of the handle that follows the pointer (styles.css). */
 const DRAGGED_CLASS = 'selectable-tables-dragged';
 /** On the pressed handle, for as long as it's pressed: Obsidian's held look (styles.css). */
-export const PRESSED_CLASS = 'selectable-tables-pressed-grip';
+const PRESSED_CLASS = 'selectable-tables-pressed-grip';
+/** On the note's scroller while a mouse or a pen presses a handle: the note's text can't be selected (styles.css). */
+const PRESSING_CLASS = 'selectable-tables-pressing';
 /** On the layer over a table where rows or columns pin, in the note's scroller, and on its part that moves sideways with the table. */
 export const LAYER_CLASS = 'selectable-tables-drag-layer';
 const SLIDER_CLASS = 'selectable-tables-drag-slider';
@@ -218,6 +223,7 @@ class Drag {
 		// The row or column is selected as a range of cells, as Obsidian selects it, and a finger's as its first cell: an
 		// open cell closes first.
 		this.whole = event.pointerType !== 'touch';
+		if (this.whole) view.scrollDOM.addClass(PRESSING_CLASS);
 		if (this.whole) selectWhole(view, table, kind, this.origin);
 		else selectAt(view, { table: () => table, cell: kind === 'row' ? { row: cell.row, column: 0 } : { row: 0, column: cell.column } });
 		this.frame = this.win.requestAnimationFrame(this.tick);
@@ -427,6 +433,7 @@ class Drag {
 		this.done = true;
 		if (current === this) current = null;
 		this.grip.removeClass(PRESSED_CLASS);
+		this.view.scrollDOM.removeClass(PRESSING_CLASS);
 		this.win.cancelAnimationFrame(this.frame);
 		this.win.removeEventListener('pointermove', this.onMove, true);
 		this.win.removeEventListener('pointerup', this.onUp, true);

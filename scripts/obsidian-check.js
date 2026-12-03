@@ -4499,14 +4499,14 @@
 							const fern = cellOf(view, on, null, 1, 0).getBoundingClientRect();
 							const to = { x: from.x, y: fern.top + fern.height / 2 };
 							await glide(from, to);
-							const line = view.contentDOM.querySelector('.table-drag-target.mod-row');
+							const line = view.scrollDOM.querySelector('.table-drag-target.mod-row');
 							out.rowLine = line ? Math.round(line.getBoundingClientRect().top + line.getBoundingClientRect().height / 2 - fern.top) : null;
 							out.dragging = !!view.contentDOM.querySelector('.cm-table-widget.is-dragging');
 							await release(to);
 							out.afterRow = view.state.doc.toString();
 							out.cellAfterRow = on ? tableAt(view, null)?.cell ?? null : undefined;
 							out.anchorAfterRow = on ? preview.cells(view)?.anchor ?? null : undefined;
-							out.leftOver = view.contentDOM.querySelectorAll('.table-drag-target, .selectable-tables-dragged, .cm-table-widget.is-dragging').length;
+							out.leftOver = view.scrollDOM.querySelectorAll('.table-drag-target, .selectable-tables-drag-layer, .selectable-tables-dragged, .cm-table-widget.is-dragging').length;
 							await key('z', { meta: true });
 							out.undoneRow = view.state.doc.toString() === text;
 							await leaveAll(view);
@@ -4516,7 +4516,7 @@
 							const notes = cellOf(view, on, null, 0, 2).getBoundingClientRect();
 							const end = { x: notes.left + notes.width / 2, y: start.y };
 							await glide(start, end);
-							const colLine = view.contentDOM.querySelector('.table-drag-target.mod-col');
+							const colLine = view.scrollDOM.querySelector('.table-drag-target.mod-col');
 							out.colLine = colLine ? Math.round(colLine.getBoundingClientRect().left + colLine.getBoundingClientRect().width / 2 - notes.right) : null;
 							await release(end);
 							out.afterColumn = view.state.doc.toString();
@@ -4655,7 +4655,7 @@
 							const other = second.view.editor.cm;
 							other.dispatch({ changes: { from: other.state.doc.length, insert: '\nFrom the second pane.' } });
 							await sleep(300);
-							const during = view.contentDOM.querySelectorAll('.table-drag-target, .selectable-tables-dragged, .cm-table-widget.is-dragging').length;
+							const during = view.scrollDOM.querySelectorAll('.table-drag-target, .selectable-tables-drag-layer, .selectable-tables-dragged, .cm-table-widget.is-dragging').length;
 							await release(to);
 							const after = view.state.doc.toString();
 							second.detach();
@@ -4735,7 +4735,7 @@
 						await glide(edge, still, 4);
 						await frames(4);
 						const landed = landingAt(still.y);
-						const line = view.contentDOM.querySelector('.table-drag-target.mod-row');
+						const line = view.scrollDOM.querySelector('.table-drag-target.mod-row');
 						const lineShown = !!line?.isConnected;
 						await release(still);
 						const rowMs = preview.profile.frames ? preview.profile.drag / preview.profile.frames : null;
@@ -4985,6 +4985,245 @@
 						check('Own 99: past row 300 of Frozen table 2000 by 12, the pinned header\'s grip for Column 2 is in the pane, and dragged onto Column 3 it writes what the same drag writes at the table\'s top', deep.pinned && deep.reachable && !!deep.afterDeep && deep.afterDeep !== deep.text && deep.afterDeep === deep.afterPlace, { pinned: deep.pinned, reachable: deep.reachable, deep: deepText(deep.afterDeep), place: deepText(deep.afterPlace) });
 						check('Own 99: there, a right-click on it shows the same menu as at the table\'s top', deep.deepPinnedAtClick && !!deep.deepMenu?.length && deep.deepMenu.join() === deep.placeMenu?.join(), { pinnedAtClick: deep.deepPinnedAtClick, deep: deep.deepMenu, place: deep.placeMenu });
 						check('Own 99: nothing crashed, and the drawing matches the text', crashed(view) === 0 && rowsRight(view).length === 0, { crashed: crashed(view), rows: rowsRight(view).slice(0, 5) });
+
+						// Own 226 to Own 232 (BMT-180): in a frozen table moved sideways with its header pinned, a dragged row's
+						// and column's blue line is drawn over what pins, in a layer of its own over the table: in Plants, a table
+						// of one block, whose real header pins, and past row 300 of Frozen table 2000 by 12, where the one header
+						// does. What's on top along the line is found by a hit test, with the line taking presses for that moment.
+						const linesFor = async (note, heading, deepRow, slide) => {
+							view = await open(note);
+							await sleep(800);
+							await leaveAll(view);
+							const text = view.state.doc.toString();
+							const start = heading ? text.indexOf(`## ${heading}`) : 0;
+							const model = () => models(view).find((m) => m.from > start);
+							const pane = view.scrollDOM.getBoundingClientRect();
+							const toPlace = async () => {
+								if (heading) {
+									view.dispatch({ effects: view.constructor.scrollIntoView(start, { y: 'start' }) });
+									await sleep(500);
+									await frames(4);
+									view.scrollDOM.scrollTop += model().cellElement({ row: 0, column: 0 }).getBoundingClientRect().bottom - pane.top + 200;
+								} else {
+									const first = view.state.doc.lineAt(model().from).number;
+									view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(first + 2 + deepRow).from, { y: 'center' }) });
+								}
+								await sleep(800);
+								await frames(4);
+								const m = model();
+								m.scrollSideways(-m.sideways().scroll);
+								m.slideBy(slide);
+								await sleep(400);
+								await frames(4);
+								return m;
+							};
+							const round = (n) => Math.round(n * 10) / 10;
+							const lineCount = () => view.scrollDOM.querySelectorAll('.table-drag-target').length;
+							const leftOver = () => view.scrollDOM.querySelectorAll('.table-drag-target, .selectable-tables-drag-layer, .selectable-tables-dragged, .cm-table-widget.is-dragging').length;
+							const layerLine = (kind) => view.scrollDOM.querySelector(`.selectable-tables-drag-layer .table-drag-target.mod-${kind}`);
+							const onTop = (line, x, y) => {
+								line.style.pointerEvents = 'auto';
+								const el = document.elementFromPoint(x, y);
+								line.style.pointerEvents = '';
+								return el === line ? 'line' : `${el?.tagName ?? ''}.${el?.className?.toString().slice(0, 50) ?? ''}`;
+							};
+							// Its color, thickness and corners against a line in the table's own box, where a block's line was drawn.
+							const look = (m, line) => {
+								const before = createDiv(line.className);
+								m.boxes.find((b) => b.isConnected).querySelector('.table-wrapper').appendChild(before);
+								const was = getComputedStyle(before, '::after');
+								const now = getComputedStyle(line, '::after');
+								const size = line.classList.contains('mod-row') ? 'height' : 'width';
+								const out = { same: now.backgroundColor === was.backgroundColor && now[size] === was[size] && now.borderRadius === was.borderRadius, color: now.backgroundColor, size: now[size] };
+								before.remove();
+								return out;
+							};
+							// How far a line lies from the nearest of the rows' or columns' edges drawn.
+							const offEdge = (edges, at) => Math.min(...edges.map((e) => Math.abs(e - at)));
+							const out = { note };
+							let m = await toPlace();
+							const area = m.dragArea(pane.top + pane.height / 2);
+							out.setup = { pinned: m.pins.pinned, slid: m.sideways().scroll, rows: area.rows, strip: area.strip };
+							if (!area.rows || area.strip === null) return out;
+							const stripX = area.strip - 30;
+							const freeX = area.strip + 60;
+							// A row: the body row at the pane's middle, by its handle in the strip's copy, dragged two rows down.
+							{
+								const y = pane.top + pane.height * 0.45;
+								const hit = document.elementFromPoint(freeX, y)?.closest('td');
+								const row = hit ? m.cellAt(hit)?.row : null;
+								await hoverAt({ x: stripX, y });
+								const grip = Array.from(document.querySelectorAll('.selectable-tables-moving-grip')).find((g) => g.isConnected && m.cellAt(g)?.row === row);
+								out.row = { row, grip: !!grip };
+								if (grip) {
+									const from = centre(grip);
+									await press(from);
+									const below = m.cellElement({ row: row + 2, column: 1 }).getBoundingClientRect();
+									const to = { x: from.x, y: below.top + below.height / 2 + 2 };
+									await glide(from, to);
+									await frames(4);
+									const line = layerLine('row');
+									out.row.line = !!line;
+									out.row.inBlocks = view.contentDOM.querySelectorAll('.table-drag-target').length;
+									if (line) {
+										const lr = line.getBoundingClientRect();
+										const box = m.sidewaysBox();
+										const strip = Array.from(view.contentDOM.querySelectorAll('.selectable-tables-strip')).find((s) => s.getBoundingClientRect().height > 0)?.getBoundingClientRect();
+										const edges = [];
+										for (let r = row - 1; r <= row + 4; r++) {
+											const cell = m.cellElement({ row: r, column: 1 })?.getBoundingClientRect();
+											if (cell) edges.push(cell.top, cell.bottom);
+										}
+										out.row.onTop = { frozen: onTop(line, stripX, lr.top), other: onTop(line, freeX + 100, lr.top), pastBox: onTop(line, box.right + 6, lr.top) };
+										out.row.offEdge = round(offEdge(edges, lr.top));
+										out.row.start = strip ? round(lr.left - strip.left) : null;
+										out.row.look = look(m, line);
+									}
+									// Onto the pinned rows, clear of the band where the note scrolls: no line, and the note stays.
+									const scrolled = view.scrollDOM.scrollTop;
+									const pinnedY = Math.max(area.rows.top + (area.rows.bottom - area.rows.top) * 0.7, pane.top + 16 * devicePixelRatio + 4);
+									await glide(to, { x: from.x, y: pinnedY }, 6);
+									await frames(4);
+									out.row.underPinned = { lines: lineCount(), scrolled: view.scrollDOM.scrollTop - scrolled };
+									await glide({ x: from.x, y: pinnedY }, to, 4);
+									await frames(3);
+									out.row.back = lineCount();
+									if (heading) {
+										// A change from a second pane on the same note cancels the drag.
+										const layoutBefore = app.workspace.getLayout();
+										const second = app.workspace.getLeaf('split');
+										await second.openFile(app.vault.getAbstractFileByPath(`${note}.md`), { state: { mode: 'source', source: false } });
+										await sleep(400);
+										const other = second.view.editor.cm;
+										other.dispatch({ changes: { from: other.state.doc.length, insert: '\nFrom the second pane.' } });
+										await sleep(300);
+										out.row.afterCancel = leftOver();
+										await release(to);
+										out.row.afterRelease = leftOver();
+										second.detach();
+										await sleep(300);
+										if (app.workspace.rootSplit.children.length > 1) {
+											await app.workspace.changeLayout(layoutBefore);
+											await sleep(800);
+										}
+										view = await open(note);
+										await sleep(300);
+									} else {
+										await key('Escape');
+										out.row.afterCancel = leftOver();
+										await release(to);
+										out.row.afterRelease = leftOver();
+									}
+								}
+							}
+							await leaveAll(view);
+							await restore(view, text);
+							m = await toPlace();
+							// A column: the header cell drawn on top a little past the strip, by its handle above the pinned header,
+							// dragged one column on; then over the frozen column; then held at the box's side, where the table moves.
+							{
+								const a = m.dragArea(pane.top + pane.height / 2);
+								const headY = a.rows.top + 8;
+								const head = document.elementFromPoint(a.strip + 150, headY)?.closest('th');
+								const column = head ? m.cellAt(head)?.column : null;
+								const body = document.elementFromPoint(freeX, pane.top + pane.height * 0.6)?.closest('tr');
+								const edgesNow = () => Array.from(body?.cells ?? []).flatMap((cell) => {
+									const r = cell.getBoundingClientRect();
+									return [r.left, r.right];
+								});
+								if (head) await hoverAt({ x: a.strip + 150, y: headY });
+								const grip = head?.querySelector(':scope > .table-col-drag-handle');
+								out.column = { column, grip: !!grip, oneHeader: !!head?.closest('.selectable-tables-header') };
+								const next = column !== null && column !== undefined ? body?.cells[column + 1]?.getBoundingClientRect() : null;
+								if (grip && next) {
+									const from = centre(grip);
+									await press(from);
+									const to = { x: next.left + next.width / 2 + 4, y: from.y };
+									await glide(from, to);
+									await frames(4);
+									const line = layerLine('col');
+									out.column.line = !!line;
+									out.column.inBlocks = view.contentDOM.querySelectorAll('.table-drag-target').length;
+									if (line) {
+										const lr = line.getBoundingClientRect();
+										const bar = m.sideways().bar?.getBoundingClientRect();
+										out.column.onTop = { header: onTop(line, lr.left, headY), rows: onTop(line, lr.left, pane.top + pane.height * 0.5) };
+										out.column.offEdge = round(offEdge(edgesNow(), lr.left));
+										out.column.top = round(lr.top - a.rows.top);
+										out.column.bottom = round(lr.bottom - Math.min(a.table.bottom, bar?.top ?? Infinity));
+										out.column.look = look(m, line);
+									}
+									const over = { x: a.strip - 40, y: from.y };
+									await glide(to, over, 6);
+									await frames(4);
+									out.column.underStrip = lineCount();
+									const side = { x: m.sidewaysBox().right - 3, y: from.y };
+									await glide(over, side, 10);
+									const slidFrom = m.sideways().scroll;
+									preview.profile.on = true;
+									preview.profile.drag = 0;
+									preview.profile.frames = 0;
+									let worst = 0;
+									let seen = 0;
+									for (let i = 0; i < 40; i++) {
+										await frames(1);
+										const l = layerLine('col');
+										if (!l) continue;
+										worst = Math.max(worst, offEdge(edgesNow(), l.getBoundingClientRect().left));
+										seen++;
+									}
+									out.column.slid = { moved: round(m.sideways().scroll - slidFrom), frames: seen, worst: round(worst) };
+									out.column.ms = preview.profile.frames ? preview.profile.drag / preview.profile.frames : null;
+									preview.profile.on = false;
+									await key('Escape');
+									out.column.afterCancel = leftOver();
+									await release(side);
+									out.column.afterRelease = leftOver();
+								}
+							}
+							// Deep in the long table, a row held at the pane's bottom as the note scrolls: its work a frame, timed.
+							if (!heading) {
+								await leaveAll(view);
+								await restore(view, text);
+								m = await toPlace();
+								const y = pane.top + pane.height * 0.45;
+								const hit = document.elementFromPoint(freeX, y)?.closest('td');
+								const row = hit ? m.cellAt(hit)?.row : null;
+								await hoverAt({ x: stripX, y });
+								const grip = Array.from(document.querySelectorAll('.selectable-tables-moving-grip')).find((g) => g.isConnected && m.cellAt(g)?.row === row);
+								if (grip) {
+									const from = centre(grip);
+									await press(from);
+									preview.profile.on = true;
+									preview.profile.drag = 0;
+									preview.profile.frames = 0;
+									const edge = { x: from.x, y: pane.bottom - 3 };
+									await glide(from, edge);
+									await sleep(1500);
+									out.rowMs = preview.profile.frames ? preview.profile.drag / preview.profile.frames : null;
+									preview.profile.on = false;
+									await key('Escape');
+									await release(edge);
+								}
+							}
+							await leaveAll(view);
+							await restore(view, text);
+							out.kept = view.state.doc.toString() === text;
+							out.crashed = crashed(view);
+							return out;
+						};
+						const plantsLines = await linesFor('Frozen tables', 'Plants', null, 60);
+						const deepLines = await linesFor('Frozen table 2000 by 12', null, 300, 80);
+						const both = [plantsLines, deepLines];
+						const setUp = (o) => o.setup.pinned.rows && o.setup.pinned.columns && o.setup.slid > 0 && !!o.setup.rows && o.setup.strip !== null;
+						check('Own 226: in a frozen table moved sideways with its header pinned, a dragged row\'s line is drawn over the frozen column and the other columns, on a row\'s edge, from the frozen column\'s start, clipped at the table\'s box: in Plants and past row 300 of Frozen table 2000 by 12', both.every((o) => setUp(o) && o.row?.line && o.row.inBlocks === 0 && o.row.onTop?.frozen === 'line' && o.row.onTop.other === 'line' && o.row.onTop.pastBox !== 'line' && o.row.offEdge <= 1 && o.row.start !== null && Math.abs(o.row.start) <= 1), both.map((o) => ({ note: o.note, setup: o.setup, row: o.row })));
+						check('Own 227: there, a dragged column\'s line is drawn over the pinned header and down the rows, on a column\'s edge, from the pinned header\'s top to the table\'s end or its scrollbar', both.every((o) => setUp(o) && o.column?.line && o.column.inBlocks === 0 && o.column.onTop?.header === 'line' && o.column.onTop.rows === 'line' && o.column.offEdge <= 1 && Math.abs(o.column.top) <= 1 && Math.abs(o.column.bottom) <= 1) && deepLines.column?.oneHeader === true, both.map((o) => ({ note: o.note, column: o.column })));
+						check('Own 228: held at the table\'s side, the table moves, and the column\'s line lies on a column\'s edge in every frame', both.every((o) => o.column?.slid?.moved > 100 && o.column.slid.frames >= 30 && o.column.slid.worst <= 1), both.map((o) => ({ note: o.note, slid: o.column?.slid })));
+						check('Own 229: where the landing is under the pinned rows or the frozen column, no line shows, and the note doesn\'t scroll for it; back over the rows, it shows again', both.every((o) => o.row?.underPinned?.lines === 0 && o.row.underPinned.scrolled === 0 && o.row.back === 1 && o.column?.underStrip === 0), both.map((o) => ({ note: o.note, underPinned: o.row?.underPinned, back: o.row?.back, underStrip: o.column?.underStrip })));
+						check('Own 230: nothing of the drag is left after a change from a second pane, Escape, or letting go, and the note is as it was', both.every((o) => o.row?.afterCancel === 0 && o.row.afterRelease === 0 && o.column?.afterCancel === 0 && o.column.afterRelease === 0 && o.kept && o.crashed === 0), both.map((o) => ({ note: o.note, row: [o.row?.afterCancel, o.row?.afterRelease], column: [o.column?.afterCancel, o.column?.afterRelease], kept: o.kept, crashed: o.crashed })));
+						check('Own 231: the line looks as a line in the table\'s own box does: its color, thickness and corners', both.every((o) => o.row?.look?.same && o.column?.look?.same), both.map((o) => ({ note: o.note, row: o.row?.look, column: o.column?.look })));
+						results.push({ name: 'Own 232 drag work per frame in Frozen table 2000 by 12 (ms)', ok: true, detail: { row: deepLines.rowMs, column: deepLines.column?.ms } });
+						check('Own 232: in Frozen table 2000 by 12, a drag\'s own work stays within 1 ms a frame, a row\'s as the note scrolls and a column\'s as the table moves', deepLines.rowMs != null && deepLines.rowMs <= 1 && deepLines.column?.ms != null && deepLines.column.ms <= 1, { row: deepLines.rowMs, column: deepLines.column?.ms });
 					} finally {
 						await closeMenus();
 						preview.profile.on = false;

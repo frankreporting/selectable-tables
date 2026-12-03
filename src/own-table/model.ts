@@ -27,7 +27,7 @@ import { cellPlace } from './cell-write';
 import { clickLinksAsContent, hoverLinksAsEditor } from './hover-links';
 import { ACTIVE_COLUMN_CLASS, ACTIVE_ROW_CLASS, addButtons, addGrips, BUTTONS, gripOf, GRIPS, MovingGrip, tableControls } from './grips';
 import type { DragTable } from './drag';
-import { columnExtents, type DragArea, type Extent } from './drag-sums';
+import { columnExtents, type DragArea, type Extent, type LineArea } from './drag-sums';
 import { type Align, alignOf, cellsOf, columnAt, type LineChange, linesOf, markdownOf, rowSplices, type TableLines } from './shape';
 import { copyRange, paintRange, rangeKey } from './range';
 
@@ -791,6 +791,26 @@ export class Model implements Span, DrawnTable, DragTable {
 			strip: this.pins.stripEdge(this.rtl),
 			rtl: this.rtl,
 		};
+	}
+
+	/**
+	 * Where a dragged handle's line goes in a table where rows or columns pin, so it's drawn over them (drag.ts, BMT-180),
+	 * measured from the block nearest `y`: `dragArea`, with the box the table moves sideways in, inside its borders; the
+	 * table's left as laid out, its place on the screen less the sideways move its animation gives it now, read together so
+	 * they agree; and the top of its scrollbar. Null where nothing pins.
+	 */
+	lineArea(y: number): LineArea | null {
+		const pinned = this.pins.pinned;
+		if (!pinned.rows && !pinned.columns) return null;
+		const area = this.dragArea(y);
+		const box = this.boxNow();
+		const wrapper = this.blocks.find((each) => each?.dom.isConnected)?.table.parentElement;
+		if (!area || !box || !wrapper) return null;
+		const left = box.getBoundingClientRect().left + box.clientLeft;
+		const transform = getComputedStyle(wrapper).transform;
+		const moved = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : 0;
+		const bar = this.bar?.dom.getBoundingClientRect().top ?? null;
+		return { ...area, inner: { left, right: left + box.clientWidth }, rest: area.table.left - moved, bar };
 	}
 
 	/** The cell a drawn cell element is, or null for a filler row's. */
@@ -2550,7 +2570,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	 */
 	private dress(block: Block): void {
 		const bar = this.bar;
-		const slide = bar ? `${this.dir === 'rtl' ? '' : '-'}${this.slide}px` : '';
+		const slide = this.sliding()?.slide ?? '';
 		const room = bar && block.index === this.blockCount - 1 ? this.padBottom() + BAR_HEIGHT : null;
 		const key = bar ? `${bar.name} ${slide} ${room}` : '';
 		if (key === block.dressed) return;
@@ -2564,6 +2584,14 @@ export class Model implements Span, DrawnTable, DragTable {
 			block.dom.style.removeProperty(TIMELINE_VARIABLE);
 			block.dom.style.removeProperty(SLIDE_VARIABLE);
 		}
+	}
+
+	/**
+	 * What the table's blocks follow sideways, for whatever has to move with them: the name of its scrollbar's timeline,
+	 * and how far they move at the bar's end, toward the table's start. Null while it has no bar.
+	 */
+	sliding(): { timeline: string; slide: string } | null {
+		return this.bar ? { timeline: this.bar.name, slide: `${this.dir === 'rtl' ? '' : '-'}${this.slide}px` } : null;
 	}
 
 	/** Whether a sideways swipe over the table moves it: it's wider than its box, on a computer. */

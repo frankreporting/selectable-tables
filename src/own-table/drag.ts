@@ -3,7 +3,7 @@ import type { Text } from '@codemirror/state';
 import type { Grid } from '../editor/decide';
 import { selectAt } from '../editor/freeze-commands';
 import type { Cell, Span } from '../editor/table-text';
-import { DRAG_START, edgeScroll, type Extent, landing, targetEdge } from './drag-sums';
+import { columnLine, DRAG_START, edgeScroll, type Extent, landing, type LineArea, rowLine, targetEdge } from './drag-sums';
 import { profile, timed } from './profile';
 import { gripMenu, moveTo, selectWhole } from './table-commands';
 
@@ -16,6 +16,10 @@ import { gripMenu, moveTo, selectWhole } from './table-commands';
  * The table may be drawn as blocks of 100 rows with only the rows near the pane in the page, so the row being dragged
  * can leave the page as the note scrolls: the handle that moves is a copy, put in the first cell of the row under the
  * pointer, and the landing is worked out from the table's heights, not from rows in the page.
+ *
+ * In a table where rows or columns pin, the line goes in a layer of its own over the table (BMT-180), since what pins is
+ * drawn over the table and covered the line where it crossed: the frozen columns' strip, a table of one block's pinned
+ * header, and a long table's one header (header.ts), outside its blocks. Elsewhere it goes in the blocks, as Obsidian's.
  *
  * With a mouse or a pen, the press selects the row or column as a range of cells, which stays selected through the drag,
  * and the moved one is selected after, as in Obsidian; a press that doesn't move leaves it selected, and only a
@@ -46,10 +50,89 @@ export interface DragTable extends Span {
 	sidewaysBox(): DOMRect | null;
 	scrollSideways(dx: number): void;
 	setDragging(on: boolean): void;
+	/** Where the line goes over what pins, on the screen, measured from the block nearest `y`: null where nothing pins. */
+	lineArea(y: number): LineArea | null;
+	/** What the table's blocks follow sideways: its scrollbar's timeline, and how far they move. Null while it has none. */
+	sliding(): { timeline: string; slide: string } | null;
 }
 
 /** On the copy of the handle that follows the pointer (styles.css). */
 const DRAGGED_CLASS = 'selectable-tables-dragged';
+/** On the layer over a table where rows or columns pin, in the note's scroller, and on its part that moves sideways with the table. */
+export const LAYER_CLASS = 'selectable-tables-drag-layer';
+const SLIDER_CLASS = 'selectable-tables-drag-slider';
+const SLIDES_CLASS = 'selectable-tables-drag-slides';
+
+/** Where the note's scrolling content starts, on the screen: what the layer is placed from. */
+interface Origin {
+	top: number;
+	left: number;
+}
+
+function originOf(scroller: HTMLElement): Origin {
+	const rect = scroller.getBoundingClientRect();
+	return { top: rect.top + scroller.clientTop - scroller.scrollTop, left: rect.left + scroller.clientLeft - scroller.scrollLeft };
+}
+
+/** Sets a style only when it changes: the layer is placed every frame of a drag. */
+function setStyle(el: HTMLElement, name: string, value: string | null): void {
+	if (value === null) {
+		if (el.style.getPropertyValue(name)) el.style.removeProperty(name);
+	} else if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+}
+
+/**
+ * The layer that holds the line over a table where rows or columns pin: in the note's scroller, above the one header, as
+ * wide as the box the table moves sideways in, which clips the line as the box clips the table. Its top is the scrolling
+ * content's, so the line moves with the note as the note scrolls, as a line in a block did. A row's line lies in it
+ * across the table, the table not moving sideways while a row is dragged; a column's lies in a part placed where the
+ * table starts as laid out, which follows the table's scrollbar as the blocks do (styles.css), so the line keeps up with
+ * the table as it moves, on the compositor: placed from where the table is drawn, it trailed by a frame, since a
+ * scroll-driven animation's new place is read only on the next one.
+ */
+class Layer {
+	readonly dom: HTMLDivElement;
+	private readonly slider: HTMLDivElement;
+	readonly line: HTMLDivElement;
+
+	constructor(
+		scroller: HTMLElement,
+		private readonly kind: 'row' | 'column',
+	) {
+		this.dom = scroller.createDiv(LAYER_CLASS);
+		this.dom.setAttribute('aria-hidden', 'true');
+		this.slider = this.dom.createDiv(SLIDER_CLASS);
+		this.line = createDiv(`table-drag-target mod-${kind === 'row' ? 'row' : 'col'}`);
+	}
+
+	/**
+	 * Puts the layer over the table's box, from `area`, and the line where `place` says, in the layer for a row's and in
+	 * its sliding part for a column's, or takes it out with null.
+	 */
+	place(area: LineArea, origin: Origin, sliding: { timeline: string; slide: string } | null, place: { left: number; top: number; width?: number; height?: number } | null): void {
+		setStyle(this.dom, 'left', `${area.inner.left - origin.left}px`);
+		setStyle(this.dom, 'width', `${area.inner.right - area.inner.left}px`);
+		setStyle(this.slider, 'left', `${area.rest - area.inner.left}px`);
+		this.slider.toggleClass(SLIDES_CLASS, !!sliding);
+		setStyle(this.slider, '--selectable-tables-x', sliding?.timeline ?? null);
+		setStyle(this.slider, '--selectable-tables-slide', sliding?.slide ?? null);
+		const line = this.line;
+		if (!place) {
+			line.remove();
+			return;
+		}
+		const host = this.kind === 'row' ? this.dom : this.slider;
+		if (line.parentElement !== host) host.appendChild(line);
+		setStyle(line, 'left', `${place.left}px`);
+		setStyle(line, 'top', `${place.top}px`);
+		if (place.width !== undefined) setStyle(line, 'width', `${place.width}px`);
+		if (place.height !== undefined) setStyle(line, 'height', `${place.height}px`);
+	}
+
+	remove(): void {
+		this.dom.remove();
+	}
+}
 
 /** The drag going on, at most one at a time. */
 let current: Drag | null = null;
@@ -84,6 +167,8 @@ class Drag {
 	private land: Extent | null = null;
 	private copy: HTMLElement | null = null;
 	private readonly lines: HTMLElement[] = [];
+	/** The line's layer, in a table where rows or columns pin. */
+	private layer: Layer | null = null;
 	private done = false;
 
 	constructor(
@@ -214,6 +299,8 @@ class Drag {
 		const scroller = this.view.scrollDOM;
 		const layout = this.table.rowLayout(this.y);
 		if (!layout) return;
+		const area = this.table.lineArea(this.y);
+		const origin = area && originOf(scroller);
 		const { dy } = edgeScroll(scroller.getBoundingClientRect(), this.x, this.y, dt, this.win.devicePixelRatio || 1);
 		const from = scroller.scrollTop;
 		const scroll = dy ? Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, from + dy)) - from : 0;
@@ -223,7 +310,11 @@ class Drag {
 		const land = this.table.rowAtHeight(Math.max(0, Math.min(layout.height, middle - top)));
 		this.land = land;
 		const edge = targetEdge(land, this.origin);
-		const wrapper = edge === null ? null : this.table.wrapperAt(layout.top + edge);
+		// Over what pins, the line's place in the layer, unless it lands under the pinned rows: on the screen, the edge is
+		// where it will be once the note has scrolled; in the note's content, where it is now.
+		const span = area && edge !== null ? rowLine(area, layout.top + edge - scroll) : null;
+		const over = span && origin && { left: span.left - area.inner.left, top: layout.top + edge! - origin.top, width: span.right - span.left };
+		const wrapper = area || edge === null ? null : this.table.wrapperAt(layout.top + edge);
 		const line = wrapper && { left: 0, top: layout.top + edge! - wrapper.getBoundingClientRect().top, width: wrapper.querySelector('table')?.offsetWidth ?? 0 };
 		// The copy goes in the first cell of the row under it, which is in the page, being on the screen.
 		const copyTop = Math.max(top, Math.min(top + layout.height - this.length, middle - this.length / 2));
@@ -231,6 +322,7 @@ class Drag {
 		const hostTop = host ? host.getBoundingClientRect().top + host.clientTop - scroll : 0;
 		if (scroll) scroller.scrollTop = from + scroll;
 		this.placeLines(wrapper && line ? [wrapper] : [], () => line!);
+		this.placeLayer(area, origin, over);
 		this.placeCopy(host, () => ({ top: copyTop - hostTop }));
 	}
 
@@ -240,6 +332,9 @@ class Drag {
 	 */
 	private placeColumn(dt: number): void {
 		const box = this.table.sidewaysBox();
+		// Read before the table moves, so the table's place and its move agree.
+		const area = this.table.lineArea(this.y);
+		const origin = area && originOf(this.view.scrollDOM);
 		const { dx } = box ? edgeScroll(box, this.x, this.y, dt, this.win.devicePixelRatio || 1) : { dx: 0 };
 		if (dx) this.table.scrollSideways(dx);
 		const layout = this.table.columnLayout();
@@ -251,14 +346,20 @@ class Drag {
 		// runs right to left, its right; else on its end edge.
 		const rtl = this.table.rtl;
 		const x = !land || land.index === this.origin ? null : land.index < this.origin === !rtl ? land.start : land.end;
-		this.placeLines(x === null ? [] : this.table.wrappers(), (wrapper) => {
-			const table = wrapper.querySelector('table');
-			return { left: (table?.offsetLeft ?? 0) + x!, top: table?.offsetTop ?? 0, height: table?.offsetHeight ?? 0 };
-		});
+		// Over what pins, from the table's start as laid out, in the part of the layer that moves with the table, unless it
+		// lands under the frozen columns.
+		const span = area && x !== null ? columnLine(area, layout.left + x) : null;
+		const over = span && origin && { left: x!, top: span.top - origin.top, height: span.bottom - span.top };
 		const left = Math.max(layout.left, Math.min(layout.left + layout.width - this.length, middle - this.length / 2));
 		const pressed = this.grip.isConnected ? this.grip.parentElement : null;
 		const host = pressed ?? this.table.cellElement({ row: 0, column: this.origin });
-		this.placeCopy(host, (cell) => ({ left: left - cell.getBoundingClientRect().left - cell.clientLeft }));
+		const hostLeft = host ? host.getBoundingClientRect().left + host.clientLeft : 0;
+		this.placeLayer(area, origin, over);
+		this.placeLines(x === null || area ? [] : this.table.wrappers(), (wrapper) => {
+			const table = wrapper.querySelector('table');
+			return { left: (table?.offsetLeft ?? 0) + x!, top: table?.offsetTop ?? 0, height: table?.offsetHeight ?? 0 };
+		});
+		this.placeCopy(host, () => ({ left: left - hostLeft }));
 	}
 
 	/** Obsidian's blue line, in each block's box that shows it: `place` gives where, in that box. */
@@ -278,6 +379,17 @@ class Drag {
 			if (width !== undefined) line.style.width = `${width}px`;
 			if (height !== undefined) line.style.height = `${height}px`;
 		});
+	}
+
+	/** The line over what pins, where `place` says in its layer, or none; and no layer where nothing pins. */
+	private placeLayer(area: LineArea | null, origin: Origin | null, place: { left: number; top: number; width?: number; height?: number } | null): void {
+		if (!area || !origin) {
+			this.layer?.remove();
+			this.layer = null;
+			return;
+		}
+		this.layer ??= new Layer(this.view.scrollDOM, this.kind);
+		this.layer.place(area, origin, this.table.sliding(), place);
 	}
 
 	private placeCopy(host: HTMLElement | null, place: (host: HTMLElement) => { top?: number; left?: number }): void {
@@ -317,6 +429,8 @@ class Drag {
 		this.copy = null;
 		for (const line of this.lines) line.remove();
 		this.lines.length = 0;
+		this.layer?.remove();
+		this.layer = null;
 		if (this.started) this.table.setDragging(false);
 	}
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clickOpens, columnExtents, type DragArea, edgeScroll, landing, lookAt, overPinned, targetEdge, zoneScroll } from '../src/own-table/drag-sums';
+import { clickOpens, columnExtents, columnLine, type DragArea, edgeScroll, landing, type LineArea, lookAt, overPinned, rowLine, targetEdge, zoneScroll } from '../src/own-table/drag-sums';
 
 const pane = { top: 100, bottom: 700, left: 0, right: 800 };
 
@@ -91,6 +91,36 @@ test('what pins is the pinned rows and the strip, on the strip\'s side', () => {
 	assert.ok(!overPinned(pinned, 250, 400));
 	assert.ok(overPinned({ ...pinned, rows: null, rtl: true, strip: 600 }, 650, 400));
 	assert.ok(!overPinned({ ...pinned, rows: null, rtl: true, strip: 600 }, 550, 400));
+});
+
+/** Tall, slid 350 px toward its end, with its header pinned, a frozen column, and its scrollbar at the pane's bottom. */
+const frozenLine: LineArea = { ...tall, rows: { top: 116, bottom: 180 }, strip: 200, inner: { left: 50, right: 750 }, rest: 50, bar: 688 };
+
+test('in a frozen table, a dragged row\'s line runs from the table\'s start as laid out to its far end, and not under the pinned rows', () => {
+	assert.deepEqual(rowLine(frozenLine, 400), { left: 50, right: 900 });
+	// On the pinned rows' bottom edge, it shows; under them, or in the band above, it doesn't.
+	assert.deepEqual(rowLine(frozenLine, 180), { left: 50, right: 900 });
+	assert.equal(rowLine(frozenLine, 150), null);
+	assert.equal(rowLine(frozenLine, 105), null);
+	// Before rows pin, anywhere.
+	assert.deepEqual(rowLine({ ...frozenLine, rows: null }, 150), { left: 50, right: 900 });
+	// Right to left, slid the other way: from where its slide puts its left to its right as laid out.
+	const rtl = { ...frozenLine, rtl: true, strip: 600, table: { ...tall.table, left: 0, right: 1200 }, rest: -350 };
+	assert.deepEqual(rowLine(rtl, 400), { left: 0, right: 850 });
+});
+
+test('in a frozen table, a dragged column\'s line runs from the pinned header\'s top to the scrollbar, and not under the frozen columns', () => {
+	assert.deepEqual(columnLine(frozenLine, 400), { top: 116, bottom: 688 });
+	// On the strip's edge, it shows; under the strip, it doesn't.
+	assert.deepEqual(columnLine(frozenLine, 200), { top: 116, bottom: 688 });
+	assert.equal(columnLine(frozenLine, 150), null);
+	assert.equal(columnLine({ ...frozenLine, rtl: true, strip: 600 }, 650), null);
+	assert.deepEqual(columnLine({ ...frozenLine, rtl: true, strip: 600 }, 550), { top: 116, bottom: 688 });
+	// Before rows pin, from the header's top; with the scrollbar under the table, to its end.
+	assert.deepEqual(columnLine({ ...frozenLine, rows: null, bar: 3020 }, 400), { top: -2000, bottom: 3000 });
+	assert.deepEqual(columnLine({ ...frozenLine, bar: null }, 400), { top: 116, bottom: 3000 });
+	// The table's end above where rows pin: none.
+	assert.equal(columnLine({ ...frozenLine, table: { ...tall.table, bottom: 110 } }, 400), null);
 });
 
 test('a drag across cells scrolls the note near the pane\'s bottom, or just under the pinned rows, faster the deeper', () => {

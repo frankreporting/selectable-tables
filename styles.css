@@ -994,6 +994,36 @@ body {
 	}
 }
 
+/*
+ * A dragged handle's blue line in a table where rows or columns pin (drag.ts, BMT-180): in a layer of its own in the
+ * note's scroller, above the one header and what a block pins, so it crosses them. The layer starts at the top of the
+ * note's scrolling content, so the line moves with the note, and is as wide as the table's box, which clips the line as
+ * it clips the table. A column's line lies in a part that follows the table's scrollbar, as the blocks do. Presses pass
+ * through it all, as they did a line in a block.
+ */
+.markdown-source-view.mod-cm6 .cm-scroller > .selectable-tables-drag-layer {
+	position: absolute;
+	top: 0;
+	z-index: 7;
+	height: 0;
+	overflow-x: clip;
+	overflow-y: visible;
+	pointer-events: none;
+}
+
+.markdown-source-view.mod-cm6 .cm-scroller > .selectable-tables-drag-layer > .selectable-tables-drag-slider {
+	position: absolute;
+	top: 0;
+	width: 0;
+	height: 0;
+}
+
+.markdown-source-view.mod-cm6 .cm-scroller > .selectable-tables-drag-layer > .selectable-tables-drag-slider.selectable-tables-drag-slides {
+	will-change: transform;
+	animation: selectable-tables-slide linear both;
+	animation-timeline: var(--selectable-tables-x);
+}
+
 /* A table of more than 100 rows has its + below on its last block only: the one at its side runs every block. */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own:not(.selectable-tables-last) .table-row-btn {
 	display: none;

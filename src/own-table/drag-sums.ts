@@ -112,6 +112,46 @@ export function lookAt(area: DragArea, x: number, y: number): { x: number; y: nu
 	return { x: Math.max(left, Math.min(right, x)), y: top > bottom ? top : Math.max(top, Math.min(bottom, y)) };
 }
 
+/**
+ * Where a dragged handle's line goes in a table where rows or columns pin, drawn over them (drag.ts, BMT-180): a drag
+ * across cells' `DragArea`, with `inner`, the box the table moves sideways in, inside its borders, which clips the line
+ * as it clips the table; `rest`, the table's left as laid out, before its sideways move, where the frozen columns' strip
+ * starts; and `bar`, the top of the table's scrollbar, which lies over the table's rows while the table crosses the
+ * pane's bottom.
+ */
+export interface LineArea extends DragArea {
+	inner: { left: number; right: number };
+	rest: number;
+	bar: number | null;
+}
+
+/** How far a line may lie inside what pins and still show: what's measured differs by a fraction of a pixel. */
+const SLACK = 1;
+
+/**
+ * A dragged row's line, its edge at `y` on the screen: across the table's part beside the frozen columns, from the
+ * table's start as laid out, so it never runs into the margin where the moved handle is, to its far end where its slide
+ * puts it. Null where it lands under the pinned rows, which cover it.
+ */
+export function rowLine(area: LineArea, y: number): { left: number; right: number } | null {
+	const { rows, table, rest, rtl } = area;
+	if (rows && y < rows.bottom - SLACK) return null;
+	return rtl ? { left: table.left, right: rest + table.right - table.left } : { left: rest, right: table.right };
+}
+
+/**
+ * A dragged column's line, its edge at `x` on the screen: from the header's top, or the pinned header's while rows pin,
+ * so it stays out of the band above it where the moved handle is, to the table's end, or to its scrollbar where that lies
+ * over the rows. Null where it lands under the frozen columns, which cover it.
+ */
+export function columnLine(area: LineArea, x: number): { top: number; bottom: number } | null {
+	const { strip, rtl, rows, table, bar } = area;
+	if (strip !== null && (rtl ? x > strip + SLACK : x < strip - SLACK)) return null;
+	const top = rows ? rows.top : table.top;
+	const bottom = Math.min(table.bottom, bar ?? Infinity);
+	return bottom > top ? { top, bottom } : null;
+}
+
 /** Whether a place is on what pins: the pinned rows, or the frozen columns' strip. */
 export function overPinned(area: DragArea, x: number, y: number): boolean {
 	const { rows, strip, rtl } = area;

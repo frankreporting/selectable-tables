@@ -25,3 +25,18 @@ export function looseDiv(doc: Document): HTMLDivElement {
 	div.detach();
 	return div;
 }
+
+/**
+ * The browser's click for a release that ended a drag, a handle's or across cells: no cell opens, and the table isn't
+ * selected again. A drag's release often lands on another element than its press, and the click then goes to the nearest
+ * element holding both, which in a frozen table is the block, whose click selected the table whole (BMT-181).
+ */
+export function swallowClick(win: Window): void {
+	const swallow = (event: MouseEvent) => {
+		event.preventDefault();
+		event.stopPropagation();
+	};
+	win.addEventListener('click', swallow, { capture: true, once: true });
+	// The click comes in the same task as the release, if at all.
+	win.setTimeout(() => win.removeEventListener('click', swallow, true), 0);
+}

@@ -5,6 +5,7 @@ import { type Grid, sameCell, selectedTable } from '../editor/decide';
 import { escapeCell } from '../editor/extension';
 import { openCells, viewLayout } from '../editor/layout';
 import type { Cell, Span } from '../editor/table-text';
+import { swallowClick } from './dom';
 import { clickOpens, type DragArea, type Extent, landing, lookAt, overPinned, zoneScroll } from './drag-sums';
 import { profile, timed } from './profile';
 
@@ -143,17 +144,6 @@ function enter(view: EditorView, table: Span, anchor: Cell, head: Cell, focus = 
 	if (!cells) return false;
 	cells.selectRange(anchor, head, undefined, false);
 	return true;
-}
-
-/** The browser's click for a release that ended a range: no cell opens, and the table isn't selected again. */
-function swallowClick(win: Window): void {
-	const swallow = (event: MouseEvent) => {
-		event.preventDefault();
-		event.stopPropagation();
-	};
-	win.addEventListener('click', swallow, { capture: true, once: true });
-	// The click comes in the same task as the release, if at all.
-	win.setTimeout(() => win.removeEventListener('click', swallow, true), 0);
 }
 
 class CellDrag {

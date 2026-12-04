@@ -84,8 +84,11 @@ const LIFTED_CLASS = 'selectable-tables-lifted';
 const LIFTED_ROW_CLASS = 'selectable-tables-lifted-row';
 /** On a copy hidden so the real cells under it show: the open cell's row in the strip, or in the one header. */
 const HIDDEN_CLASS = 'selectable-tables-hidden-copy';
-/** A block's classes its stand-in in the header takes as they are: the selected table's, an open cell's, and how borders are drawn. */
-const LOOK_CLASSES = ['is-selected', 'has-focus', 'selectable-tables-own-borders', SLIDES_CLASS];
+/**
+ * A block's classes its stand-in in the header takes as they are: the selected table's, an open cell's, how borders are
+ * drawn, and a drag's, which shows a dragged handle's copy and hides the others, the header's own included (BMT-188).
+ */
+const LOOK_CLASSES = ['is-selected', 'has-focus', 'is-dragging', 'selectable-tables-own-borders', SLIDES_CLASS];
 /**
  * On the first block's table wrapper while its strip sits inside it, under the pinned rows, for an open cell in a frozen
  * row and a frozen column (`holdsCorner`).

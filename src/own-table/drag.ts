@@ -198,6 +198,9 @@ class Drag {
 		this.win = grip.ownerDocument.defaultView ?? window;
 		this.origin = kind === 'row' ? cell.row : cell.column;
 		this.doc = view.state.doc;
+		// Held first, then measured: a held row handle reaches over its row's lines in some themes (styles.css), and the
+		// copy that moves is as long as the held handle (BMT-188).
+		grip.addClass(PRESSED_CLASS);
 		const rect = grip.getBoundingClientRect();
 		this.x = this.startX = event.clientX;
 		this.y = this.startY = event.clientY;
@@ -205,7 +208,6 @@ class Drag {
 		this.length = kind === 'row' ? rect.height : rect.width;
 		this.width = kind === 'row' ? rect.width : rect.height;
 		this.pointerId = event.pointerId;
-		grip.addClass(PRESSED_CLASS);
 		this.win.addEventListener('pointermove', this.onMove, true);
 		this.win.addEventListener('pointerup', this.onUp, true);
 		this.win.addEventListener('pointercancel', this.onCancel, true);

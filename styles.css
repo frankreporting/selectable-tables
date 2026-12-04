@@ -1023,6 +1023,31 @@ body {
 }
 
 /*
+ * A held row handle runs the height of its row as drawn (BMT-188). Where a theme frames a selection with no border, as
+ * Minimal does, the row's lines lie past its tint, so the handle reaches over them, as far as a line is wide more than
+ * the frame's border; a theme framing it as wide as its lines, as Obsidian's own theme and Baseline do, gets no reach.
+ * It's drawn over the row below, whose frozen copy covers the space beside the strip.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own .table-row-drag-handle.selectable-tables-pressed-grip {
+	--selectable-tables-grip-reach: max(0px, calc(var(--table-border-width) - var(--table-selection-border-width)));
+
+	top: calc(-1 * var(--selectable-tables-grip-reach));
+	height: calc(100% + 2 * var(--selectable-tables-grip-reach));
+	z-index: 1;
+}
+
+/*
+ * In a table where anything pins, the selection's frame lies inside its cells (above), so a held or moving handle's
+ * outline lies inside it too, and lines up with the frame instead of standing out past it (BMT-188).
+ */
+@media (hover: hover) {
+	.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins .selectable-tables-pressed-grip,
+	.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins.is-dragging .selectable-tables-dragged {
+		box-shadow: inset 0 0 0 var(--table-selection-border-width) var(--table-selection-border-color);
+	}
+}
+
+/*
  * While a mouse or a pen presses a handle, the note's text can't be selected (drag.ts, BMT-181): the browser's own
  * selection by dragging moved the page's selection as the pointer moved, and the editor took it as a caret at the note's
  * start, so the row lost its selection.

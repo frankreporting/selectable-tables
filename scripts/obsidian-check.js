@@ -4295,6 +4295,33 @@
 						check('Own 81: the rows on screen above the edit stay where they were, after Delete row, Move row down, Add column to the right, and Delete row on a copy spaced by hand, and Sort doesn\'t scroll the note', stays(deleted) && stays(moved) && stays(column) && stays(spaced) && Math.abs(sortBottom.scroll - sortNow.scroll) <= 2, { deleted: [deleted.bottom, deleted.now], moved: [moved.bottom, moved.now], column: [column.bottom, column.now], spaced: [spaced.bottom, spaced.now], sort: [sortBottom, sortNow] });
 						results.push({ name: 'Own 81 timings (ms)', ok: true, detail: { deleteRow1500: deleted.ms, moveRow100: moved.ms, addColumn: column.ms, deleteRowSpaced: spaced.ms, sortColumn2: sortMs } });
 						check('Own 81: nothing crashed, and the drawing matches the text', crashed(view) === 0 && rowsRight(view).length === 0, { crashed: crashed(view), rows: rowsRight(view).slice(0, 5) });
+
+						// Own 244 (BMT-192): Undo of a menu's edit selects the cell it ran from: Move row down on Basil, then Cmd+Z.
+						const menuUndo = {};
+						{
+							view = await open('Two report tables');
+							await sleep(300);
+							await leaveAll(view);
+							const text = view.state.doc.toString();
+							const selected = () => {
+								const cells = preview.cells(view);
+								return cells?.selected ? `${cells.selected.row},${cells.selected.column}${cells.anchor ? ` from ${cells.anchor.row},${cells.anchor.column}` : ''}` : '-';
+							};
+							await pointAt(middle(cellOf(view, true, null, 2, 0)), 'right');
+							menuUndo.picked = await pick('Row', 'Move row down');
+							await sleep(300);
+							menuUndo.moved = /\| Cactus[^\n]*\n\| Basil/.test(view.state.doc.toString());
+							menuUndo.afterMove = selected();
+							await key('z', { meta: true });
+							for (let i = 0; i < 40 && selected() !== '2,0'; i++) await sleep(50);
+							menuUndo.undone = view.state.doc.toString() === text;
+							menuUndo.afterUndo = selected();
+							menuUndo.drawn = { crashed: crashed(view), rows: rowsRight(view).length };
+							await closeMenus();
+							await leaveAll(view);
+							await restore(view, text);
+						}
+						check('Own 244: Move row down from Basil\'s menu puts its row below Cactus\'s, Basil selected, and Cmd+Z puts the row back with Basil selected, not Cactus', menuUndo.picked && menuUndo.moved && menuUndo.afterMove === '3,0' && menuUndo.undone && menuUndo.afterUndo === '2,0' && menuUndo.drawn.crashed === 0 && menuUndo.drawn.rows === 0, menuUndo);
 					} finally {
 						await closeMenus();
 						if (hadNative) config.nativeMenus = nativeBefore;
@@ -4750,6 +4777,21 @@
 						await key('z', { meta: true });
 						await sleep(400);
 						check('Own 98: one Undo puts row 3 back', view.state.doc.toString() === tidyText, { first: bigLines().findIndex((l, i) => l !== linesBefore[i]) });
+						// Own 242 (BMT-192): that Undo selects row 3 again, as a row, in its place and in view.
+						{
+							const columns = models(view)[0].grid.columns(0);
+							const rowThree = () => {
+								const cell = models(view)[0]?.cell;
+								const anchor = preview.cells(view)?.anchor;
+								return cell?.row === 3 && cell.column === 0 && anchor?.row === 3 && anchor.column === columns - 1;
+							};
+							for (let i = 0; i < 40 && !rowThree(); i++) await sleep(50);
+							await frames(4);
+							const r = models(view)[0]?.cellElement({ row: 3, column: 0 })?.getBoundingClientRect();
+							const paneNow = view.scrollDOM.getBoundingClientRect();
+							const seen = { selected: rowThree(), cell: models(view)[0]?.cell, anchor: preview.cells(view)?.anchor, top: r && Math.round(r.top - paneNow.top), bottom: r && Math.round(paneNow.bottom - r.bottom) };
+							check('Own 242: in Table 2000 by 12, Undo of row 3 dragged past row 250 selects row 3 again in its place, in view', seen.selected && !!r && r.top >= paneNow.top - 1 && r.bottom <= paneNow.bottom + 1, seen);
+						}
 						await leaveAll(view);
 						await restore(view, tidyText);
 						await toTable();
@@ -5389,6 +5431,170 @@
 						check('Own 236: with the table selected whole, a press on a row\'s handle looks held, and let go, selects the row', held.every((o) => o.whole && o.wholePress.held && o.afterWholePress.row && o.afterWholePress.left === 0), held.map((o) => ({ note: o.note, error: o.error, whole: o.whole, press: o.wholePress, after: o.afterWholePress })));
 						check('Own 237: at the top of Table 2000 by 12, Column 2 dragged one column right and back, let go where it started, stays selected as a column', columnBack.grip && columnBack.dragging && columnBack.kept && columnBack.column && columnBack.left === 0, columnBack);
 						check('Own 238: no handle stays looking held after a click or a right-click on a handle, the note\'s text can be selected again after a drag, and nothing crashed', ['row', 'column'].every((kind) => gripMenusOn[`${kind} held after click`] === 0 && gripMenusOn[`${kind} held after right-click`] === 0) && held.every((o) => o.crashed === 0 && o.rows === 0 && !o.pressing), { clicks: ['row', 'column'].map((kind) => [gripMenusOn[`${kind} held after click`], gripMenusOn[`${kind} held after right-click`]]), held: held.map(({ note, crashed, rows, pressing }) => ({ note, crashed, rows, pressing })) });
+
+						// Own 239 to Own 243 (BMT-192): Undo of a drag selects the row or column the drag moved, back in its place, and
+						// Redo selects it where the drag put it: the note's history puts back text and the note's selection, and the
+						// plugin's selected cells aren't part of either, so they stayed where the drag left them. Row 300 of Frozen
+						// table 2000 by 12, as Brian found it, then Room and Cactus in Two report tables.
+						const undoDrag = { note: 'Frozen table 2000 by 12' };
+						{
+							view = await open('Frozen table 2000 by 12');
+							await sleep(1500);
+							await leaveAll(view);
+							const text = view.state.doc.toString();
+							const model = () => models(view)[0];
+							const first = view.state.doc.lineAt(model().from).number;
+							const columns = model().grid.columns(0);
+							const selection = () => ({ cell: model()?.cell ?? null, anchor: preview.cells(view)?.anchor ?? null });
+							const rowSelected = (r) => {
+								const { cell, anchor } = selection();
+								return cell?.row === r && cell.column === 0 && anchor?.row === r && anchor.column === columns - 1;
+							};
+							// Undo and Redo select their cells once the rows are drawn from the text they put back: waited for, up to 2 s.
+							const selects = async (want) => {
+								for (let i = 0; i < 40 && !want(); i++) await sleep(50);
+								await frames(3);
+								return want();
+							};
+							const rowTop = (r) => model()?.cellElement({ row: r, column: 0 })?.getBoundingClientRect().top ?? null;
+							const rowMiddle = (r) => {
+								const rect = model().cellElement({ row: r, column: 0 }).getBoundingClientRect();
+								return rect.top + rect.height / 2;
+							};
+							try {
+								const sideways = model().sideways();
+								if (sideways.scroll) model().scrollSideways(-sideways.scroll);
+								for (let i = 0; i < 2; i++) {
+									view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(first + 1 + 300).from, { y: 'center' }) });
+									await sleep(600);
+									let last = null;
+									for (let j = 0; j < 30; j++) {
+										await frames(2);
+										const top = rowTop(300);
+										if (top !== null && last !== null && Math.abs(top - last) < 0.5) break;
+										last = top;
+									}
+								}
+								// Step 1: Row 300's handle dragged five rows down and let go, then Cmd+Z.
+								let grip = null;
+								for (let i = 0; i < 3 && !grip; i++) {
+									grip = await rowGripOf(model(), 300);
+									if (!grip) await hoverAt({ x: 5, y: 5 });
+								}
+								const from = centre(grip);
+								await press(from);
+								const to = { x: from.x, y: rowMiddle(305) };
+								await glide(from, to);
+								await release(to);
+								undoDrag.landed = view.state.doc.line(first + 1 + 305).text.startsWith('| Row 300 ');
+								undoDrag.afterDrag = rowSelected(305);
+								await hoverAt({ x: 5, y: 5 });
+								const top290 = rowTop(290);
+								await key('z', { meta: true });
+								undoDrag.undoSelects = await selects(() => rowSelected(300));
+								undoDrag.undone = view.state.doc.toString() === text;
+								undoDrag.afterUndo = { ...selection(), moved290: top290 === null || rowTop(290) === null ? null : Math.round((rowTop(290) - top290) * 10) / 10 };
+								// The frozen Name column's copy of Row 300, drawn on top, shows the range too.
+								const shown = model().drawnCell({ row: 300, column: 0 });
+								undoDrag.copy = { pinned: !!shown && shown !== model().cellElement({ row: 300, column: 0 }), framed: !!shown?.classList.contains('is-selected') };
+								// Step 2: Cmd+Shift+Z moves it again, selected there; Cmd+Z once more puts it back, selected.
+								await key('z', { meta: true, shift: true });
+								undoDrag.redoSelects = await selects(() => rowSelected(305));
+								undoDrag.redone = view.state.doc.line(first + 1 + 305).text.startsWith('| Row 300 ');
+								await key('z', { meta: true });
+								undoDrag.againSelects = await selects(() => rowSelected(300));
+								undoDrag.again = view.state.doc.toString() === text;
+								// The keys go on from the row Undo selected: ↑ ends the range at its first cell, ↓ goes to the row below.
+								await real('ArrowUp');
+								const up = selection();
+								await real('ArrowDown');
+								const down = selection();
+								undoDrag.keys = { up, down, ok: up.cell?.row === 300 && up.cell.column === 0 && !up.anchor && down.cell?.row === 301 && down.cell.column === 0 };
+								undoDrag.drawn = { crashed: crashed(view), rows: rowsRight(view).length };
+							} catch (error) {
+								undoDrag.error = String(error?.stack ?? error).slice(0, 300);
+								await mouse('mouseReleased', { x: 5, y: 5 }, 0);
+							}
+							await leaveAll(view);
+							await restore(view, text);
+						}
+						check('Own 239: in Frozen table 2000 by 12, Row 300 dragged five rows down lands there selected, and Cmd+Z puts it back selected as a row, Row 305 not, with Row 290 staying put', undoDrag.landed && undoDrag.afterDrag && undoDrag.undone && undoDrag.undoSelects && undoDrag.afterUndo?.moved290 !== null && Math.abs(undoDrag.afterUndo.moved290) <= 1, undoDrag);
+						check('Own 239: the frozen column\'s copy of Row 300 shows the range too', undoDrag.copy?.pinned && undoDrag.copy.framed, undoDrag.copy);
+						check('Own 240: Cmd+Shift+Z moves Row 300 down five rows again, selected there, and Cmd+Z once more selects it back in its place', undoDrag.redone && undoDrag.redoSelects && undoDrag.again && undoDrag.againSelects, undoDrag);
+						check('Own 240: after Undo, the keys go on from Row 300, and the drawing matches the text', undoDrag.keys?.ok && undoDrag.drawn?.crashed === 0 && undoDrag.drawn.rows === 0, { keys: undoDrag.keys, drawn: undoDrag.drawn });
+						const undoColumn = {};
+						{
+							view = await open('Two report tables');
+							await sleep(300);
+							await leaveAll(view);
+							const text = view.state.doc.toString();
+							const model = () => tableAt(view, null);
+							const selection = () => ({ cell: model()?.cell ?? null, anchor: preview.cells(view)?.anchor ?? null });
+							const columnSelected = (c) => {
+								const { cell, anchor } = selection();
+								return cell?.row === 0 && cell.column === c && anchor?.row === model().grid.rows - 1 && anchor.column === c;
+							};
+							const rowSelected = (r) => {
+								const { cell, anchor } = selection();
+								return cell?.row === r && cell.column === 0 && anchor?.row === r && anchor.column === model().grid.columns(r) - 1;
+							};
+							const selects = async (want) => {
+								for (let i = 0; i < 40 && !want(); i++) await sleep(50);
+								await frames(2);
+								return want();
+							};
+							try {
+								// Step 3: Room's handle dragged one column right, then Cmd+Z and Cmd+Shift+Z.
+								const room = gripOf(view, true, null, 'column', 1);
+								const start = centre(room);
+								await press(start);
+								const notes = cellOf(view, true, null, 0, 2).getBoundingClientRect();
+								const end = { x: notes.left + notes.width / 2, y: start.y };
+								await glide(start, end);
+								await release(end);
+								undoColumn.moved = /\| Plant +\| Notes +\| Room/.test(view.state.doc.toString()) && columnSelected(2);
+								await key('z', { meta: true });
+								undoColumn.undoSelects = await selects(() => columnSelected(1));
+								undoColumn.undone = view.state.doc.toString() === text;
+								undoColumn.afterUndo = selection();
+								await key('z', { meta: true, shift: true });
+								undoColumn.redoSelects = await selects(() => columnSelected(2));
+								undoColumn.redone = /\| Plant +\| Notes +\| Room/.test(view.state.doc.toString());
+								undoColumn.afterRedo = selection();
+								await key('z', { meta: true });
+								await selects(() => columnSelected(1));
+								undoColumn.back = view.state.doc.toString() === text;
+								await leaveAll(view);
+								// Step 7: Cactus dragged above Fern, a click in the text below the table, then Cmd+Z: Cactus goes back,
+								// selected as a row.
+								const cactus = await rowGripOf(model(), 3);
+								const from = centre(cactus);
+								await press(from);
+								const fern = cellOf(view, true, null, 1, 0).getBoundingClientRect();
+								const to = { x: from.x, y: fern.top + fern.height / 2 };
+								await glide(from, to);
+								await release(to);
+								undoColumn.cactusMoved = /\| Cactus[^\n]*\n\| Fern/.test(view.state.doc.toString()) && rowSelected(1);
+								const line = view.state.doc.toString().indexOf('A short line between');
+								const coords = view.coordsAtPos(line + 3);
+								const inText = { x: coords.left + 2, y: (coords.top + coords.bottom) / 2 };
+								await press(inText);
+								await release(inText);
+								undoColumn.clickedAway = !model()?.cell && view.state.selection.main.head > model().to;
+								await key('z', { meta: true });
+								undoColumn.cactusSelects = await selects(() => rowSelected(3));
+								undoColumn.cactusUndone = view.state.doc.toString() === text;
+								undoColumn.afterCactus = selection();
+								undoColumn.drawn = { crashed: crashed(view), rows: rowsRight(view).length };
+							} catch (error) {
+								undoColumn.error = String(error?.stack ?? error).slice(0, 300);
+								await mouse('mouseReleased', { x: 5, y: 5 }, 0);
+							}
+							await leaveAll(view);
+							await restore(view, text);
+						}
+						check('Own 241: in Two report tables, Room dragged one column right lands after Notes selected; Cmd+Z puts it back selected as a column, and Cmd+Shift+Z moves it again, selected', undoColumn.moved && undoColumn.undone && undoColumn.undoSelects && undoColumn.redone && undoColumn.redoSelects && undoColumn.back, undoColumn);
+						check('Own 243: after a drag and a click in the text below the table, Cmd+Z puts the row back selected, and the drawing matches the text', undoColumn.cactusMoved && undoColumn.clickedAway && undoColumn.cactusUndone && undoColumn.cactusSelects && undoColumn.drawn?.crashed === 0 && undoColumn.drawn.rows === 0, undoColumn);
 					} finally {
 						await closeMenus();
 						preview.profile.on = false;
@@ -6948,6 +7154,36 @@
 						}
 						check('Own 137: a range across every column deletes its rows, across every row its columns, and across both the table; the cell beside them is selected; Undo brings each back', deletes.row.made === '2,2 from 2,0' && deletes.row.cells.length === 4 && deletes.row.cells[2][0] === 'B1' && deletes.row.at === '1,2' && deletes.column.made === '4,1 from 0,1' && deletes.column.cells[0].length === 2 && deletes.column.cells[4][1] === 'Water twice' && deletes.column.at === '4,1' && deletes.table.made === '4,2 from 0,0' && deletes.table.cells === null && Object.values(deletes).every((step) => step.undone), deletes);
 
+						// Own 245 (BMT-192): Undo of Backspace on a range selects the range again. In Two report tables, Fern, Kitchen,
+						// Basil and Balcony.
+						const rangeUndo = {};
+						{
+							await leave(view);
+							view = await open('Two report tables');
+							await sleep(300);
+							const reportsText = view.state.doc.toString();
+							rangeUndo.selected = await selectCell(view, under(view, null), 1, 0);
+							await key('ArrowRight', shift);
+							await key('ArrowDown', shift);
+							rangeUndo.made = where(view);
+							await key('Backspace');
+							const cells = cellsOf(tableText(view, null));
+							rangeUndo.emptied = [cells[1][0], cells[1][1], cells[2][0], cells[2][1]].every((cell) => cell === '') && cells[3][0] === 'Cactus';
+							rangeUndo.after = where(view);
+							await undo();
+							for (let i = 0; i < 40 && where(view) !== '2,1 from 1,0'; i++) await sleep(50);
+							await frames(2);
+							rangeUndo.undone = view.state.doc.toString() === reportsText;
+							rangeUndo.back = where(view);
+							rangeUndo.drawn = under(view, null)?.boxes[0]?.querySelectorAll('.is-selected').length ?? 0;
+							rangeUndo.open = opened(view);
+							await leave(view);
+							await restore(view, reportsText);
+							view = await open('Cell moves');
+							await sleep(300);
+						}
+						check('Own 245: in Two report tables, Backspace on Fern to Balcony empties the four cells, and Cmd+Z brings their text back with all four selected again, none open', rangeUndo.selected && rangeUndo.made === '2,1 from 1,0' && rangeUndo.emptied && rangeUndo.after === '1,0' && rangeUndo.undone && rangeUndo.back === '2,1 from 1,0' && rangeUndo.drawn === 4 && !rangeUndo.open, rangeUndo);
+
 						// Own 138: in Two report tables, Cut of Fern to Balcony, pasted on 7400: the second table grows a column and a row.
 						await leave(view);
 						view = await open('Two report tables');
@@ -7193,19 +7429,18 @@
 						const kinds = {};
 						for (let i = 0; i < 60; i++) {
 							if (!model.cells) {
-								// The table went: Undo brings it back, selected whole, and Enter selects a cell.
+								// The table went: Undo brings it back with what was selected before, the range that took it (BMT-192).
 								kinds['Undo of the table'] = (kinds['Undo of the table'] ?? 0) + 1;
 								await undo();
+								await frames(2);
 								const back = history.pop();
 								model = back.model;
 								if (view.state.doc.toString() !== back.text) fuzz.push({ step: i, what: 'undo of the table', text: false });
-								await key('Enter');
-								model.selected = model.selected ?? { row: 0, column: 0 };
-								model.anchor = null;
-								if (where(view) === '-' || !where(view).length) fuzz.push({ step: i, what: 'enter after undo', at: where(view) });
-								// Enter selects the cell Escape left, or the first.
-								const now = preview.cells(view)?.selected;
-								if (now) model.selected = { row: now.row, column: now.column };
+								const want = `${model.selected.row},${model.selected.column}${model.anchor ? ` from ${model.anchor.row},${model.anchor.column}` : ''}`;
+								if (where(view) !== want) {
+									fuzz.push({ step: i, what: 'undo of the table', at: where(view), want });
+									break;
+								}
 								continue;
 							}
 							const roll = random();
@@ -7250,23 +7485,14 @@
 								edits = true;
 							} else {
 								what = 'Undo';
-								tally(what);
 								const back = history.pop();
 								await undo();
+								await frames(2);
 								if (back) {
-									const kept = model.selected;
+									// Undo selects again what was selected before the step, a range as a range (BMT-192).
 									model = back.model;
-									// The cell selected stays where the step put it, if it's still in the table.
-									model.selected = kept && model.cells && kept.row < model.cells.length && kept.column < model.cells[0].length ? kept : null;
-									model.anchor = null;
 									if (view.state.doc.toString() !== back.text) fuzz.push({ step: i, what, undo: 'not one step' });
-									if (!model.selected) {
-										await key('Enter');
-										const now = preview.cells(view)?.selected;
-										model.selected = now ? { row: now.row, column: now.column } : { row: 0, column: 0 };
-									}
 								}
-								continue;
 							}
 							tally(what.split(' ')[0]);
 							if (edits && view.state.doc.toString() !== before.text) history.push(before);

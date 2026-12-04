@@ -75,6 +75,11 @@ export function boundsOf(a: Cell, b: Cell): Bounds {
 
 export const sameCell = (a: Cell, b: Cell) => a.row === b.row && a.column === b.column;
 
+/** The far end of a row or a column selected whole from its first cell: the row's last cell, or the column's last. */
+export function wholeEnd(grid: Grid, first: Cell, whole: 'row' | 'column'): Cell {
+	return whole === 'row' ? { row: first.row, column: Math.max(0, grid.columns(first.row) - 1) } : { row: Math.max(0, grid.rows - 1), column: first.column };
+}
+
 /** What the keys on a selected table or cell need to know. */
 export interface TableContext {
 	state: EditorState;

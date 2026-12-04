@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { history, isolateHistory, redo, undo } from '@codemirror/commands';
 import { EditorSelection, EditorState, type StateCommand, Transaction, type TransactionSpec } from '@codemirror/state';
 import { caretInTable, escape, landing, noCells, selectedTable, typeBelow } from '../src/editor/decide';
-import { byCell, cellCaret, selectedRecord, sideOf, wholeTable } from '../src/editor/selected';
+import { byCell, cellCaret, type CellsBack, cellsBack, type Picked, selectedRecord, sideOf, wholeTable } from '../src/editor/selected';
 import { caretAt, cellAt, type Span } from '../src/editor/table-text';
 import { layoutOf } from './notes';
 
@@ -279,5 +279,82 @@ describe("the plugin's caret for a selected cell (BMT-159)", () => {
 		const away = command(apply(cleared, { selection: EditorSelection.cursor(0), userEvent: 'select' }), undo);
 		assert.deepEqual(record(away), record(state));
 		assert.deepEqual(selected(away), SPAN);
+	});
+});
+
+describe("a table edit's cells through Undo and Redo (BMT-192)", () => {
+	const PLANTS = '| Plant  | Room    |\n| ------ | ------- |\n| Fern   | Kitchen |\n| Basil  | Balcony |\n| Cactus | Hall    |';
+	const NOTE = `Intro\n\n${PLANTS}\n\nAfter`;
+	const TABLE: Span = { from: NOTE.indexOf(PLANTS), to: NOTE.indexOf(PLANTS) + PLANTS.length };
+	const lines = PLANTS.split('\n');
+
+	/** A history command, with the effect its transaction carries. */
+	function history(state: EditorState, run: StateCommand): { state: EditorState; back: CellsBack | null } {
+		let back: CellsBack | null = null;
+		const next = command(state, (target) =>
+			run({
+				state: target.state,
+				dispatch: (tr) => {
+					for (const effect of tr.effects) if (effect.is(cellsBack)) back = effect.value;
+					target.dispatch(tr);
+				},
+			}),
+		);
+		return { state: next, back };
+	}
+
+	/** A table edit as `write` makes it: the table's lines written, the table kept selected by a cell, and its cells. */
+	function edit(state: EditorState, text: string, cell: { row: number; column: number }, was: Picked, now: Picked): EditorState {
+		const table = layoutOf(state).tableAt(TABLE.from)!;
+		const changes = state.changes({ from: table.from, to: table.to, insert: text });
+		const span = { from: table.from, to: table.from + text.length };
+		const selecting = byCell(span, caretAt(changes.apply(state.doc), span, cell), true);
+		return apply(state, { changes, selection: selecting.selection, effects: [selecting.effects, cellsBack.of({ from: table.from, was, now })], annotations: isolateHistory.of('full') });
+	}
+
+	const row = (index: number) => ({ cell: { row: index, column: 0 }, whole: 'row' as const });
+	const moved = [lines[0], lines[1], lines[3], lines[2], lines[4]].join('\n');
+	const selectedAt = (index: number) => apply(start(NOTE), byCell(TABLE, caretAt(start(NOTE).doc, TABLE, { row: index, column: 0 }), true));
+
+	test('Undo carries what was selected before the edit, and Redo what the edit left', () => {
+		const written = edit(selectedAt(1), moved, { row: 2, column: 0 }, row(1), row(2));
+		const undone = history(written, undo);
+		assert.equal(undone.state.doc.toString(), NOTE);
+		assert.deepEqual(undone.back, { from: TABLE.from, was: row(2), now: row(1) });
+		assert.deepEqual(selected(undone.state), TABLE);
+		const redone = history(undone.state, redo);
+		assert.equal(redone.state.doc.toString(), written.doc.toString());
+		assert.deepEqual(redone.back, { from: TABLE.from, was: row(1), now: row(2) });
+		assert.deepEqual(selected(redone.state), { from: TABLE.from, to: TABLE.from + moved.length });
+	});
+
+	test('two edits in a row undo to the selection before each, and a range comes back a range', () => {
+		const range = { cell: { row: 2, column: 1 }, anchor: { row: 1, column: 0 } };
+		const cleared = [lines[0], lines[1], '| Fern   |         |', '| Basil  |         |', lines[4]].join('\n');
+		const first = edit(selectedAt(1), cleared, { row: 1, column: 0 }, range, { cell: { row: 1, column: 0 }, anchor: null });
+		const second = edit(first, [lines[0], lines[1], '| Basil  |         |', '| Fern   |         |', lines[4]].join('\n'), { row: 2, column: 0 }, { cell: { row: 1, column: 0 }, anchor: null }, { cell: { row: 2, column: 0 }, anchor: null });
+		const once = history(second, undo);
+		assert.equal(once.state.doc.toString(), first.doc.toString());
+		assert.deepEqual(once.back?.now, { cell: { row: 1, column: 0 }, anchor: null });
+		const twice = history(once.state, undo);
+		assert.equal(twice.state.doc.toString(), NOTE);
+		assert.deepEqual(twice.back?.now, range);
+	});
+
+	test("an edit that takes the table away comes back with the table's cells, where the table starts", () => {
+		const state = selectedAt(2);
+		const gone = apply(state, { changes: { from: TABLE.from, to: TABLE.to }, selection: EditorSelection.cursor(TABLE.from), effects: cellsBack.of({ from: TABLE.from, was: { cell: { row: 2, column: 0 }, anchor: null }, now: null }), annotations: isolateHistory.of('full') });
+		const undone = history(gone, undo);
+		assert.equal(undone.state.doc.toString(), NOTE);
+		assert.deepEqual(undone.back, { from: TABLE.from, was: null, now: { cell: { row: 2, column: 0 }, anchor: null } });
+		assert.deepEqual(selected(undone.state), TABLE);
+	});
+
+	test('follows the table through text put in above it from elsewhere, before Undo', () => {
+		const written = edit(selectedAt(1), moved, { row: 2, column: 0 }, row(1), row(2));
+		const above = apply(written, { changes: { from: 0, insert: 'More ' }, annotations: Transaction.addToHistory.of(false) });
+		const undone = history(above, undo);
+		assert.equal(undone.state.doc.toString(), `More ${NOTE}`);
+		assert.deepEqual(undone.back, { from: TABLE.from + 5, was: row(2), now: row(1) });
 	});
 });

@@ -134,33 +134,81 @@ export interface LineArea extends DragArea {
 	inner: { left: number; right: number };
 	rest: number;
 	bar: number | null;
+	/** How many rows and columns the table freezes, where they pin: their drawn cells host a handle's copy over them. */
+	frozen: { rows: number; columns: number };
 }
 
 /** How far a line may lie inside what pins and still show: what's measured differs by a fraction of a pixel. */
 const SLACK = 1;
 
+/** Whether the table has moved sideways from its start: then its frozen columns' strip lies over other columns. */
+export function slid(area: LineArea): boolean {
+	return Math.abs(area.table.left - area.rest) > SLACK;
+}
+
+/**
+ * Whether a dragged handle's middle, `at` along the drag on the screen, is on what pins over other rows or columns
+ * (BMT-183): the pinned rows, the band above them included, while the table's top is past where they pin; or the frozen
+ * columns' strip while the table has moved sideways. A handle there lands nowhere, as Brian decided on 12/3: it would
+ * land on a row or column hidden under them, where no line can show. At the table's top, or its start, what's frozen is
+ * in its own place, and a handle lands there as in Obsidian's table.
+ */
+export function onPinned(area: LineArea, kind: 'row' | 'column', at: number): boolean {
+	if (kind === 'row') return !!area.rows && at < area.rows.bottom;
+	const { strip, rtl } = area;
+	return strip !== null && slid(area) && (rtl ? at > strip : at < strip);
+}
+
+/** The least speed a handle on what pins scrolls at, a share of the speed at the very edge, so it never seems stuck. */
+const LEAST = 1 / 8;
+
+/**
+ * How far to scroll this frame while a dragged handle's middle is on what pins (`onPinned`), toward the table's top or
+ * its start: the whole of the pinned rows, the band above them included, or of the strip, is the zone, from an eighth
+ * of the speed at the very edge where it meets the table's other rows or columns to all of it at the pane's top or the
+ * box's side. The note stops a pixel past where the table's top reaches where rows pin, so they stop pinning and the
+ * handle lands again. Negative scrolls up, or left; zero where the handle isn't on what pins.
+ */
+export function pinnedScroll(area: LineArea, kind: 'row' | 'column', at: number, dt: number): number {
+	if (!onPinned(area, kind, at)) return 0;
+	const speed = (zone: number, depth: number) => SPEED * dt * Math.max(LEAST, Math.min(1, zone > 0 ? depth / zone : 1));
+	if (kind === 'row') {
+		const { rows, pane, table } = area;
+		return Math.max(-speed(rows!.bottom - pane.top, rows!.bottom - at), table.top - rows!.top - SLACK);
+	}
+	// The last step takes the rest of the way and a pixel more, which the table's slide stops at its start: one that left
+	// a pixel to go stopped there, the table then counting as at its start.
+	const { strip, inner, rtl, table, rest } = area;
+	const away = Math.abs(table.left - rest);
+	const step = rtl ? speed(inner.right - strip!, at - strip!) : speed(strip! - inner.left, strip! - at);
+	const by = away - step <= SLACK ? away + SLACK : step;
+	return rtl ? by : -by;
+}
+
 /**
  * A dragged row's line, its edge at `y` on the screen: across the table's part beside the frozen columns, from the
  * table's start as laid out, so it never runs into the margin where the moved handle is, to its far end where its slide
- * puts it. Null where it lands under the pinned rows, which cover it.
+ * puts it; and `y`, kept to the pinned rows' bottom, where a row the handle lands on runs on under them.
  */
-export function rowLine(area: LineArea, y: number): { left: number; right: number } | null {
+export function rowLine(area: LineArea, y: number): { left: number; right: number; y: number } {
 	const { rows, table, rest, rtl } = area;
-	if (rows && y < rows.bottom - SLACK) return null;
-	return rtl ? { left: table.left, right: rest + table.right - table.left } : { left: rest, right: table.right };
+	const at = rows ? Math.max(y, rows.bottom) : y;
+	return rtl ? { left: table.left, right: rest + table.right - table.left, y: at } : { left: rest, right: table.right, y: at };
 }
 
 /**
  * A dragged column's line, its edge at `x` on the screen: from the header's top, or the pinned header's while rows pin,
  * so it stays out of the band above it where the moved handle is, to the table's end, or to its scrollbar where that lies
- * over the rows. Null where it lands under the frozen columns, which cover it.
+ * over the rows; and `x`, kept to the strip's edge while the table has moved sideways, where a column the handle lands
+ * on runs on under it. At the table's start the strip lies over the frozen columns themselves, so a line on them shows,
+ * over it. Null where the table's end is above where rows pin.
  */
-export function columnLine(area: LineArea, x: number): { top: number; bottom: number } | null {
+export function columnLine(area: LineArea, x: number): { top: number; bottom: number; x: number } | null {
 	const { strip, rtl, rows, table, bar } = area;
-	if (strip !== null && (rtl ? x > strip + SLACK : x < strip - SLACK)) return null;
+	const at = strip === null || !slid(area) ? x : rtl ? Math.min(x, strip) : Math.max(x, strip);
 	const top = rows ? rows.top : table.top;
 	const bottom = Math.min(table.bottom, bar ?? Infinity);
-	return bottom > top ? { top, bottom } : null;
+	return bottom > top ? { top, bottom, x: at } : null;
 }
 
 /** Whether a place is on what pins: the pinned rows, or the frozen columns' strip. */

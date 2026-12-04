@@ -4,7 +4,7 @@ import type { Grid } from '../editor/decide';
 import { selectAt } from '../editor/freeze-commands';
 import type { Cell, Span } from '../editor/table-text';
 import { swallowClick } from './dom';
-import { columnLine, DRAG_START, edgeScroll, type Extent, landing, type LineArea, rowHandle, rowLine, targetEdge } from './drag-sums';
+import { columnLine, DRAG_START, edgeScroll, type Extent, landing, type LineArea, onPinned, pinnedScroll, rowHandle, rowLine, targetEdge } from './drag-sums';
 import { profile, timed } from './profile';
 import { gripMenu, moveTo, selectWhole } from './table-commands';
 
@@ -22,6 +22,10 @@ import { gripMenu, moveTo, selectWhole } from './table-commands';
  * In a table where rows or columns pin, the line goes in a layer of its own over the table (BMT-180), since what pins is
  * drawn over the table and covered the line where it crossed: the frozen columns' strip, a table of one block's pinned
  * header, and a long table's one header (header.ts), outside its blocks. Elsewhere it goes in the blocks, as Obsidian's.
+ *
+ * Frozen rows and columns take a drop only at the table's top or start, as in Obsidian's table (BMT-183): on the pinned
+ * rows deep in the table, or on the frozen columns with the table moved sideways, a handle lands nowhere, with no line, and
+ * the note scrolls up, or the table slides back, until they're in their own place.
  *
  * With a mouse or a pen, the press selects the row or column as a range of cells, which stays selected through the drag,
  * and the moved one is selected after, as in Obsidian; a press that doesn't move leaves it selected, and only a
@@ -325,28 +329,35 @@ class Drag {
 		if (!layout) return;
 		const area = this.table.lineArea(this.y);
 		const origin = area && originOf(scroller);
-		const { dy } = edgeScroll(scroller.getBoundingClientRect(), this.x, this.y, dt, this.win.devicePixelRatio || 1);
+		const middle = this.y - this.offset;
+		// On the pinned rows deep in the table, the handle lands nowhere, and the note scrolls up until they're in their own
+		// place at the table's top (BMT-183).
+		const pinned = !!area && onPinned(area, 'row', middle);
+		const { dy: edgeDy } = edgeScroll(scroller.getBoundingClientRect(), this.x, this.y, dt, this.win.devicePixelRatio || 1);
+		const dy = pinned ? Math.min(edgeDy, pinnedScroll(area, 'row', middle, dt)) : edgeDy;
 		const from = scroller.scrollTop;
 		const scroll = dy ? Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, from + dy)) - from : 0;
 		// Where the table's top will be once the note has scrolled.
 		const top = layout.top - scroll;
-		const middle = this.y - this.offset;
-		const land = this.table.rowAtHeight(Math.max(0, Math.min(layout.height, middle - top)));
+		const land = pinned ? null : this.table.rowAtHeight(Math.max(0, Math.min(layout.height, middle - top)));
 		this.land = land;
-		const edge = targetEdge(land, this.origin);
-		// Over what pins, the line's place in the layer, unless it lands under the pinned rows: on the screen, the edge is
-		// where it will be once the note has scrolled; in the note's content, where it is now.
+		const edge = land ? targetEdge(land, this.origin) : null;
+		// Over what pins, the line's place in the layer, kept to the pinned rows' bottom: on the screen, the edge is where it
+		// will be once the note has scrolled; in the note's content, that less the scroll still to come.
 		const span = area && edge !== null ? rowLine(area, layout.top + edge - scroll) : null;
-		const over = span && origin && { left: span.left - area.inner.left, top: layout.top + edge! - origin.top, width: span.right - span.left };
+		const over = span && origin && { left: span.left - area.inner.left, top: span.y + scroll - origin.top, width: span.right - span.left };
 		const wrapper = area || edge === null ? null : this.table.wrapperAt(layout.top + edge);
 		const line = wrapper && { left: 0, top: layout.top + edge! - wrapper.getBoundingClientRect().top, width: wrapper.querySelector('table')?.offsetWidth ?? 0 };
 		// The copy goes in the first cell of the row under its bottom edge, which is in the page, being on the screen, where
 		// that cell is drawn on top: in a table with a frozen column, the strip's copy of it, which lies over the real row and
-		// hid a copy there (BMT-188).
+		// hid a copy there (BMT-188). On the pinned rows, the first cell of the pinned row under its top edge, which the note's
+		// scroll doesn't move, since a pinned row is drawn over those pinned below it, the header over the rest (BMT-183): in
+		// one under its bottom edge, the header covered the copy's top as the table's top came back.
 		const handle = rowHandle(layout.height, middle - top, this.length);
 		const copyTop = top + handle.top;
-		const host = this.table.drawnCell({ row: this.table.rowAtHeight(handle.hostAt).index, column: 0 });
-		const hostTop = host ? host.getBoundingClientRect().top + host.clientTop - scroll : 0;
+		const onRows = area?.rows && copyTop < area.rows.bottom ? this.pinnedRow(area.frozen.rows, copyTop + 0.5) : null;
+		const host = onRows?.cell ?? this.table.drawnCell({ row: this.table.rowAtHeight(handle.hostAt).index, column: 0 });
+		const hostTop = onRows ? onRows.top : host ? host.getBoundingClientRect().top + host.clientTop - scroll : 0;
 		if (scroll) scroller.scrollTop = from + scroll;
 		this.placeLines(wrapper && line ? [wrapper] : [], () => line!);
 		this.placeLayer(area, origin, over);
@@ -362,31 +373,69 @@ class Drag {
 		// Read before the table moves, so the table's place and its move agree.
 		const area = this.table.lineArea(this.y);
 		const origin = area && originOf(this.view.scrollDOM);
-		const { dx } = box ? edgeScroll(box, this.x, this.y, dt, this.win.devicePixelRatio || 1) : { dx: 0 };
+		const middle = this.x - this.offset;
+		// On the frozen columns with the table moved sideways, the handle lands nowhere, and the table slides back until
+		// they're in their own place at its start (BMT-183).
+		const pinned = !!area && onPinned(area, 'column', middle);
+		const { dx: edgeDx } = box ? edgeScroll(box, this.x, this.y, dt, this.win.devicePixelRatio || 1) : { dx: 0 };
+		const back = pinned ? pinnedScroll(area, 'column', middle, dt) : 0;
+		const dx = back < 0 ? Math.min(edgeDx, back) : back > 0 ? Math.max(edgeDx, back) : edgeDx;
 		if (dx) this.table.scrollSideways(dx);
 		const layout = this.table.columnLayout();
 		if (!layout) return;
-		const middle = this.x - this.offset;
-		const land = landing(layout.columns, middle - layout.left, layout.width);
+		const land = pinned ? null : landing(layout.columns, middle - layout.left, layout.width);
 		this.land = land;
 		// Toward the table's first column, the line is on the landing column's start edge, its left or, in a table that
 		// runs right to left, its right; else on its end edge.
 		const rtl = this.table.rtl;
 		const x = !land || land.index === this.origin ? null : land.index < this.origin === !rtl ? land.start : land.end;
-		// Over what pins, from the table's start as laid out, in the part of the layer that moves with the table, unless it
-		// lands under the frozen columns.
+		// Over what pins, from the table's start as laid out, in the part of the layer that moves with the table, kept to
+		// the strip's edge.
 		const span = area && x !== null ? columnLine(area, layout.left + x) : null;
-		const over = span && origin && { left: x!, top: span.top - origin.top, height: span.bottom - span.top };
+		const over = span && origin && { left: span.x - layout.left, top: span.top - origin.top, height: span.bottom - span.top };
 		const left = Math.max(layout.left, Math.min(layout.left + layout.width - this.length, middle - this.length / 2));
+		// The copy goes in the pressed handle's header cell, or on the frozen columns, which lie over the other columns at
+		// the table's start too, in the frozen header cell nearest it, as drawn on top (BMT-183).
+		const strip = area?.strip ?? null;
+		const onStrip = strip !== null && (rtl ? left + this.length > strip : left < strip) ? this.frozenHeader(area!.frozen.columns, left + this.length / 2) : null;
 		const pressed = this.grip.isConnected ? this.grip.parentElement : null;
-		const host = pressed ?? this.table.cellElement({ row: 0, column: this.origin });
-		const hostLeft = host ? host.getBoundingClientRect().left + host.clientLeft : 0;
+		const host = onStrip?.cell ?? pressed ?? this.table.cellElement({ row: 0, column: this.origin });
+		const hostLeft = onStrip ? onStrip.left : host ? host.getBoundingClientRect().left + host.clientLeft : 0;
 		this.placeLayer(area, origin, over);
 		this.placeLines(x === null || area ? [] : this.table.wrappers(), (wrapper) => {
 			const table = wrapper.querySelector('table');
 			return { left: (table?.offsetLeft ?? 0) + x!, top: table?.offsetTop ?? 0, height: table?.offsetHeight ?? 0 };
 		});
 		this.placeCopy(host, () => ({ left: left - hostLeft }));
+	}
+
+	/** The first cell, as drawn on top, of the pinned row at `y` on the screen, kept within the pinned rows, and its top. */
+	private pinnedRow(rows: number, y: number): { cell: HTMLTableCellElement; top: number } | null {
+		let found: { cell: HTMLTableCellElement; top: number } | null = null;
+		for (let row = 0; row < rows; row++) {
+			const cell = this.table.drawnCell({ row, column: 0 });
+			if (!cell) continue;
+			const top = cell.getBoundingClientRect().top;
+			if (!found || top <= y) found = { cell, top: top + cell.clientTop };
+		}
+		return found;
+	}
+
+	/** The header cell, as drawn on top, of the frozen column nearest `x` on the screen, and its left. */
+	private frozenHeader(columns: number, x: number): { cell: HTMLTableCellElement; left: number } | null {
+		let found: { cell: HTMLTableCellElement; left: number } | null = null;
+		let away = Infinity;
+		for (let column = 0; column < columns; column++) {
+			const cell = this.table.drawnCell({ row: 0, column });
+			if (!cell) continue;
+			const rect = cell.getBoundingClientRect();
+			const gap = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
+			if (gap < away) {
+				found = { cell, left: rect.left + cell.clientLeft };
+				away = gap;
+			}
+		}
+		return found;
 	}
 
 	/** Obsidian's blue line, in each block's box that shows it: `place` gives where, in that box. */

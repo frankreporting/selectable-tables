@@ -5123,7 +5123,7 @@
 										out.row.start = strip ? round(lr.left - strip.left) : null;
 										out.row.look = look(m, line);
 									}
-									// Onto the pinned rows, clear of the band where the note scrolls: no line, and the note stays.
+									// Onto the pinned rows, clear of the band at the pane's top: no line, and the note scrolls up (BMT-183).
 									const scrolled = view.scrollDOM.scrollTop;
 									const pinnedY = Math.max(area.rows.top + (area.rows.bottom - area.rows.top) * 0.7, pane.top + 16 * devicePixelRatio + 4);
 									await glide(to, { x: from.x, y: pinnedY }, 6);
@@ -5197,10 +5197,13 @@
 										out.column.bottom = round(lr.bottom - Math.min(a.table.bottom, bar?.top ?? Infinity));
 										out.column.look = look(m, line);
 									}
+									// Onto the frozen column: no line, and the table slides back toward its start (BMT-183), read on the first
+									// frame there, before it's back.
 									const over = { x: a.strip - 40, y: from.y };
+									const slidOver = m.sideways().scroll;
 									await glide(to, over, 6);
-									await frames(4);
-									out.column.underStrip = lineCount();
+									await frames(1);
+									out.column.underStrip = { lines: lineCount(), back: round(m.sideways().scroll - slidOver), slid: m.sideways().scroll };
 									const side = { x: m.sidewaysBox().right - 3, y: from.y };
 									await glide(over, side, 10);
 									const slidFrom = m.sideways().scroll;
@@ -5263,7 +5266,7 @@
 						check('Own 226: in a frozen table moved sideways with its header pinned, a dragged row\'s line is drawn over the frozen column and the other columns, on a row\'s edge, from the frozen column\'s start, clipped at the table\'s box: in Plants and past row 300 of Frozen table 2000 by 12', both.every((o) => setUp(o) && o.row?.line && o.row.inBlocks === 0 && o.row.onTop?.frozen === 'line' && o.row.onTop.other === 'line' && o.row.onTop.pastBox !== 'line' && o.row.offEdge <= 1 && o.row.start !== null && Math.abs(o.row.start) <= 1), both.map((o) => ({ note: o.note, setup: o.setup, row: o.row })));
 						check('Own 227: there, a dragged column\'s line is drawn over the pinned header and down the rows, on a column\'s edge, from the pinned header\'s top to the table\'s end or its scrollbar', both.every((o) => setUp(o) && o.column?.line && o.column.inBlocks === 0 && o.column.onTop?.header === 'line' && o.column.onTop.rows === 'line' && o.column.offEdge <= 1 && Math.abs(o.column.top) <= 1 && Math.abs(o.column.bottom) <= 1) && deepLines.column?.oneHeader === true, both.map((o) => ({ note: o.note, column: o.column })));
 						check('Own 228: held at the table\'s side, the table moves, and the column\'s line lies on a column\'s edge in every frame', both.every((o) => o.column?.slid?.moved > 100 && o.column.slid.frames >= 30 && o.column.slid.worst <= 1), both.map((o) => ({ note: o.note, slid: o.column?.slid })));
-						check('Own 229: where the landing is under the pinned rows or the frozen column, no line shows, and the note doesn\'t scroll for it; back over the rows, it shows again', both.every((o) => o.row?.underPinned?.lines === 0 && o.row.underPinned.scrolled === 0 && o.row.back === 1 && o.column?.underStrip === 0), both.map((o) => ({ note: o.note, underPinned: o.row?.underPinned, back: o.row?.back, underStrip: o.column?.underStrip })));
+						check('Own 229: on the pinned rows, or on the frozen column slid, no line shows, and the note scrolls up or the table slides back (BMT-183); back over the rows, it shows again', both.every((o) => o.row?.underPinned?.lines === 0 && o.row.underPinned.scrolled < 0 && o.row.back === 1 && o.column?.underStrip?.lines === 0 && o.column.underStrip.back < 0 && o.column.underStrip.slid > 0), both.map((o) => ({ note: o.note, underPinned: o.row?.underPinned, back: o.row?.back, underStrip: o.column?.underStrip })));
 						check('Own 230: nothing of the drag is left after a change from a second pane, Escape, or letting go, and the note is as it was', both.every((o) => o.row?.afterCancel === 0 && o.row.afterRelease === 0 && o.column?.afterCancel === 0 && o.column.afterRelease === 0 && o.kept && o.crashed === 0), both.map((o) => ({ note: o.note, row: [o.row?.afterCancel, o.row?.afterRelease], column: [o.column?.afterCancel, o.column?.afterRelease], kept: o.kept, crashed: o.crashed })));
 						check('Own 231: the line looks as a line in the table\'s own box does: its color, thickness and corners', both.every((o) => o.row?.look?.same && o.column?.look?.same), both.map((o) => ({ note: o.note, row: o.row?.look, column: o.column?.look })));
 						results.push({ name: 'Own 232 drag work per frame in Frozen table 2000 by 12 (ms)', ok: true, detail: { row: deepLines.rowMs, column: deepLines.column?.ms } });
@@ -5595,6 +5598,255 @@
 						}
 						check('Own 241: in Two report tables, Room dragged one column right lands after Notes selected; Cmd+Z puts it back selected as a column, and Cmd+Shift+Z moves it again, selected', undoColumn.moved && undoColumn.undone && undoColumn.undoSelects && undoColumn.redone && undoColumn.redoSelects && undoColumn.back, undoColumn);
 						check('Own 243: after a drag and a click in the text below the table, Cmd+Z puts the row back selected, and the drawing matches the text', undoColumn.cactusMoved && undoColumn.clickedAway && undoColumn.cactusUndone && undoColumn.cactusSelects && undoColumn.drawn?.crashed === 0 && undoColumn.drawn.rows === 0, undoColumn);
+						// Own 246 to Own 252 (BMT-183): on the pinned rows deep in a table, or on the frozen columns with the table moved
+						// sideways, a dragged row or column lands nowhere: no line, its moving handle on top, and the note scrolls up, or
+						// the table slides back, until they're in their own place at the table's top or start, where it lands as in
+						// Obsidian's table. In Frozen table 2000 by 12 past row 300, Plants with its header pinned, and Tools, which
+						// freezes only its header row, under Baseline and Minimal.
+						const pinnedDrops = async (note, heading) => {
+							const out = { note, theme: app.customCss.theme };
+							view = await open(note);
+							await sleep(800);
+							await leaveAll(view);
+							const text = view.state.doc.toString();
+							const start = heading ? text.indexOf(`## ${heading}`) : 0;
+							const model = () => models(view).find((each) => each.from > start);
+							const first = view.state.doc.lineAt(model().from).number;
+							const pane = view.scrollDOM.getBoundingClientRect();
+							const round = (n) => Math.round(n * 10) / 10;
+							const lines = () => view.scrollDOM.querySelectorAll('.table-drag-target');
+							// Deep in the table, or its header pinned 600 px in, so a hold near the pane's top can't reach the table's top
+							// before it's measured, moved sideways by what `slide` gives.
+							const toPlace = async (slide) => {
+								if (heading) {
+									view.dispatch({ effects: view.constructor.scrollIntoView(start, { y: 'start' }) });
+									await sleep(500);
+									await frames(4);
+									view.scrollDOM.scrollTop += model().cellElement({ row: 0, column: 0 }).getBoundingClientRect().bottom - pane.top + 600;
+								} else view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(first + 1 + 300).from, { y: 'center' }) });
+								await sleep(800);
+								await frames(4);
+								const m = model();
+								m.scrollSideways(-m.sideways().scroll);
+								if (slide) m.slideBy(slide(m));
+								await sleep(400);
+								await frames(4);
+								return m;
+							};
+							// Whether the moving handle is what's on top at its ends and its middle, inside the pane and the table's box: held
+							// near the pane's top, its upper half lies above the pane, which clips it as it clips the note.
+							const onTop = (m, kind) => {
+								const copy = document.querySelector('.selectable-tables-dragged');
+								if (!copy) return false;
+								const r = copy.getBoundingClientRect();
+								const box = m.sidewaysBox();
+								const points = kind === 'row' ? [r.top + 3, r.top + r.height / 2, r.bottom - 3].filter((y) => y > pane.top + 1 && y < pane.bottom - 1).map((y) => [r.left + r.width / 2, y]) : [r.left + 3, r.left + r.width / 2, r.right - 3].filter((x) => x > box.left + 1 && x < box.right - 1).map((x) => [x, r.top + r.height / 2]);
+								return points.length > 0 && points.every(([x, y]) => {
+									const hit = document.elementFromPoint(x, y);
+									return !!hit && (hit === copy || copy.contains(hit));
+								});
+							};
+							// Frames held at a place: how many showed a line or not the handle on top, and how far the note scrolled or
+							// the table slid in each.
+							const hold = async (m, kind, n, until) => {
+								const seen = { frames: 0, lines: 0, hidden: 0, moves: [] };
+								for (let i = 0; i < n; i++) {
+									const was = kind === 'row' ? view.scrollDOM.scrollTop : m.sideways().scroll;
+									if (until?.()) break;
+									await frames(1);
+									seen.frames++;
+									if (until?.()) break;
+									if (lines().length) seen.lines++;
+									if (!onTop(m, kind)) seen.hidden++;
+									seen.moves.push((kind === 'row' ? view.scrollDOM.scrollTop : m.sideways().scroll) - was);
+								}
+								seen.mean = seen.moves.length ? round(seen.moves.reduce((a, b) => a + b, 0) / seen.moves.length) : null;
+								delete seen.moves;
+								return seen;
+							};
+							let m = await toPlace(null);
+							const area = m.lineArea(pane.top + pane.height / 2);
+							out.setup = { rows: !!area?.rows, strip: area?.strip ?? null, frozen: area?.frozen ?? null };
+							if (!area?.rows || area.strip === null) return out;
+							// A row: the body row at the pane's middle, by its handle.
+							const pressRow = async () => {
+								const a = m.lineArea(pane.top + pane.height / 2);
+								const row = m.cellAt(document.elementFromPoint(a.strip + 60, pane.top + pane.height * 0.5)?.closest('td'))?.row;
+								const grip = row ? await rowGripOf(m, row) : null;
+								if (!grip) return null;
+								const from = centre(grip);
+								await press(from);
+								return { row, from, a };
+							};
+							out.row = {};
+							try {
+								let pressed = await pressRow();
+								if (pressed) {
+									const { from, a } = pressed;
+									// Just below the pinned rows: the line on the edge of the row drawn there, kept to the pinned rows' bottom.
+									const below = { x: from.x, y: a.rows.bottom + 6 };
+									await glide(from, below, 8);
+									await frames(3);
+									const drawn = document.elementFromPoint(a.strip + 60, below.y)?.closest('tr')?.getBoundingClientRect();
+									const line = lines()[0]?.getBoundingClientRect();
+									out.row.below = { line: line ? round(line.top) : null, expected: drawn ? round(Math.max(drawn.top, a.rows.bottom)) : null };
+									// On the pinned rows, low and then high: no line, the handle on top, the note scrolling up, faster high.
+									const low = { x: from.x, y: a.rows.bottom - 8 };
+									const high = { x: from.x, y: a.pane.top + 3 };
+									await glide(below, low, 2);
+									out.row.low = await hold(m, 'row', 10);
+									await glide(low, high, 3);
+									out.row.high = await hold(m, 'row', 10);
+									// Let go there: nothing moves.
+									await release(high);
+									out.row.letGo = view.state.doc.toString() === text;
+								}
+								await leaveAll(view);
+								await restore(view, text);
+								// Held high until the table's top is back: the line shows again, and a drop on Row 1 puts the row under the
+								// header; Cmd+Z puts it back.
+								m = await toPlace(null);
+								pressed = await pressRow();
+								if (pressed) {
+									const { row, from, a } = pressed;
+									const high = { x: from.x, y: a.pane.top + 3 };
+									await glide(from, high, 6);
+									preview.profile.on = true;
+									preview.profile.drag = 0;
+									preview.profile.frames = 0;
+									const began = performance.now();
+									out.row.back = await hold(m, 'row', 4000, () => !m.lineArea(high.y)?.rows || performance.now() - began > 25000);
+									out.row.ms = preview.profile.frames ? round((preview.profile.drag / preview.profile.frames) * 100) / 100 : null;
+									preview.profile.on = false;
+									out.row.backIn = Math.round(performance.now() - began);
+									out.row.reached = !m.lineArea(high.y)?.rows;
+									const clear = { x: from.x, y: a.pane.top + 60 };
+									await glide(high, clear, 1);
+									await frames(3);
+									const one = m.cellElement({ row: 1, column: 1 })?.getBoundingClientRect();
+									if (one) {
+										const to = { x: from.x, y: one.top + one.height / 2 };
+										await glide(clear, to, 3);
+										await frames(3);
+										const now = m.cellElement({ row: 1, column: 1 }).getBoundingClientRect();
+										const line = lines()[0]?.getBoundingClientRect();
+										out.row.onRow1 = { line: line ? round(line.top - now.top) : null };
+										const moved = view.state.doc.line(first + 1 + row).text;
+										await release(to);
+										out.row.dropped = view.state.doc.line(first + 2).text === moved;
+										await key('z', { meta: true });
+										await sleep(300);
+										out.row.undone = view.state.doc.toString() === text;
+									} else await release(clear);
+								}
+							} catch (error) {
+								out.row.error = String(error?.stack ?? error).slice(0, 300);
+								await mouse('mouseReleased', { x: 5, y: 5 }, 0);
+							}
+							await leaveAll(view);
+							await restore(view, text);
+							// A column: the second after the frozen ones, moved sideways to just past the strip, by its handle onto the
+							// frozen columns.
+							const column = area.frozen.columns + 2;
+							const slide = (mm) => {
+								const layout = mm.columnLayout();
+								return layout.left + layout.columns[column].start - mm.lineArea(pane.top + pane.height / 2).strip - 10;
+							};
+							const pressColumn = async () => {
+								const a = m.lineArea(pane.top + pane.height / 2);
+								const layout = m.columnLayout();
+								const x = layout.left + (layout.columns[column].start + layout.columns[column].end) / 2;
+								const y = a.rows ? a.rows.top + 8 : m.cellElement({ row: 0, column }).getBoundingClientRect().top + 8;
+								await hoverAt({ x, y });
+								const grip = document.elementFromPoint(x, y)?.closest('th')?.querySelector(':scope > .table-col-drag-handle');
+								if (!grip) return null;
+								const from = centre(grip);
+								await press(from);
+								return { from, a, over: { x: (a.inner.left + a.strip) / 2, y: from.y } };
+							};
+							out.column = { column };
+							try {
+								m = await toPlace(slide);
+								let pressed = await pressColumn();
+								if (pressed) {
+									// Let go on the frozen column while still moved sideways: nothing moves.
+									await glide(pressed.from, pressed.over, 8);
+									out.column.on = await hold(m, 'column', 1);
+									out.column.slidAtRelease = m.sideways().scroll;
+									await release(pressed.over);
+									out.column.letGo = view.state.doc.toString() === text;
+								}
+								await leaveAll(view);
+								await restore(view, text);
+								m = await toPlace(slide);
+								pressed = await pressColumn();
+								if (pressed) {
+									// Held there until the table is at its start: no line while it's moved, the handle on top; then the line on
+									// the frozen column's start edge, and a drop there makes the column the first, frozen; Cmd+Z puts it back.
+									await glide(pressed.from, pressed.over, 8);
+									preview.profile.on = true;
+									preview.profile.drag = 0;
+									preview.profile.frames = 0;
+									const began = performance.now();
+									out.column.back = await hold(m, 'column', 600, () => m.sideways().scroll === 0 || performance.now() - began > 5000);
+									out.column.ms = preview.profile.frames ? round((preview.profile.drag / preview.profile.frames) * 100) / 100 : null;
+									preview.profile.on = false;
+									out.column.reached = m.sideways().scroll === 0;
+									await frames(3);
+									const name = m.drawnCell({ row: 0, column: 0 }).getBoundingClientRect();
+									const to = { x: name.left + 10, y: pressed.from.y };
+									await glide(pressed.over, to, 2);
+									await frames(3);
+									const line = lines()[0]?.getBoundingClientRect();
+									out.column.atStart = { line: line ? round(line.left - name.left) : null, onTop: onTop(m, 'column') };
+									const header = view.state.doc.line(first).text.split('|');
+									await release(to);
+									const after = view.state.doc.line(first).text.split('|');
+									out.column.dropped = after[1]?.trim() === header[column + 1]?.trim() && after[2]?.trim() === header[1]?.trim();
+									await frames(4);
+									const now = model();
+									out.column.frozen = now.pins.room.columns === area.frozen.columns && now.pins.stripEdge(now.rtl) !== null && (now.drawnCell({ row: 0, column: 0 })?.textContent ?? '').trim() === (now.cellElement({ row: 0, column: 0 })?.textContent ?? '-').trim();
+									await key('z', { meta: true });
+									await sleep(300);
+									out.column.undone = view.state.doc.toString() === text;
+								}
+							} catch (error) {
+								out.column.error = String(error?.stack ?? error).slice(0, 300);
+								await mouse('mouseReleased', { x: 5, y: 5 }, 0);
+							}
+							await leaveAll(view);
+							await restore(view, text);
+							out.kept = view.state.doc.toString() === text;
+							out.crashed = crashed(view);
+							out.leftOver = view.scrollDOM.querySelectorAll('.table-drag-target, .selectable-tables-drag-layer, .selectable-tables-dragged, .selectable-tables-pressed-grip, .cm-table-widget.is-dragging').length;
+							return out;
+						};
+						const themeBefore = app.customCss.theme;
+						const drops = [];
+						try {
+							for (const theme of ['Baseline', 'Minimal']) {
+								app.customCss.setTheme(theme);
+								await sleep(1200);
+								drops.push(await pinnedDrops('Frozen table 2000 by 12', null));
+								drops.push(await pinnedDrops('Frozen tables', 'Plants'));
+								drops.push(await pinnedDrops('Frozen tables', 'Tools'));
+							}
+						} finally {
+							app.customCss.setTheme(themeBefore);
+							await sleep(800);
+						}
+						const set = (o) => o.setup?.rows && o.setup.strip !== null;
+						const rowsOf = (o) => ({ note: o.note, theme: o.theme, setup: o.setup, row: o.row });
+						const columnsOf = (o) => ({ note: o.note, theme: o.theme, setup: o.setup, column: o.column });
+						check('Own 246: on the pinned rows deep in a table, a dragged row shows no line, its handle stays on top at its ends and middle, and the note scrolls up, faster near the pane\'s top; let go there, nothing moves: Frozen table 2000 by 12, Plants and Tools, under Baseline and Minimal', drops.every((o) => set(o) && o.row.low?.frames >= 5 && o.row.low.lines === 0 && o.row.low.hidden === 0 && o.row.low.mean < 0 && o.row.high?.lines === 0 && o.row.high.hidden === 0 && o.row.high.mean < o.row.low.mean * 2 && o.row.letGo), drops.map(rowsOf));
+						check('Own 247: just below the pinned rows, the line is on the edge of the row drawn there, kept to the pinned rows\' bottom', drops.every((o) => set(o) && o.row.below?.line !== null && o.row.below.expected !== null && Math.abs(o.row.below.line - o.row.below.expected) <= 1), drops.map(rowsOf));
+						check('Own 248: held there, the note scrolls up until the table\'s top is back, with no line and the handle on top the whole way; dropped on Row 1, the row lands right under the header, and Cmd+Z puts it back', drops.every((o) => set(o) && o.row.reached && o.row.back?.lines === 0 && o.row.back.hidden === 0 && o.row.onRow1?.line !== null && Math.abs(o.row.onRow1.line) <= 1 && o.row.dropped && o.row.undone), drops.map(rowsOf));
+						check('Own 249: on the frozen columns with the table moved sideways, a dragged column shows no line, its handle stays on top, and the table slides back; let go there, nothing moves', drops.every((o) => set(o) && o.column.on?.lines === 0 && o.column.on.hidden === 0 && o.column.on.mean < 0 && o.column.slidAtRelease > 0 && o.column.letGo && o.column.back?.lines === 0 && o.column.back.hidden === 0), drops.map(columnsOf));
+						check('Own 250: once the table is at its start, the line shows on the first frozen column\'s start edge, with the handle on top; let go, the column is first and frozen, and Cmd+Z puts it back', drops.every((o) => set(o) && o.column.reached && o.column.atStart?.line !== null && Math.abs(o.column.atStart.line) <= 1 && o.column.atStart.onTop && o.column.dropped && o.column.frozen && o.column.undone), drops.map(columnsOf));
+						const deepDrops = drops.filter((o) => o.note === 'Frozen table 2000 by 12');
+						results.push({ name: 'Own 251 drag work per frame scrolling or sliding back in Frozen table 2000 by 12 (ms)', ok: true, detail: deepDrops.map((o) => ({ theme: o.theme, row: o.row?.ms, rowBackIn: o.row?.backIn, column: o.column?.ms })) });
+						check('Own 251: in Frozen table 2000 by 12, a drag\'s own work stays within 1 ms a frame as the note scrolls up or the table slides back', deepDrops.length === 2 && deepDrops.every((o) => o.row?.ms != null && o.row.ms <= 1 && o.column?.ms != null && o.column.ms <= 1), deepDrops.map((o) => ({ theme: o.theme, row: o.row?.ms, column: o.column?.ms })));
+						check('Own 252: nothing of the drags is left, the notes are as they were, and nothing crashed', drops.every((o) => o.kept && o.crashed === 0 && o.leftOver === 0), drops.map(({ note, theme, kept, crashed: c, leftOver }) => ({ note, theme, kept, crashed: c, leftOver })));
 					} finally {
 						await closeMenus();
 						preview.profile.on = false;

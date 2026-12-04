@@ -106,6 +106,7 @@ The comment doesn't show, and it stays with the table's text, so it copies, sync
 - A table can freeze up to 9 columns.
 - Rows taller than half the pane, or columns as wide as the table, stop pinning until there's room, so there's always somewhere to scroll.
 - Frozen rows pin a little below the top of the pane, so the header's drag handles stay in reach.
+- A dragged row or column drops among the frozen ones only at the table's top or start, as in Obsidian's table. Hold it on the pinned rows, or on the frozen columns while the table is scrolled sideways, and the note scrolls back up, or the table slides back, until they're in their own place. Let go before then, and nothing moves.
 - A cell you select, open or type in comes back into view if a frozen row or column covers it.
 
 ## Themes

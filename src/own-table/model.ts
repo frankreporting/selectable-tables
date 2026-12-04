@@ -827,7 +827,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * Where a dragged handle's line goes in a table where rows or columns pin, so it's drawn over them (drag.ts, BMT-180),
 	 * measured from the block nearest `y`: `dragArea`, with the box the table moves sideways in, inside its borders; the
 	 * table's left as laid out, its place on the screen less the sideways move its animation gives it now, read together so
-	 * they agree; and the top of its scrollbar. Null where nothing pins.
+	 * they agree; the top of its scrollbar; and how many rows and columns pin. Null where nothing pins.
 	 */
 	lineArea(y: number): LineArea | null {
 		const pinned = this.pins.pinned;
@@ -840,7 +840,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		const transform = getComputedStyle(wrapper).transform;
 		const moved = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : 0;
 		const bar = this.bar?.dom.getBoundingClientRect().top ?? null;
-		return { ...area, inner: { left, right: left + box.clientWidth }, rest: area.table.left - moved, bar };
+		const room = this.pins.room;
+		return { ...area, inner: { left, right: left + box.clientWidth }, rest: area.table.left - moved, bar, frozen: { rows: room.rows, columns: room.columns } };
 	}
 
 	/** The cell a drawn cell element is, or null for a filler row's. */

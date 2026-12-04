@@ -2661,10 +2661,14 @@ export class Model implements Span, DrawnTable, DragTable {
 
 	private dragging = false;
 
-	/** A handle is being dragged: Obsidian's class on the table's box hides the other handles, on every block. */
+	/**
+	 * A handle is being dragged: Obsidian's class on the table's box hides the other handles, on every block and on the
+	 * one header, where a column's copy moves while the header rows pin (BMT-188).
+	 */
 	setDragging(on: boolean): void {
 		this.dragging = on;
 		for (const block of this.blocks) block?.dom.toggleClass('is-dragging', on);
+		this.pins.dressHead();
 	}
 
 	/** The blocks in the page, and the one whose box is nearest a place on the screen, or holds it. */

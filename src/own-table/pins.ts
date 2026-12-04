@@ -49,6 +49,11 @@ const SINGLE_CLASS = 'selectable-tables-single';
 /** On a real frozen row of a table of one block, and on its copy in the strip: it sticks. */
 const PINNED_ROW_CLASS = 'selectable-tables-pinned-row';
 const STRIP_CLASS = 'selectable-tables-strip';
+/**
+ * On the strip of a block after a long table's first: its cover beside it starts at its own top (styles.css), not above,
+ * where it lay over the last row of the block before and cut that row's handle short (BMT-188).
+ */
+const STRIP_FOLLOWS_CLASS = 'selectable-tables-strip-follows';
 const RAIL_CLASS = 'selectable-tables-rail';
 const COPY_CLASS = 'selectable-tables-copy';
 const SLIDER_CLASS = 'selectable-tables-copy-slides';
@@ -79,8 +84,11 @@ const LIFTED_CLASS = 'selectable-tables-lifted';
 const LIFTED_ROW_CLASS = 'selectable-tables-lifted-row';
 /** On a copy hidden so the real cells under it show: the open cell's row in the strip, or in the one header. */
 const HIDDEN_CLASS = 'selectable-tables-hidden-copy';
-/** A block's classes its stand-in in the header takes as they are: the selected table's, an open cell's, and how borders are drawn. */
-const LOOK_CLASSES = ['is-selected', 'has-focus', 'selectable-tables-own-borders', SLIDES_CLASS];
+/**
+ * A block's classes its stand-in in the header takes as they are: the selected table's, an open cell's, how borders are
+ * drawn, and a drag's, which shows a dragged handle's copy and hides the others, the header's own included (BMT-188).
+ */
+const LOOK_CLASSES = ['is-selected', 'has-focus', 'is-dragging', 'selectable-tables-own-borders', SLIDES_CLASS];
 /**
  * On the first block's table wrapper while its strip sits inside it, under the pinned rows, for an open cell in a frozen
  * row and a frozen column (`holdsCorner`).
@@ -1164,6 +1172,7 @@ export class Pins {
 			if (this.fit.columns) {
 				parts.strip ??= { ...part(dom, STRIP_CLASS, this.holding), mirrors: new WeakMap(), real: new WeakMap(), source: -1, columns: -1, at: null };
 				const strip = parts.strip;
+				strip.box.toggleClass(STRIP_FOLLOWS_CLASS, block.index > 0);
 				this.shape(strip, this.freeze.columns);
 				// Placed by `marks`, below: in the block, or in the table's wrapper.
 				strip.at = { start, top, inner };

@@ -1,6 +1,6 @@
 import { invertedEffects } from '@codemirror/commands';
-import { type ChangeDesc, EditorSelection, type EditorState, StateEffect, StateField } from '@codemirror/state';
-import type { Span } from './table-text';
+import { type ChangeDesc, EditorSelection, type EditorState, MapMode, StateEffect, StateField } from '@codemirror/state';
+import type { Cell, Span } from './table-text';
 
 /**
  * The plugin's record of the table it selected: where the table starts, the side it was selected from, and a caret's place
@@ -28,6 +28,41 @@ function mapped(record: Selected | null, changes: ChangeDesc): Selected | null {
 
 /** Records the table a dispatch selects, with the selection that selects it (`wholeTable`, `byCell`, below). Null forgets it. */
 export const recordTable = StateEffect.define<Selected | null>({ map: (record, changes) => mapped(record, changes) });
+
+/**
+ * What's selected of a table, which the plugin draws itself (`CellSelection` in cells.ts), not the note's selection: a
+ * cell, a range from `anchor` to `cell`, the row or column `cell` starts selected whole, its far end read from the table
+ * when it's selected, the table whole, or nothing of it.
+ */
+export type Picked = { cell: Cell; anchor?: Cell | null; whole?: 'row' | 'column' } | 'table' | null;
+
+/** A table edit's change to what's selected of the table starting at `from`: from `was` to `now`. */
+export interface CellsBack {
+	from: number;
+	was: Picked;
+	now: Picked;
+}
+
+/**
+ * On a table edit (`write` in table-commands.ts): what it takes the table's selection from and to. The history keeps it
+ * the other way round (`cellsHistory`), so Undo carries what was selected before the edit, which `CellSelection` selects
+ * again, and Redo what the edit left: the note's history puts back text and the note's selection, and the plugin's
+ * selected cells aren't part of either (BMT-192). A change that takes the table's start away drops it.
+ */
+export const cellsBack = StateEffect.define<CellsBack>({
+	map: (back, changes) => {
+		const from = changes.mapPos(back.from, 1, MapMode.TrackDel);
+		return from === null ? undefined : from === back.from ? back : { ...back, from };
+	},
+});
+
+/**
+ * Gives Undo a table edit's `cellsBack` the other way round, and Redo, from Undo's, the edit's own. The table's start is
+ * taken back through the edit, text put in there staying after it, as a table the edit took away comes back there.
+ */
+const cellsHistory = invertedEffects.of((tr) =>
+	tr.effects.flatMap((effect) => (effect.is(cellsBack) ? [cellsBack.of({ from: tr.changes.invertedDesc.mapPos(effect.value.from, -1), was: effect.value.now, now: effect.value.was })] : [])),
+);
 
 /**
  * The plugin's own record of which table is selected, which `selectedTable` in decide.ts reads. It comes with the selection
@@ -63,12 +98,14 @@ export const selectedRecord = StateField.define<Selected | null>({
 	// selection forgets any. Changes the history joins into one step undo with the oldest's record, which comes last and wins.
 	// Redo puts back the record from just before the Undo, and CodeMirror the selection the change left: where those differ,
 	// the record goes, and a selection over a table still selects it. A step with no record carries nothing, so the history
-	// drops it as before once its changes are taken away.
-	provide: (field) =>
+	// drops it as before once its changes are taken away. A table edit's step carries its cells too (`cellsHistory`).
+	provide: (field) => [
 		invertedEffects.of((tr) => {
 			const before = tr.docChanged ? tr.startState.field(field, false) : null;
 			return before ? [recordTable.of(before)] : [];
 		}),
+		cellsHistory,
+	],
 });
 
 /** The record, while the note's selection is the plugin's caret for a selected cell (`byCell`). */

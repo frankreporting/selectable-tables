@@ -1,8 +1,8 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView, PluginValue, ViewPlugin, ViewUpdate } from '@codemirror/view';
-import { Cells, Grid, noCells, sameCell, selectedTable } from './decide';
+import { Cells, Grid, noCells, sameCell, selectedTable, wholeEnd } from './decide';
 import { type DrawnTable, ownTables, viewLayout } from './layout';
-import { byCell, cellCaret, type Selecting, selectedRecord, sideOf, wholeTable } from './selected';
+import { byCell, cellCaret, type CellsBack, cellsBack, type Picked, type Selecting, selectedRecord, sideOf, wholeTable } from './selected';
 import { type Cell, caretAt, cellAt, type Span } from './table-text';
 
 /** On a table's box, the plugin's and Obsidian's widget alike, and so around an open cell's editor. */
@@ -38,6 +38,21 @@ export function toCell(view: EditorView, table: Span, cell: Cell, fromAbove = fa
 }
 
 /**
+ * What the last Undo or Redo of a table edit in an update puts back selected of the table (`cellsBack`), where the table
+ * starts after the update.
+ */
+function backIn(update: ViewUpdate): Omit<CellsBack, 'was'> | null {
+	let from = -1;
+	let now: Picked = null;
+	for (const tr of update.transactions) {
+		if (from >= 0) from = tr.changes.mapPos(from, 1);
+		if (!tr.isUserEvent('undo') && !tr.isUserEvent('redo')) continue;
+		for (const effect of tr.effects) if (effect.is(cellsBack)) ({ from, now } = effect.value);
+	}
+	return from >= 0 ? { from, now } : null;
+}
+
+/**
  * The selected cell of an editor's selected table. The selected cell is only a class on the table, which the table draws,
  * and the note's selection is the plugin's caret, hidden, in the cell's block of rows (BMT-159): over the whole table, it
  * would keep the table's first and last blocks in the page, and opening a cell deep in a long table would rebuild the box
@@ -57,6 +72,8 @@ class CellSelection implements PluginValue, Cells {
 	private side: boolean | null = null;
 	/** The table drawing the selected cell. */
 	private drawing: DrawnTable | null = null;
+	/** Cells Undo or Redo put back, waiting for their rows to be drawn from the text put back (`putBack`). */
+	private waiting: Picked = null;
 
 	constructor(private readonly view: EditorView) {
 		view.contentDOM.addEventListener('pointerdown', this.onLeave, true);
@@ -75,6 +92,7 @@ class CellSelection implements PluginValue, Cells {
 		this.anchor = null;
 		this.left = null;
 		this.side = null;
+		this.waiting = null;
 		statesWithCell.add(view.state);
 		const own = this.ownTable();
 		if (!own || !this.draw(own)) return;
@@ -96,6 +114,7 @@ class CellSelection implements PluginValue, Cells {
 		this.anchor = sameCell(anchor, cell) ? null : anchor;
 		this.left = null;
 		this.side = null;
+		this.waiting = null;
 		statesWithCell.add(view.state);
 		if (!this.draw(own)) return;
 		this.follow();
@@ -112,6 +131,7 @@ class CellSelection implements PluginValue, Cells {
 		const table = selectedTable(view.state, viewLayout(view));
 		const record = cellCaret(view.state);
 		this.left = this.selected;
+		this.waiting = null;
 		this.deselect();
 		if (table && record) view.dispatch({ ...wholeTable(table, record.fromAbove, record.goal), userEvent: 'select' });
 	}
@@ -122,6 +142,7 @@ class CellSelection implements PluginValue, Cells {
 	 */
 	opening() {
 		this.side = sideOf(this.view.state);
+		this.waiting = null;
 		this.deselect();
 	}
 
@@ -136,6 +157,8 @@ class CellSelection implements PluginValue, Cells {
 	}
 
 	update(update: ViewUpdate) {
+		const back = backIn(update);
+		if (back && this.putBack(update, back)) return;
 		if (this.start === null) {
 			this.settleLater(update.state);
 			return;
@@ -159,6 +182,50 @@ class CellSelection implements PluginValue, Cells {
 			this.forget();
 		}
 		if (!this.selected) this.settleLater(update.state);
+	}
+
+	/**
+	 * Undo or Redo of a table edit (`cellsBack`): what was selected of the table before the edit, or after it for Redo, is
+	 * selected again, its cells once their rows are drawn from the text put back, as the edit's own write waits for them,
+	 * and brought into view if they're out of it. Until then the cells selected stay drawn: for an edit to the selected
+	 * cell they're the same. The history puts back the note's selection, which keeps the table selected. Says whether it
+	 * took the update: not with a cell open or opening, or when the table isn't selected.
+	 */
+	private putBack(update: ViewUpdate, { from, now }: Omit<CellsBack, 'was'>): boolean {
+		const { state } = update;
+		if (!now || this.side !== null || selectedTable(state, viewLayout(this.view))?.from !== from) return false;
+		// Another table's cells, or a table no longer selected, go.
+		if (this.start === null || update.changes.mapPos(this.start, 1) !== from) this.forget();
+		this.start = from;
+		this.left = null;
+		if (now === 'table') {
+			this.deselect();
+			this.settleLater(state);
+			return true;
+		}
+		const own = this.selected ? this.ownTable() : null;
+		if (own) {
+			statesWithCell.add(state);
+			this.draw(own);
+		}
+		this.waiting = now;
+		queueMicrotask(() => {
+			const table = this.waiting === now ? this.ownTable() : null;
+			if (table?.shown) table.afterDraw(now.cell, () => this.pick(now));
+			else if (table) this.pick(now);
+		});
+		return true;
+	}
+
+	/** Selects the cells Undo or Redo put back, unless something else was selected meanwhile. */
+	private pick(cells: Exclude<Picked, 'table' | null>) {
+		if (this.waiting !== cells) return;
+		this.waiting = null;
+		const { view } = this;
+		if (this.side !== null || selectedTable(view.state, viewLayout(view))?.from !== this.start) return;
+		const anchor = cells.whole ? wholeEnd(this.grid, cells.cell, cells.whole) : cells.anchor;
+		if (anchor) this.selectRange(anchor, cells.cell);
+		else this.select(cells.cell);
 	}
 
 	destroy() {
@@ -217,7 +284,7 @@ class CellSelection implements PluginValue, Cells {
 	private readonly settle = () => {
 		const { view } = this;
 		const record = cellCaret(view.state);
-		if (this.selected || this.side !== null || !record || view.composing) return;
+		if (this.selected || this.waiting || this.side !== null || !record || view.composing) return;
 		const table = selectedTable(view.state, viewLayout(view));
 		if (table) view.dispatch(wholeTable(table, record.fromAbove, record.goal));
 	};
@@ -231,6 +298,7 @@ class CellSelection implements PluginValue, Cells {
 	}
 
 	private forget() {
+		this.waiting = null;
 		this.start = null;
 		this.side = null;
 		this.left = null;

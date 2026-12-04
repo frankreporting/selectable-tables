@@ -4,12 +4,12 @@ import type { EditorView } from '@codemirror/view';
 import { type Command, editorInfoField, htmlToMarkdown, type IconName, Menu, type MenuItem, Platform } from 'obsidian';
 import { cellSelection } from '../editor/cells';
 import { selectedTable } from '../editor/decide';
-import { type Bounds, boundsOf, type Grid, sameCell, writesTable } from '../editor/decide';
+import { type Bounds, boundsOf, type Grid, sameCell, wholeEnd, writesTable } from '../editor/decide';
 import { escapeCell, noteView } from '../editor/extension';
 import { type Place, selectAt, targetIn } from '../editor/freeze-commands';
 import { hasMark, markText, readFreeze, withoutMark } from '../editor/freeze-mark';
 import { type DrawnTable, openCells, type OwnCell, ownTables, viewLayout } from '../editor/layout';
-import { byCell, selectedRecord, sideOf, wholeTable } from '../editor/selected';
+import { byCell, cellsBack, type Picked, selectedRecord, sideOf, wholeTable } from '../editor/selected';
 import { type Cell, caretAt, type Span, toCellSource } from '../editor/table-text';
 import { cellPlace, difference, paddingFor, writeCell } from './cell-write';
 import { ADDS, editCells, type Edited, editTable, type LineChange, lineChanges, readTableData, shownText, type TableEdit } from './table-edits';
@@ -142,8 +142,10 @@ interface Commit {
 /** Writes an edit's lines to the note, only where they differ, or takes the table away when it leaves none. */
 function commit(view: EditorView, table: Span, own: DrawnTable, edited: Edited, end: Commit): boolean {
 	if (!edited.lines) {
-		// The table's last row or column: the table goes, as in Obsidian, and the caret goes where it was.
-		view.dispatch({ changes: { from: table.from, to: table.to, insert: '' }, selection: EditorSelection.cursor(table.from), annotations: [writesTable.of(end.kind), isolateHistory.of('full')], scrollIntoView: false });
+		// The table's last row or column: the table goes, as in Obsidian, and the caret goes where it was. Undo brings it back
+		// with what was selected of it.
+		const back = cellsBack.of({ from: table.from, was: pickedIn(view, table), now: null });
+		view.dispatch({ changes: { from: table.from, to: table.to, insert: '' }, selection: EditorSelection.cursor(table.from), effects: back, annotations: [writesTable.of(end.kind), isolateHistory.of('full')], scrollIntoView: false });
 		view.focus();
 		return true;
 	}
@@ -152,11 +154,22 @@ function commit(view: EditorView, table: Span, own: DrawnTable, edited: Edited, 
 }
 
 /**
+ * What's selected of a table as an edit to it starts, which Undo selects again (`cellsBack`): its selected cell or range of
+ * cells, the table whole, or nothing of it.
+ */
+function pickedIn(view: EditorView, table: Span): Picked {
+	if (selectedTable(view.state, viewLayout(view))?.from !== table.from) return null;
+	const cells = view.plugin(cellSelection);
+	return cells?.selected ? { cell: cells.selected, anchor: cells.anchor } : 'table';
+}
+
+/**
  * Writes changes to a table, in one step that Undo takes back alone, with the table still selected from the side it was
  * selected from, and the keys in the note. The cell `at` is selected, and opened, once its row is drawn from the new
  * text: right after the edit, the row drawn there can be one from before. With a cell of the table selected, as for
  * Backspace, Delete, Cut and Paste, the note's selection is the plugin's caret in `at`'s row (BMT-159), so the cell stays
- * selected through the step; otherwise it covers the table, until `at` is selected.
+ * selected through the step; otherwise it covers the table, until `at` is selected. Undo selects again what was selected
+ * of the table before the edit, and Redo what the edit left (`cellsBack`).
  */
 function write(view: EditorView, table: Span, own: DrawnTable, changes: readonly LineChange[], to: number, at: Cell, end: Commit): boolean {
 	const { state } = view;
@@ -164,10 +177,13 @@ function write(view: EditorView, table: Span, own: DrawnTable, changes: readonly
 	const inTable = main.from >= table.from && main.to <= table.to;
 	const side = inTable && sideOf(state);
 	const span = { from: table.from, to };
-	const held = !!view.plugin(cellSelection)?.selected && selectedTable(state, viewLayout(view))?.from === table.from;
+	const was = pickedIn(view, table);
+	const held = !!was && was !== 'table';
 	const selecting = held ? byCell(span, caretAt(ChangeSet.of(changes, state.doc.length).apply(state.doc), span, at), side, state.field(selectedRecord, false)?.goal) : wholeTable(span, side);
+	// What the edit leaves selected, which Redo selects again: an opened cell selected, not open.
+	const back = cellsBack.of({ from: table.from, was, now: { cell: at, anchor: end.anchor ?? null, ...(end.whole ? { whole: end.whole } : {}) } });
 	const annotations = [writesTable.of(end.kind), isolateHistory.of('full')];
-	if (changes.length) view.dispatch({ changes, ...selecting, annotations, scrollIntoView: false });
+	if (changes.length) view.dispatch({ changes, selection: selecting.selection, effects: [selecting.effects, back], annotations, scrollIntoView: false });
 	// The keys go to the note, as they do after a menu's edit: a + button or a handle leaves them where they were.
 	if (!view.hasFocus) view.focus();
 	const now = changes.length ? ownTable(view, { from: table.from, to }) : own;
@@ -402,11 +418,6 @@ export function addAtEnd(view: EditorView, table: Span, what: 'row' | 'column'):
 export function moveTo(view: EditorView, table: Span, what: 'row' | 'column', from: number, to: number, whole: boolean): void {
 	const cell = what === 'row' ? { row: from, column: 0 } : { row: 0, column: from };
 	runEditAt(view, table, cell, what === 'row' ? 'row-move' : 'col-move', { to, ...(whole ? { whole: what } : {}) });
-}
-
-/** The far end of a row or a column selected whole from its first cell: the row's last cell, or the column's last. */
-function wholeEnd(grid: Grid, first: Cell, whole: 'row' | 'column'): Cell {
-	return whole === 'row' ? { row: first.row, column: Math.max(0, grid.columns(first.row) - 1) } : { row: Math.max(0, grid.rows - 1), column: first.column };
 }
 
 /**

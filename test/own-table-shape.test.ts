@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fitColumns, linesAt, measureCell, type Metrics, rowHeight } from '../src/own-table/estimate';
-import { covers, Heights, wanted } from '../src/own-table/heights';
+import { covers, Heights, keptDrawn, TURN, wanted, Way } from '../src/own-table/heights';
 import { hidingRows, ROW_CLASS } from '../src/own-table/hide-rows';
 import { alignOf, cellsOf, columnAt, markdownOf, rowSplices } from '../src/own-table/shape';
 
@@ -122,11 +122,86 @@ test("heights give each row's top, the row at a height, and take splices", () =>
 
 test('the rows wanted reach past the pane both ways, and are drawn again only when they fall short', () => {
 	const heights = new Heights(Array.from({ length: 100 }, () => 10));
-	const rows = wanted(heights, { top: 500, bottom: 600 }, 100);
+	const rows = wanted(heights, { top: 500, bottom: 600 }, { above: 100, below: 100 });
 	assert.deepEqual(rows, { first: 40, end: 71 });
-	assert.equal(covers(heights, rows, { top: 500, bottom: 600 }, 90), true);
-	assert.equal(covers(heights, rows, { top: 650, bottom: 750 }, 90), false);
-	assert.deepEqual(wanted(new Heights(), { top: 0, bottom: 100 }, 100), { first: 0, end: 0 });
+	assert.equal(covers(heights, rows, { top: 500, bottom: 600 }, { above: 90, below: 90 }), true);
+	assert.equal(covers(heights, rows, { top: 650, bottom: 750 }, { above: 90, below: 90 }), false);
+	assert.deepEqual(wanted(new Heights(), { top: 0, bottom: 100 }, { above: 100, below: 100 }), { first: 0, end: 0 });
+});
+
+test('the rows wanted reach farther one way than the other, each side drawn again when it falls short', () => {
+	const heights = new Heights(Array.from({ length: 1000 }, () => 10));
+	const pane = { top: 5000, bottom: 5600 };
+	// Ahead down: 750 below, 300 above.
+	const down = wanted(heights, pane, { above: 300, below: 750 });
+	assert.deepEqual(down, { first: 470, end: 636 });
+	const margin = { above: 200, below: 600 };
+	assert.equal(covers(heights, down, pane, margin), true);
+	// 140 px on down, the rows still reach 620 below; 170, only 590.
+	assert.equal(covers(heights, down, { top: 5140, bottom: 5740 }, margin), true);
+	assert.equal(covers(heights, down, { top: 5170, bottom: 5770 }, margin), false);
+	// 90 px back up, 210 above; 110, only 190.
+	assert.equal(covers(heights, down, { top: 4910, bottom: 5510 }, margin), true);
+	assert.equal(covers(heights, down, { top: 4890, bottom: 5490 }, margin), false);
+	// Ahead up: the other way round.
+	assert.deepEqual(wanted(heights, pane, { above: 750, below: 300 }), { first: 425, end: 591 });
+	// At the table's ends, the rows reach as far as it goes.
+	assert.deepEqual(wanted(heights, { top: 0, bottom: 600 }, { above: 300, below: 750 }), { first: 0, end: 136 });
+	assert.deepEqual(wanted(heights, { top: 9400, bottom: 10000 }, { above: 300, below: 750 }), { first: 910, end: 1000 });
+	assert.equal(covers(heights, { first: 0, end: 136 }, { top: 0, bottom: 600 }, margin), true);
+	assert.equal(covers(heights, { first: 910, end: 1000 }, { top: 9400, bottom: 10000 }, margin), true);
+});
+
+test('while a cell is open, rows already drawn are kept out to 1,500 px past the pane, and none drawn there', () => {
+	const heights = new Heights(Array.from({ length: 1000 }, () => 10));
+	const pane = { top: 5000, bottom: 5600 };
+	const want = wanted(heights, pane, { above: 300, below: 750 });
+	assert.deepEqual(want, { first: 470, end: 636 });
+	// Scrolled down from 4,000: the rows drawn behind stay out to 1,500 above, those farther go.
+	assert.deepEqual(keptDrawn(heights, { first: 370, end: 536 }, want, pane, 1500), { first: 370, end: 636 });
+	assert.deepEqual(keptDrawn(heights, { first: 200, end: 536 }, want, pane, 1500), { first: 350, end: 636 });
+	// Turned back up: the rows drawn ahead below stay the same way.
+	assert.deepEqual(keptDrawn(heights, { first: 520, end: 760 }, want, pane, 1500), { first: 470, end: 711 });
+	// None drawn beyond what's wanted: nothing more.
+	assert.deepEqual(keptDrawn(heights, { first: 480, end: 600 }, want, pane, 1500), want);
+	// Rows drawn far away, not touching those wanted, aren't kept: rows between them would have to be drawn.
+	assert.deepEqual(keptDrawn(heights, { first: 100, end: 200 }, want, pane, 1500), want);
+	assert.deepEqual(keptDrawn(heights, { first: 0, end: 0 }, want, pane, 1500), want);
+	// The table's top: kept as far as it goes.
+	assert.deepEqual(keptDrawn(heights, { first: 0, end: 200 }, wanted(heights, { top: 1000, bottom: 1600 }, { above: 300, below: 750 }), { top: 1000, bottom: 1600 }, 1500), { first: 0, end: 236 });
+});
+
+test('the way a table scrolls is down until it scrolls, and turns only once the pane goes a little way back', () => {
+	const heights = new Heights(Array.from({ length: 1000 }, () => 10));
+	const way = new Way();
+	assert.equal(way.at(heights, 5000), 1);
+	assert.equal(way.at(heights, 5400), 1);
+	// Back up, less than TURN from the farthest it reached: still down.
+	assert.equal(way.at(heights, 5400 - TURN + 1), 1);
+	assert.equal(way.at(heights, 5420), 1);
+	assert.equal(way.at(heights, 5420 - TURN + 1), 1);
+	// TURN back from 5420: up.
+	assert.equal(way.at(heights, 5420 - TURN), -1);
+	assert.equal(way.at(heights, 3000), -1);
+	assert.equal(way.at(heights, 3000 + TURN - 1), -1);
+	assert.equal(way.at(heights, 3000 + TURN), 1);
+	assert.equal(way.at(new Heights(), 0), 1);
+});
+
+test("rows above the pane taking their real heights don't turn the way it scrolls", () => {
+	const heights = new Heights(Array.from({ length: 1000 }, () => 10));
+	const way = new Way();
+	way.at(heights, 5000);
+	assert.equal(way.at(heights, 4000), -1);
+	// Rows above the pane's top come out 300 px taller in all: the table moves under the still pane, so its top is 300
+	// further down the body, though it didn't scroll.
+	for (let row = 300; row < 330; row++) heights.set(row, 20, true);
+	assert.equal(way.at(heights, 4300), -1);
+	// Rows put in move the mark: it starts again where the pane is, the same way.
+	heights.splice(0, 0, Array.from({ length: 50 }, () => 10));
+	assert.equal(way.at(heights, 4800), -1);
+	assert.equal(way.at(heights, 4800 - 100), -1);
+	assert.equal(way.at(heights, 4700 + TURN), 1);
 });
 
 test('cells and alignments come from the row and delimiter text', () => {

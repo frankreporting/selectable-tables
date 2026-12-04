@@ -18,7 +18,7 @@ import { CLICKS_CLASS, clickSelectsCells } from './cell-drag';
 import { blockSpans } from './blocks';
 import { BOX_CLASS, BOX_ID, type BoxRange, boxes, turned } from './boxes';
 import { availableWidth, forgetMetrics, knownMetrics, lookChanged, metricsFor } from './metrics';
-import { type Click, drawAhead, Model, skewEstimates } from './model';
+import { type Click, drawAhead, drawAsBefore, Model, skewEstimates } from './model';
 import { profile, timed } from './profile';
 import { Swipes, wheelStep } from './sideways';
 import { linesOf } from './shape';
@@ -563,6 +563,11 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			 */
 			drawAhead(px: number | null) {
 				drawAhead(px);
+				for (const editor of editors) for (const model of editor.view.state.field(tables, false)?.models ?? []) model.schedule(true);
+			},
+			/** Comparing by hand and timing runs: rows drawn as before BMT-176, 1,500 px past the pane both ways, or as now. */
+			drawAsBefore(on: boolean) {
+				drawAsBefore(on);
 				for (const editor of editors) for (const model of editor.view.state.field(tables, false)?.models ?? []) model.schedule(true);
 			},
 			/** Timing runs: tables scroll sideways in their box again, as before the scrollbar, to compare against. */

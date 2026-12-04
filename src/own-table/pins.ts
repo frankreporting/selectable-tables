@@ -49,6 +49,11 @@ const SINGLE_CLASS = 'selectable-tables-single';
 /** On a real frozen row of a table of one block, and on its copy in the strip: it sticks. */
 const PINNED_ROW_CLASS = 'selectable-tables-pinned-row';
 const STRIP_CLASS = 'selectable-tables-strip';
+/**
+ * On the strip of a block after a long table's first: its cover beside it starts at its own top (styles.css), not above,
+ * where it lay over the last row of the block before and cut that row's handle short (BMT-188).
+ */
+const STRIP_FOLLOWS_CLASS = 'selectable-tables-strip-follows';
 const RAIL_CLASS = 'selectable-tables-rail';
 const COPY_CLASS = 'selectable-tables-copy';
 const SLIDER_CLASS = 'selectable-tables-copy-slides';
@@ -1164,6 +1169,7 @@ export class Pins {
 			if (this.fit.columns) {
 				parts.strip ??= { ...part(dom, STRIP_CLASS, this.holding), mirrors: new WeakMap(), real: new WeakMap(), source: -1, columns: -1, at: null };
 				const strip = parts.strip;
+				strip.box.toggleClass(STRIP_FOLLOWS_CLASS, block.index > 0);
 				this.shape(strip, this.freeze.columns);
 				// Placed by `marks`, below: in the block, or in the table's wrapper.
 				strip.at = { start, top, inner };

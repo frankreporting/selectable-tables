@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clickOpens, columnExtents, columnLine, type DragArea, edgeScroll, landing, type LineArea, lookAt, overPinned, rowLine, targetEdge, zoneScroll } from '../src/own-table/drag-sums';
+import { clickOpens, columnExtents, columnLine, type DragArea, edgeScroll, landing, type LineArea, lookAt, overPinned, rowHandle, rowLine, targetEdge, zoneScroll } from '../src/own-table/drag-sums';
 
 const pane = { top: 100, bottom: 700, left: 0, right: 800 };
 
@@ -42,6 +42,17 @@ test('columns from the right in a table that runs right to left, with the border
 	assert.equal(first.end, 164 - 1 - 4);
 	assert.equal(first.start, 164 - 1 - 4 - 100);
 	assert.equal(landing(columns, 10, 164)?.index, 1);
+});
+
+test('a dragged row\'s handle is centered on the pointer, kept within the table, and goes in the row under its bottom edge', () => {
+	// Rows 45 px tall from the table's top; a handle 44 px long, its middle at 250, runs 228 to 272: its bottom is in the
+	// row from 270, past the row from 225 its middle is in, so a later block can't lie over it.
+	assert.deepEqual(rowHandle(4500, 250, 44), { top: 228, hostAt: 271.5 });
+	// Kept within the table at either end.
+	assert.deepEqual(rowHandle(4500, 5, 44), { top: 0, hostAt: 43.5 });
+	assert.deepEqual(rowHandle(4500, 4495, 44), { top: 4456, hostAt: 4499.5 });
+	// A table shorter than the handle: at its top, in its last row.
+	assert.deepEqual(rowHandle(30, 15, 44), { top: 0, hostAt: 29.5 });
 });
 
 test('the line goes on the landing row\'s near edge, toward where the handle came from, and nowhere where it started', () => {

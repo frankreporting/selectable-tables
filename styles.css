@@ -512,6 +512,16 @@ body {
 	background-color: var(--selectable-tables-page, var(--background-primary));
 }
 
+/*
+ * In a long table, a block's strip after the first starts its cover at its own top (pins.ts, BMT-188): a later block is
+ * drawn over the block before, so a cover reaching above lay over that block's last row and cut its handle short. Only
+ * the first block's top and the last block's bottom have a frame's edge to cover, and each cover's reach below lies
+ * under the next block's strip.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins > .selectable-tables-strip.selectable-tables-strip-follows::before {
+	top: 0;
+}
+
 /* The strip's first column covers the table's padding beside it, where cells passing sideways would show. */
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-pins :is(.selectable-tables-strip, .selectable-tables-corner) tr:not(.selectable-tables-spacer) > :is(th, td):first-child,
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-pins tr.selectable-tables-lifted-row > .selectable-tables-lifted:first-child {

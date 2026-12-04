@@ -4,7 +4,7 @@ import type { Grid } from '../editor/decide';
 import { selectAt } from '../editor/freeze-commands';
 import type { Cell, Span } from '../editor/table-text';
 import { swallowClick } from './dom';
-import { columnLine, DRAG_START, edgeScroll, type Extent, landing, type LineArea, rowLine, targetEdge } from './drag-sums';
+import { columnLine, DRAG_START, edgeScroll, type Extent, landing, type LineArea, rowHandle, rowLine, targetEdge } from './drag-sums';
 import { profile, timed } from './profile';
 import { gripMenu, moveTo, selectWhole } from './table-commands';
 
@@ -15,8 +15,9 @@ import { gripMenu, moveTo, selectWhole } from './table-commands';
  * and it moves there, in one change that Undo takes back alone.
  *
  * The table may be drawn as blocks of 100 rows with only the rows near the pane in the page, so the row being dragged
- * can leave the page as the note scrolls: the handle that moves is a copy, put in the first cell of the row under the
- * pointer, and the landing is worked out from the table's heights, not from rows in the page.
+ * can leave the page as the note scrolls: the handle that moves is a copy, put in the first cell of the row under its
+ * bottom edge where that's drawn on top, the frozen column's copy of it in a table with a frozen column (BMT-188), and
+ * the landing is worked out from the table's heights, not from rows in the page.
  *
  * In a table where rows or columns pin, the line goes in a layer of its own over the table (BMT-180), since what pins is
  * drawn over the table and covered the line where it crossed: the frozen columns' strip, a table of one block's pinned
@@ -45,6 +46,8 @@ export interface DragTable extends Span {
 	cellAt(target: Element): Cell | null;
 	/** A cell's element, if its row is drawn. */
 	cellElement(cell: Cell): HTMLTableCellElement | null;
+	/** A cell's element where it's drawn on top, if its row is drawn: a pinned copy where it pins, else its own. */
+	drawnCell(cell: Cell): HTMLTableCellElement | null;
 	/** The table's top on the screen, as laid out, measured from the block nearest `y`, and its height. */
 	rowLayout(y: number): { top: number; height: number } | null;
 	/** The row at a height from the table's top, 0 being the header, and where it starts and ends. */
@@ -335,9 +338,12 @@ class Drag {
 		const over = span && origin && { left: span.left - area.inner.left, top: layout.top + edge! - origin.top, width: span.right - span.left };
 		const wrapper = area || edge === null ? null : this.table.wrapperAt(layout.top + edge);
 		const line = wrapper && { left: 0, top: layout.top + edge! - wrapper.getBoundingClientRect().top, width: wrapper.querySelector('table')?.offsetWidth ?? 0 };
-		// The copy goes in the first cell of the row under it, which is in the page, being on the screen.
-		const copyTop = Math.max(top, Math.min(top + layout.height - this.length, middle - this.length / 2));
-		const host = this.table.cellElement({ row: this.table.rowAtHeight(copyTop + this.length / 2 - top).index, column: 0 });
+		// The copy goes in the first cell of the row under its bottom edge, which is in the page, being on the screen, where
+		// that cell is drawn on top: in a table with a frozen column, the strip's copy of it, which lies over the real row and
+		// hid a copy there (BMT-188).
+		const handle = rowHandle(layout.height, middle - top, this.length);
+		const copyTop = top + handle.top;
+		const host = this.table.drawnCell({ row: this.table.rowAtHeight(handle.hostAt).index, column: 0 });
 		const hostTop = host ? host.getBoundingClientRect().top + host.clientTop - scroll : 0;
 		if (scroll) scroller.scrollTop = from + scroll;
 		this.placeLines(wrapper && line ? [wrapper] : [], () => line!);

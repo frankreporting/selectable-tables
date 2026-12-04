@@ -63,6 +63,17 @@ export function landing(extents: readonly Extent[], at: number, size: number): E
 }
 
 /**
+ * Where a dragged row's handle goes, from the table's top: centered on `middle`, kept within the table of `height`, and
+ * the height whose row it's put in, the row under its bottom edge. A long table's blocks each have their own frozen
+ * column, and a later block's is drawn over the block before, so in the row under its middle the handle was cut off
+ * where it crossed into the next block (BMT-188).
+ */
+export function rowHandle(height: number, middle: number, length: number): { top: number; hostAt: number } {
+	const top = Math.max(0, Math.min(height - length, middle - length / 2));
+	return { top, hostAt: Math.max(top, Math.min(height, top + length) - 0.5) };
+}
+
+/**
  * Where the blue line goes for a landing: on the landing row's or column's near edge, toward where the handle came from,
  * as Obsidian draws it, or nowhere when the handle is let go where it started.
  */

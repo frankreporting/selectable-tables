@@ -233,6 +233,18 @@
 			const crashed = (view) => view.plugins.filter((plugin) => !plugin.spec).length;
 			const spansOf = (list) => (list ?? []).map(({ from, to }) => `${from}-${to}`).join(' ');
 			const models = (view) => preview.models(view);
+			// A table the note hasn't drawn yet has no editor of its own, so the plugin can't bring its cells into view: under
+			// Baseline's taller lines, Table 2000 by 12 starts just past what CodeMirror draws when the note opens, and a cell
+			// shown there never came (BMT-193). A user reaches a cell only from a table on the screen, so its start is brought
+			// into the pane first. `model` gives the table's model, which may be a new one once it's drawn.
+			const drawTable = async (view, model) => {
+				for (let i = 0; i < 20 && !model().view; i++) {
+					view.dispatch({ effects: view.constructor.scrollIntoView(model().from, { y: 'start' }) });
+					await sleep(100);
+					await frames(2);
+				}
+				return !!model().view;
+			};
 			// Whether a table is selected: the note's selection over exactly its text, or, with one of its cells selected, the
 			// plugin's caret in its row, which the plugin's record says is its own (BMT-159).
 			const tableSelected = (view, model) => {
@@ -6719,6 +6731,19 @@
 						const el = model.cellElement({ row, column });
 						return el ? centreOf(el) : null;
 					};
+					// The middle of the last word a cell shows outside any link, on whichever line it wraps to, or null.
+					const pastLinks = (td) => {
+						if (!td) return null;
+						const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+						let word = null;
+						for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent.trim() && !node.parentElement.closest('a')) word = node;
+						if (!word) return null;
+						const range = document.createRange();
+						range.selectNodeContents(word);
+						const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+						const r = rects[rects.length - 1];
+						return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+					};
 					const where = (view) => {
 						const cells = preview.cells(view) ?? {};
 						return `${cells.selected ? `${cells.selected.row},${cells.selected.column}` : '-'}${cells.anchor ? ` from ${cells.anchor.row},${cells.anchor.column}` : ''}`;
@@ -6735,8 +6760,11 @@
 						const wrong = [];
 						let inRange = 0;
 						let copies = 0;
-						for (const box of model.boxes) {
-							if (!box.isConnected) continue;
+						// The blocks, and a long table's one header, which draws its pinned rows outside them (BMT-171), so its cells
+						// are copies too.
+						const head = model.pins.headDom;
+						for (const box of [...model.boxes, head]) {
+							if (!box?.isConnected) continue;
 							for (const el of box.querySelectorAll('td, th')) {
 								if (el.classList.contains('selectable-tables-filler')) continue;
 								const cell = model.cellAt(el);
@@ -6744,7 +6772,7 @@
 								const inside = !!range && cell.row >= range.top && cell.row <= range.bottom && cell.column >= range.left && cell.column <= range.right;
 								if (inside) {
 									inRange++;
-									if (el.closest('[data-selectable-tables-row], .selectable-tables-strip')) copies++;
+									if (box === head || el.closest('[data-selectable-tables-row], .selectable-tables-strip')) copies++;
 								}
 								const want = inside ? [true, cell.column === range.left, cell.column === range.right, cell.row === range.top, cell.row === range.bottom] : [false, false, false, false, false];
 								const has = ['is-selected', 'start', 'end', 'top', 'bottom'].map((name) => el.classList.contains(name));
@@ -6999,9 +7027,14 @@
 						await sleep(300);
 						await frames(3);
 						let area = plants.dragArea(400);
-						const startY = area.rows ? (area.rows.bottom + area.pane.bottom) / 2 : 400;
+						const wordY = area.rows ? (area.rows.bottom + area.pane.bottom) / 2 : 400;
 						const columns = plants.columnLayout();
-						const startX = columns.left + (columns.columns[3].start + columns.columns[3].end) / 2;
+						const waterX = columns.left + (columns.columns[3].start + columns.columns[3].end) / 2;
+						// On the cell's own word, past its [[Watering schedule]] link: a press on a link starts no range, and under
+						// Baseline's widths the cell's middle lands on the link (BMT-193).
+						const word = pastLinks(plants.cellElement(plants.cellAtPoint(waterX, wordY)));
+						const startX = word?.x ?? waterX;
+						const startY = word?.y ?? wordY;
 						const pressed = plants.cellAtPoint(startX, startY);
 						await press({ x: startX, y: startY });
 						await glide({ x: startX, y: startY }, { x: startX, y: startY - 50 }, {}, 3);
@@ -7793,15 +7826,30 @@
 						const timed = {};
 						// A cell down the table: shown first, then pressed in its first column, whose text holds no link, once it's drawn
 						// in the pane and holds still for two frames, as the note settles after the jump. If it isn't selected the run
-						// stops here, before any key: Cmd+Shift+arrows and Backspace on the note would take its text instead.
+						// stops here, before any key: Cmd+Shift+arrows and Backspace on the note would take its text instead. It's
+						// selected as a hand selects it, by a click that selects it (BMT-137). Opened and closed with Escape, as
+						// `selectCell` does, the keyboard came back to the note, and in the minimized test window the browser then put the
+						// page's selection at the note's top, deep in a long table, so the next key acted from the note's start (BMT-193).
 						const selectFar = async (row) => {
+							if (!(await drawTable(view, big))) throw new Error(`Own 144: Table 2000 by 12 wasn't drawn after its start was brought into the pane`);
 							// Back to the table's start sideways: earlier checks may have slid it.
 							big().scrollSideways(-big().sideways().scroll);
 							big().showCell({ row, column: 0 });
 							const td = await steadyCell(view, big(), row, 0);
 							if (!td) throw new Error(`Own 144: row ${row} of Table 2000 by 12 wasn't drawn in the pane after 3 s (${where(view)})`);
-							if (!(await selectCell(view, big(), row, 0))) throw new Error(`Own 144: row ${row}'s first cell wasn't selected (${where(view)})`);
+							preview.setClickSelects(true);
+							try {
+								await click(inCell(td));
+							} finally {
+								preview.setClickSelects(false);
+							}
+							if (where(view) !== `${row},0`) throw new Error(`Own 144: row ${row}'s first cell wasn't selected (${where(view)})`);
 							return true;
+						};
+						// Backspace runs only on what it's meant for: with nothing selected it takes the note's text instead, and once
+						// emptied the note (BMT-193).
+						const holds = (want, what) => {
+							if (where(view) !== want) throw new Error(`Own 144: ${what} wasn't selected before Backspace (${where(view)})`);
 						};
 						// The table's last row: the note's table may not end at row 2,000.
 						const last = big().count;
@@ -7809,6 +7857,7 @@
 						await key('ArrowRight', { shift: true, meta: true });
 						await key('ArrowDown', { shift: true, meta: true });
 						const thousand = where(view);
+						holds(`${last},11 from ${last - 999},0`, '1,000 rows');
 						timed.backspace = await changedAfter(() => key('Backspace', { wait: 0 }));
 						const rowsLeft = big().count;
 						await undo();
@@ -7832,6 +7881,7 @@
 						await key('ArrowUp', meta);
 						await key('ArrowRight', { shift: true, meta: true });
 						await key('ArrowDown', { shift: true, meta: true });
+						holds(`${last},11 from 0,0`, 'the whole table');
 						timed['backspace on the whole table'] = await changedAfter(() => key('Backspace', { wait: 0 }));
 						await undo();
 						const allBackAgain = view.state.doc.toString() === bigText;
@@ -7861,6 +7911,7 @@
 							if (el?.isConnected && el.getBoundingClientRect().top >= pane.top && r !== 1500) topRow = { r, el };
 						}
 						const topBefore = topRow?.el.getBoundingClientRect().top;
+						holds('1500,0', 'row 1,500\'s cell');
 						await key('Backspace');
 						await frames(4);
 						const topAfter = topRow && big().cellElement({ row: topRow.r, column: 0 })?.getBoundingClientRect().top;
@@ -8220,6 +8271,7 @@
 						const bigText = view.state.doc.toString();
 						const big = () => models(view)[0];
 						const last = big()?.count ?? 0;
+						if (!(await drawTable(view, big))) throw new Error(`Own 154: Table 2000 by 12 wasn't drawn after its start was brought into the pane`);
 						// Shown first, back at its start sideways, and pressed in its first column, whose text holds no link.
 						big().scrollSideways(-big().sideways().scroll);
 						big().showCell({ row: 1, column: 0 });
@@ -9480,7 +9532,15 @@
 						// With a click opening a cell, Mon opened by a click, then Escape, then Wed typed: Mon reads Wed.
 						const days = tableAt(view, null, 1);
 						const daysTable = days.boxes[0].querySelector('table').getBoundingClientRect();
-						const beside = { x: daysTable.right + 30, y: daysTable.top + daysTable.height / 2 };
+						// Beside its cells, on the box around them, where nothing else is: a cell, a + button or a handle would take the
+						// click. Under Baseline the table fills the line and its + buttons fill the box's side and bottom, so 30 px past
+						// it is the note's margin, where a click reaches no table (BMT-193): then it's the box's corner above the button.
+						const daysBox = days.boxes[0].getBoundingClientRect();
+						const onBox = (p) => {
+							const hit = document.elementFromPoint(p.x, p.y);
+							return !!hit && days.boxes[0].contains(hit) && !hit.closest('td, th, .table-col-btn, .table-row-btn, .table-col-drag-handle, .table-row-drag-handle');
+						};
+						const beside = [{ x: daysTable.right + 30, y: daysTable.top + daysTable.height / 2 }, { x: daysBox.right - 4, y: daysBox.top + 4 }].find(onBox) ?? { x: daysTable.right + 30, y: daysTable.top + daysTable.height / 2 };
 						await click(beside);
 						const whole = { selected: view.state.selection.main.from === days.from && view.state.selection.main.to === days.to, at: where(view) };
 						await realType('x');
@@ -9882,6 +9942,7 @@
 						// Step 7: deep in Frozen table 2000 by 12, a pinned cell's link, and the work it takes.
 						view = await open('Frozen table 2000 by 12');
 						await sleep(800);
+						await drawTable(view, () => models(view)[0]);
 						const frozen = models(view)[0];
 						// Back at its start sideways: earlier checks may have slid it.
 						frozen.scrollSideways(-frozen.sideways().scroll);

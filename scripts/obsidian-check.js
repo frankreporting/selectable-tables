@@ -10712,22 +10712,45 @@
 							const cornerBox = corner?.getBoundingClientRect();
 							top = view.scrollDOM.scrollTop;
 							// Opened, the corner shows the freeze mark, which wraps in the narrow column and grows the header; CodeMirror
-							// should move the note's scroll by as much, to keep the rows on screen still. So a row on screen tells whether the
-							// note moved, not the scroll (BMT-174). It moves them about 40 px, on master too: a known miss until BMT-182.
+							// moves the note's scroll by as much, to keep the rows on screen still. So a row on screen tells whether the
+							// note moved, not the scroll (BMT-174). The cell's own editor then scrolled the note back up most of the way, to a
+							// caret it read where the carried row was before the note moved (BMT-182). The rows are read again after
+							// Escape, and once more for the corner opened by a press.
 							const cornerRow = bodyRow();
 							const cornerRowTop = cornerRow?.getBoundingClientRect().top;
+							const rowNow = () => (cornerRow?.isConnected && cornerRowTop !== undefined ? round(cornerRow.getBoundingClientRect().top - cornerRowTop) : NaN);
 							await mouse(cornerAt);
 							const cornerClick = now();
 							await mouse(cornerAt, { count: 2 });
 							await sleep(400);
 							await still();
 							const cornerEditor = preview.openCell(view)?.view.dom.getBoundingClientRect();
-							out.corner = { isCorner: !!corner && cornerAt.onTop && topCell(0, 0) === corner, clicked: cornerClick.selected, clickOpen: cornerClick.open, open: now().open, moved: moved(), rowMoved: cornerRow?.isConnected && cornerRowTop !== undefined ? round(cornerRow.getBoundingClientRect().top - cornerRowTop) : NaN, editorOff: cornerEditor && cornerBox ? round(cornerEditor.top - cornerBox.top) : NaN, editorIn: !!cornerEditor && !!cornerBox && cornerEditor.left >= cornerBox.left - 1 && cornerEditor.right <= cornerBox.right + 1 };
+							out.corner = { isCorner: !!corner && cornerAt.onTop && topCell(0, 0) === corner, clicked: cornerClick.selected, clickOpen: cornerClick.open, open: now().open, moved: moved(), rowMoved: rowNow(), editorOff: cornerEditor && cornerBox ? round(cornerEditor.top - cornerBox.top) : NaN, editorIn: !!cornerEditor && !!cornerBox && cornerEditor.left >= cornerBox.left - 1 && cornerEditor.right <= cornerBox.right + 1 };
 							await key('Escape');
 							await sleep(300);
 							await frames(4);
 							out.corner.left = now().open;
 							await still();
+							out.corner.rowLeft = rowNow();
+							// A press that opens it, as a click did before BMT-137, from another cell selected.
+							await mouse(inCell(0, 3));
+							await still();
+							const pressedFrom = rowNow();
+							preview.setClickSelects(false);
+							try {
+								await mouse(cornerAt);
+								await sleep(400);
+								await still();
+								out.corner.pressed = { open: now().open, rowMoved: round(rowNow() - pressedFrom) };
+								await key('Escape');
+								await sleep(300);
+								await frames(4);
+								await still();
+								out.corner.pressed.left = now().open;
+								out.corner.pressed.rowLeft = round(rowNow() - pressedFrom);
+							} finally {
+								preview.setClickSelects(true);
+							}
 							out.corner.against = against();
 							out.corner.lined = lined(out.corner.against);
 							out.corner.text = view.state.doc.toString() === textBefore;
@@ -10758,7 +10781,7 @@
 						check('Header 19: a sideways swipe with the pointer over the header moves the table and the header with it, and the note not at all', one.swiped.onTop && one.swiped.scroll > 150 && Math.abs(one.swiped.moved) <= 1 && one.swiped.lined, one.swiped);
 						check('Header 20: a wheel down over the header scrolls the note, and the table stays where it is sideways', one.wheeled.onTop && one.wheeled.moved > 100 && Math.abs(one.wheeled.scroll - one.swiped.scroll) <= 0.5, one.wheeled);
 						check('Header 21: with the pointer over a link in the pinned row, no preview shows until Cmd is held, and a click on a note\'s link or a web address opens it', one.links.hitLink && one.links.hitOuter && one.links.plain === 0 && one.links.withCmd === 1 && one.links.heard === 'editor:Table 50 by 8' && one.links.followed === `note,Table 50 by 8,${note}.md,false web,https://example.com/lantern` && one.links.open === '-', one.links);
-						check('Header 22: a click on the corner cell selects the real cell, and a double-click opens it in place, the note still', one.corner.isCorner && one.corner.clicked === '0,0' && one.corner.clickOpen === '-' && one.corner.open === '0,0' && one.corner.editorIn && one.corner.left === '-' && one.corner.lined && one.corner.text && one.corner.crashed === 0 && Math.abs(one.corner.rowMoved) <= 1, one.corner);
+						check('Header 22: a click on the corner cell selects the real cell, and a double-click or a press opens it in place, the rows under it still while it\'s open and after Escape', one.corner.isCorner && one.corner.clicked === '0,0' && one.corner.clickOpen === '-' && one.corner.open === '0,0' && one.corner.editorIn && one.corner.left === '-' && Math.abs(one.corner.rowMoved) <= 1 && Math.abs(one.corner.rowLeft) <= 1 && one.corner.pressed?.open === '0,0' && one.corner.pressed.left === '-' && Math.abs(one.corner.pressed.rowMoved) <= 1 && Math.abs(one.corner.pressed.rowLeft) <= 1 && one.corner.lined && one.corner.text && one.corner.crashed === 0, one.corner);
 
 
 						// The freeze mark turns the header off and on at once: `%%freeze 0 0%%` in its place, then the mark back.

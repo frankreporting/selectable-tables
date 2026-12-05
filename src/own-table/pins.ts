@@ -660,6 +660,17 @@ export class Pins {
 	}
 
 	/**
+	 * Whether the open cell's row is carried and rides where rows pin, the note's scroll inside its range: there it's in
+	 * the pane however far the note scrolls (BMT-182).
+	 */
+	carriesOpen(): boolean {
+		const carried = this.carriedNow();
+		const range = carried && carried === this.opened ? this.carryAt.get(carried.cell.row) : undefined;
+		const scroll = this.host.view?.scrollDOM.scrollTop;
+		return !!range && scroll !== undefined && scroll >= range.from && scroll <= range.to;
+	}
+
+	/**
 	 * Whether the open cell is in a frozen row and a frozen column, while both pin, or in any column of a carried row. The
 	 * strip's rows pass behind a pinned row, so no copy hidden in the strip could show such a cell. Instead the first
 	 * block's strip goes inside the table's wrapper, under the real pinned rows, as Obsidian's own table layers them, and

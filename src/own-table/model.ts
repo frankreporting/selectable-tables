@@ -1049,6 +1049,17 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (room.sideways) this.showSideways(caret.left - 4, caret.right + 4, room.clear);
 	}
 
+	/**
+	 * Whether the open cell's own editor should leave the note's scroll alone as it shows its caret: its row is carried
+	 * where rows pin, so it's in view wherever the note is. Its place on the screen follows the note's scroll a frame
+	 * late, since the move runs on the note's scroll timeline, so the editor, reading it in the frame after CodeMirror
+	 * moved the note for the cell growing, took the caret for one above the pane and scrolled the note back up most of
+	 * that way (BMT-182). Sideways the plugin keeps the caret in view itself (`showCaret`).
+	 */
+	carriesOpen(): boolean {
+		return this.pins.carriesOpen();
+	}
+
 	/** What an open cell's caret has to stay clear of, read in a measure's read: the pinned rows' bottom, and the strip. */
 	caretRoom(cell: Cell): CaretRoom {
 		const view = this.view;

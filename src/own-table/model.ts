@@ -92,6 +92,8 @@ export const OWN_CLASS = 'selectable-tables-own';
 /** On a table's first block and its last; a table of one block has both. */
 const FIRST_CLASS = 'selectable-tables-first';
 const LAST_CLASS = 'selectable-tables-last';
+/** On the block holding the selected cell, or a range's last row, which draws above the others (`raiseBlock`). */
+const RAISED_CLASS = 'selectable-tables-raised';
 /** On rows that stand in for rows not drawn, above and below those that are. */
 const SPACER_CLASS = 'selectable-tables-spacer';
 /** On a hidden row that only keeps the drawn rows odd or even, for themes that stripe rows. */
@@ -421,6 +423,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	private readonly rangeShown = new WeakMap<HTMLTableRowElement, string>();
 	/** Whether a row may still show a range, so a row put back in the page loses it. */
 	private rangeDrawn = false;
+	/** The block drawn above the others for the selection's outline (`raiseBlock`), or -1 for none. */
+	private raised = -1;
 	/** A cell to bring into view once its row is drawn. */
 	private showing: Cell | null = null;
 	/** The way the key that's showing a cell went, toward the table's start, if it did. */
@@ -636,6 +640,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * handles' marks for a phone.
 	 */
 	private paintCell(): void {
+		this.raiseBlock();
 		this.paintHandles();
 		this.paintRange();
 		const el = this.cell && !this.range ? this.cellElement(this.cell) : null;
@@ -643,6 +648,21 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.cellEl?.removeClass(CELL_CLASS);
 		el?.addClass(CELL_CLASS);
 		this.cellEl = el;
+	}
+
+	/**
+	 * Draws the block holding the selected cell, or a range's last row, above the others. The outline reaches past its
+	 * cells, and a wide table's blocks, each a layer of its own as it slides, draw each over the one before: so on a
+	 * block's last row the next block's rows, which a theme such as Baseline fills, covered its bottom edge (BMT-194).
+	 * Only a change of block touches the page, so a key within a block costs nothing more.
+	 */
+	private raiseBlock(): void {
+		const row = this.range ? this.range.bottom : this.cell?.row;
+		const index = row === undefined || this.blockCount < 2 ? -1 : this.blockOf(row);
+		if (index === this.raised) return;
+		this.blocks[this.raised]?.dom.removeClass(RAISED_CLASS);
+		this.blocks[index]?.dom.addClass(RAISED_CLASS);
+		this.raised = index;
 	}
 
 	/**
@@ -1693,6 +1713,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		dom.toggleClass('is-dragging', this.dragging);
 		dom.toggleClass('has-focus', this.focusShown);
 		table.toggleClass(HOLDS_CELL_CLASS, !!this.cell);
+		dom.toggleClass(RAISED_CLASS, index === this.raised);
 		if (this.dir) dom.dir = this.dir;
 		const block: Block = { index, dom, table, colgroup, thead, tbody, lead: spacer(PARITY_CLASS, EDGE_CLASS), above: spacer(), parity: spacer(PARITY_CLASS), below: spacer(), gap: spacer(), tail: spacer(PARITY_CLASS, EDGE_CLASS), applied: '', dressed: '' };
 		this.blocks[index] = block;

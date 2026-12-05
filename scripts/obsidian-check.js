@@ -6595,6 +6595,58 @@
 						check('Own 117: scrolling up through the table, every row drawn shows the range', scrolledRight);
 						await leave(view);
 
+						// BMT-194: on Row 100, the first block's last row, with the table slid to its far end, a selected cell's outline
+						// and the frame of a range ending there show their bottom edge. The next block's rows, which a theme such as
+						// Baseline fills, covered it. Each edge is read from the window's picture, against the same spot with the
+						// outline and the frame hidden: how much of a line 1 px past the cell, on that side, they change.
+						const edgesOf = async (cell) => {
+							const r = cell.getBoundingClientRect();
+							const at = { x: Math.round(r.left) - 4, y: Math.round(r.top) - 4, width: Math.round(r.width) + 8, height: Math.round(r.height) + 8 };
+							const shot = async () => {
+								await frames(3);
+								const image = await window.electron.remote.getCurrentWebContents().capturePage(at);
+								return { bytes: image.toBitmap(), width: image.getSize().width };
+							};
+							const shown = await shot();
+							const hide = document.head.createEl('style', { text: '.cm-table-widget :is(th, td):is(.selectable-tables-cell, .is-selected)::after { visibility: hidden !important; }' });
+							const bare = await shot();
+							hide.remove();
+							await frames(2);
+							const scale = shown.width / at.width;
+							// A point counts when the outline changes a pixel of the band from 1 px inside the edge to 3 px past it.
+							const changed = (x, y) => {
+								const i = (Math.round(y * scale) * shown.width + Math.round(x * scale)) * 4;
+								return Math.max(...[0, 1, 2].map((k) => Math.abs(shown.bytes[i + k] - bare.bytes[i + k]))) > 30;
+							};
+							const along = (y) => {
+								const xs = Array.from({ length: Math.max(1, Math.floor(r.width) - 16) }, (_, k) => r.left - at.x + 8 + k);
+								return +(xs.filter((x) => [-1, -0.5, 0, 0.5, 1].some((d) => changed(x, y + d))).length / xs.length).toFixed(2);
+							};
+							return { top: along(r.top - at.y - 1), bottom: along(r.bottom - at.y + 1) };
+						};
+						view = await open('Table 2000 by 12');
+						await sleep(600);
+						await drawTable(view, () => models(view)[0]);
+						model = models(view)[0];
+						const columnsWide = model.grid.columns(0);
+						const lineOf100 = view.state.doc.line(view.state.doc.lineAt(model.from).number + 1 + 100);
+						view.scrollDOM.scrollTop = view.lineBlockAt(lineOf100.from).top - view.scrollDOM.clientHeight / 3;
+						await sleep(400);
+						await frames(3);
+						const barWide = model.sideways().bar;
+						if (barWide) barWide.scrollLeft = barWide.scrollWidth;
+						await sleep(300);
+						const seamEdges = { slide: model.sideways().scroll, theme: app.customCss.theme || 'default' };
+						seamEdges.picked = await selectCell(view, model, 100, columnsWide - 1);
+						const row100 = model.cellElement({ row: 100, column: columnsWide - 1 });
+						seamEdges.cell = row100 ? await edgesOf(row100) : null;
+						for (let i = 0; i < 3; i++) await key('ArrowUp', shift);
+						seamEdges.range = { at: where(view), ...(row100 ? await edgesOf(row100) : {}) };
+						const row97 = model.cellElement({ row: 97, column: columnsWide - 1 });
+						seamEdges.rangeTop = row97 ? (await edgesOf(row97)).top : null;
+						check('Own 253: on Table 2000 by 12 slid sideways, a selected cell on Row 100, the last row of its block, shows its whole outline, and so does a range from Row 97 to Row 100', seamEdges.slide > 0 && seamEdges.picked && seamEdges.cell?.top >= 0.9 && seamEdges.cell?.bottom >= 0.9 && seamEdges.range.at === `97,${columnsWide - 1} from 100,${columnsWide - 1}` && seamEdges.range.bottom >= 0.9 && seamEdges.rangeTop >= 0.9, seamEdges);
+						await leave(view);
+
 						// Seeded random steps on Plants (one block, rows and a column pinned) and Frozen table 2000 by 12 (blocks, pinned
 						// rows copied in each), each step's range against its drawing, its copies' included, with the text unchanged.
 						let seed = 14;

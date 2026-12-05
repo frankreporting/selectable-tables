@@ -142,7 +142,11 @@ export class OpenCell implements OwnCell {
 		this.owner = owner instanceof MarkdownView ? owner : null;
 		const hooks: CellHooks = {
 			keys: this.keys(),
-			events: EditorView.domEventHandlers({ paste: (event) => this.pasteCells(event) }),
+			events: [
+				EditorView.domEventHandlers({ paste: (event) => this.pasteCells(event) }),
+				// Returning true leaves out the editor's own scroll to its caret.
+				EditorView.scrollHandler.of(() => !this.closed && this.model.carriesOpen()),
+			],
 			plain: setup.plain(),
 			onUpdate: (update) => this.onCellUpdate(update),
 		};

@@ -6629,18 +6629,39 @@
 						await drawTable(view, () => models(view)[0]);
 						model = models(view)[0];
 						const columnsWide = model.grid.columns(0);
-						const lineOf100 = view.state.doc.line(view.state.doc.lineAt(model.from).number + 1 + 100);
-						view.scrollDOM.scrollTop = view.lineBlockAt(lineOf100.from).top - view.scrollDOM.clientHeight / 3;
-						await sleep(400);
+						// Row 100 brought into view, then to the pane's middle, so the picture holds the rows on both sides.
+						model.showCell({ row: 100, column: columnsWide - 1 });
+						await sleep(600);
 						await frames(3);
+						const shownRow = model.cellElement({ row: 100, column: columnsWide - 1 });
+						if (shownRow) {
+							const pane = view.scrollDOM.getBoundingClientRect();
+							view.scrollDOM.scrollTop += shownRow.getBoundingClientRect().top - (pane.top + pane.height / 2);
+							await sleep(400);
+							await frames(3);
+						}
 						const barWide = model.sideways().bar;
 						if (barWide) barWide.scrollLeft = barWide.scrollWidth;
 						await sleep(300);
-						const seamEdges = { slide: model.sideways().scroll, theme: app.customCss.theme || 'default' };
-						seamEdges.picked = await selectCell(view, model, 100, columnsWide - 1);
+						const seamEdges = { drawn: !!shownRow, slide: model.sideways().scroll, theme: app.customCss.theme || 'default' };
 						const row100 = model.cellElement({ row: 100, column: columnsWide - 1 });
+						// A click selects the cell, as a user's does: opening it and pressing Escape deep in a long table drops the
+						// selection in a minimized window (BMT-193).
+						preview.setClickSelects(true);
+						try {
+							if (row100) await pointAt(middle(row100, 6));
+						} finally {
+							preview.setClickSelects(false);
+						}
+						seamEdges.picked = where(view) === `100,${columnsWide - 1}`;
 						seamEdges.cell = row100 ? await edgesOf(row100) : null;
-						for (let i = 0; i < 3; i++) await key('ArrowUp', shift);
+						seamEdges.steps = [where(view)];
+						// Shift+↑ dispatched to the note: through the window's debugger, a key deep in a long table drops the selected
+						// cell in a minimized window (BMT-179).
+						for (let i = 0; i < 3; i++) {
+							await press(view, 'ArrowUp', { shiftKey: true });
+							seamEdges.steps.push(where(view));
+						}
 						seamEdges.range = { at: where(view), ...(row100 ? await edgesOf(row100) : {}) };
 						const row97 = model.cellElement({ row: 97, column: columnsWide - 1 });
 						seamEdges.rangeTop = row97 ? (await edgesOf(row97)).top : null;

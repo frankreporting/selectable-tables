@@ -100,11 +100,7 @@ const lines = new WeakMap<EditorView, Line>();
 function lineFor(view: EditorView): Line {
 	let line = lines.get(view);
 	if (line?.el.isConnected) return line;
-	const el = view.dom.ownerDocument.createElement('div');
-	el.className = ANNOUNCE_CLASS;
-	el.setAttribute('aria-live', 'polite');
-	el.setAttribute('aria-atomic', 'true');
-	view.dom.appendChild(el);
+	const el = view.dom.createDiv({ cls: ANNOUNCE_CLASS, attr: { 'aria-live': 'polite', 'aria-atomic': 'true' } });
 	line = { el, owner: null, key: null, timer: null };
 	lines.set(view, line);
 	return line;

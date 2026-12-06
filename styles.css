@@ -290,6 +290,19 @@ body {
 }
 
 /*
+ * A selected cell's outline, and a range's frame, reach past their cells. A wide table's blocks are each a layer of
+ * their own as they slide, drawn each over the one before, so on a block's last row the next block's rows, which a
+ * theme such as Baseline fills, would cover the bottom edge. The block holding the selected cell, or a range's last
+ * row, draws above the others instead, in every table of more blocks, wide or not (model.ts, `raiseBlock`). Obsidian
+ * makes the box around the blocks a layer, so this lifts it over nothing outside the table. A frozen table's outline
+ * lies inside its cells.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-blocks > .cm-table-widget.selectable-tables-own.selectable-tables-raised:not(.selectable-tables-pins) > .table-wrapper {
+	position: relative;
+	z-index: 1;
+}
+
+/*
  * On a computer, a wide table moves sideways by a transform that follows a scrollbar of the plugin's own (bar.ts),
  * and its box clips it instead of scrolling it: a box that scrolls sideways stops rows sticking to the note. Phones
  * and tablets keep the box, scrolled by a finger.

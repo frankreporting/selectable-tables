@@ -2928,6 +2928,119 @@
 					await restore(view, frozenText);
 					plants = named(view, 'Plants');
 
+					// Plants' header just pinned, its first body row 30 px above the pane's top. Opening the corner shows the freeze
+					// mark, which wraps and grows the header about 80 px: that took the row below the pane's top, so the note didn't
+					// move with the header, the rows on screen dropped, and they stayed dropped after Escape (BMT-197). A row in the
+					// middle of the pane holds still, with the corner opened by a press, by Enter and by a typed letter, which keeps
+					// the mark, and with column 2's pinned cell opened too; and by a press with the header pinned but its first body
+					// row still 10 px below the pane's top, as just after the header starts pinning.
+					const headOf = (model) => model.blocks[0]?.thead?.rows[0]?.getBoundingClientRect().height ?? 0;
+					const rounded = (n) => Math.round(n * 100) / 100;
+					const settled = async () => {
+						let last = NaN;
+						for (let i = 0; i < 30; i++) {
+							await frames(4);
+							await sleep(80);
+							if (view.scrollDOM.scrollTop === last) return;
+							last = view.scrollDOM.scrollTop;
+						}
+					};
+					// `first`: where the first body row's top sits, down from the pane's top.
+					const justPinned = async (first = -30) => {
+						view.dispatch({ effects: view.constructor.scrollIntoView(named(view, 'Plants').from, { y: 'start', yMargin: 100 }) });
+						await sleep(400);
+						await frames(3);
+						plants = named(view, 'Plants');
+						plants.slideToStart();
+						for (let i = 0; i < 10; i++) {
+							const off = plants.blocks[0].table.getBoundingClientRect().top - (view.scrollDOM.getBoundingClientRect().top + first - headOf(plants));
+							if (Math.abs(off) < 0.3) break;
+							view.scrollDOM.scrollTop += off;
+							await sleep(120);
+							await frames(3);
+						}
+						await settled();
+					};
+					// A body row at or below the pane's middle, and how far it has moved on the screen since.
+					const rowAtMiddle = (model) => {
+						const p = paneOf(view);
+						const rows = Array.from(model.rendered.values()).filter((tr) => tr.isConnected);
+						rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+						const row = rows.find((tr) => tr.getBoundingClientRect().top >= (p.top + p.bottom) / 2);
+						const top = row?.getBoundingClientRect().top;
+						return () => (row?.isConnected && top !== undefined ? rounded(row.getBoundingClientRect().top - top) : NaN);
+					};
+					const cellName = (cell) => (cell ? `${cell.row},${cell.column}` : '-');
+					const opens = [
+						['a press', '0,0', false, () => pointAt(middle(plants.cellElement({ row: 0, column: 0 }), -6))],
+						['Enter', '0,0', true, async () => {
+							await pointAt(middle(plants.cellElement({ row: 0, column: 0 }), -6));
+							await key('Enter');
+						}],
+						['a typed letter', '0,0', true, async () => {
+							await pointAt(middle(plants.cellElement({ row: 0, column: 0 }), -6));
+							await key('x');
+						}],
+						['column 2, by a press', '0,2', false, () => pointAt(middle(plants.cellElement({ row: 0, column: 2 }), -6))],
+						['a press, the first row below the pane\'s top', '0,0', false, () => pointAt(middle(plants.cellElement({ row: 0, column: 0 }), -6)), 10],
+					];
+					const keptRows = [];
+					try {
+						for (const [how, want, selects, run, first] of opens) {
+							await justPinned(first);
+							const by = rowAtMiddle(plants);
+							const headWas = headOf(plants);
+							preview.setClickSelects(selects);
+							await run();
+							await sleep(400);
+							await settled();
+							const open = cellName(oc(view)?.cell);
+							const grew = rounded(headOf(plants) - headWas);
+							const rowBy = by();
+							await key('Escape');
+							await sleep(300);
+							await frames(4);
+							await settled();
+							keptRows.push({ how, open, want, grew, rowBy, closed: !oc(view), rowLeft: by(), mark: view.state.doc.lineAt(plants.from).text.includes('%%freeze 2 1%%') });
+							preview.setClickSelects(false);
+							await key('Escape');
+							await restore(view, frozenText);
+						}
+					} finally {
+						preview.setClickSelects(false);
+					}
+					check('Own 254: in Plants with its header just pinned, the corner opened by a press, by Enter and by a typed letter, column 2\'s pinned cell, and the corner before the first row passes the pane\'s top, keep a row in the middle of the pane still, open and after Escape', keptRows.length === opens.length && keptRows.every((r) => r.open === r.want && r.closed && r.mark && Math.abs(r.rowBy) <= 1 && Math.abs(r.rowLeft) <= 1) && keptRows.filter((r) => r.want === '0,0').every((r) => r.grew > 20), keptRows);
+
+					// Typed in the open corner until the frozen rows are taller than half the pane, they keep pinning while it's open,
+					// and the rows on screen stay still. Closed, the mark no longer shows, so they're under half and pin by the rule
+					// again (BMT-196). Each key writes the note here (`holdFor(0)`); Header 25 types with the pause too.
+					await justPinned();
+					const tallBy = rowAtMiddle(plants);
+					await pointAt(middle(plants.cellElement({ row: 0, column: 0 }), -6));
+					await sleep(300);
+					const tallOpen = oc(view);
+					tallOpen?.view.dispatch({ selection: { anchor: tallOpen.view.state.doc.length } });
+					const frozenHigh = () => headOf(plants) + (plants.rendered.get(0)?.getBoundingClientRect().height ?? 0);
+					const typedTall = { open: cellName(tallOpen?.cell), words: 0 };
+					for (const word of ['meadow', 'lantern', 'harbor', 'willow', 'thistle', 'orchard', 'copper', 'pebble', 'river', 'canvas', 'bramble', 'sorrel', 'clover', 'fennel', 'juniper', 'hazel', 'marigold', 'nettle', 'yarrow', 'tansy']) {
+						if (frozenHigh() * 2 > view.scrollDOM.clientHeight) break;
+						await realType(` ${word}`);
+						await frames(3);
+						typedTall.words++;
+					}
+					await sleep(400);
+					await settled();
+					Object.assign(typedTall, { pane: view.scrollDOM.clientHeight, high: rounded(frozenHigh()), pinned: plants.pins.pinned.rows, rowBy: tallBy(), stillOpen: cellName(oc(view)?.cell) });
+					await key('Escape');
+					await sleep(300);
+					await frames(4);
+					await settled();
+					Object.assign(typedTall, { closed: !oc(view), highAfter: rounded(frozenHigh()), pinnedAfter: plants.pins.pinned.rows, rowLeft: tallBy() });
+					await key('Escape');
+					await restore(view, frozenText);
+					plants = named(view, 'Plants');
+					check('Own 255: in Plants, the corner typed until the frozen rows are taller than half the pane keeps them pinned while it\'s open, a row in the middle of the pane still; closed, they pin again and the row is still where it was', typedTall.open === '0,0' && typedTall.words > 0 && typedTall.high * 2 > typedTall.pane && typedTall.pinned && typedTall.stillOpen === '0,0' && Math.abs(typedTall.rowBy) <= 1 && typedTall.closed && typedTall.highAfter * 2 <= typedTall.pane && typedTall.pinnedAfter && Math.abs(typedTall.rowLeft) <= 1, typedTall);
+
 					// Find shows its matches in the frozen column's copies, moved sideways, and leaves the table where it is.
 					view.scrollDOM.scrollTop = view.lineBlockAt(plants.from).top - 50;
 					await sleep(300);
@@ -10829,6 +10942,76 @@
 							out.corner.text = view.state.doc.toString() === textBefore;
 							out.corner.crashed = crashed(view);
 							await key('Escape');
+
+							// Typed until the frozen rows are taller than half the pane, the corner deep in the table keeps them pinned while
+							// it's open, and the rows on screen still: with the pause, and written on every key. Rows past half the pane
+							// stopped pinning, which took the note to the open cell's real row at the table's top (BMT-196). Closed, the mark
+							// no longer shows, so they're under half and pin by the rule again.
+							const frozenHigh = () => (model.pins.heights ?? []).reduce((sum, height) => sum + height, 0);
+							out.tall = [];
+							for (const hold of [500, 0]) {
+								await deepDown();
+								await mouse(inCell(0, 3));
+								await still();
+								const tallRow = bodyRow();
+								const tallRowTop = tallRow?.getBoundingClientRect().top;
+								const tallBy = () => (tallRow?.isConnected && tallRowTop !== undefined ? round(tallRow.getBoundingClientRect().top - tallRowTop) : NaN);
+								const each = { hold, words: 0 };
+								preview.holdFor(hold);
+								try {
+									await mouse(inCell(0, 0), { count: 2 });
+									await sleep(400);
+									await still();
+									const opened = preview.openCell(view);
+									each.open = at(opened?.cell);
+									// At the text's end, past the mark: typed inside it, the mark breaks and the table unfreezes.
+									opened?.view.dispatch({ selection: { anchor: opened.view.state.doc.length } });
+									for (const word of ['meadow', 'lantern', 'harbor', 'willow', 'thistle', 'orchard', 'copper', 'pebble', 'river', 'canvas', 'bramble', 'sorrel', 'clover', 'fennel', 'juniper', 'hazel', 'marigold', 'nettle', 'yarrow', 'tansy']) {
+										if (frozenHigh() * 2 > view.scrollDOM.clientHeight) break;
+										await cdp.sendCommand('Input.insertText', { text: ` ${word}` });
+										await sleep(150);
+										await frames(3);
+										each.words++;
+									}
+									await sleep(900);
+									await still();
+									Object.assign(each, { pane: view.scrollDOM.clientHeight, high: round(frozenHigh()), headed: model.pins.headed, stillOpen: now().open, rowBy: tallBy() });
+									await key('Escape');
+									await sleep(400);
+									await frames(6);
+									await still();
+									Object.assign(each, { closed: now().open === '-', highAfter: round(frozenHigh()), headedAfter: model.pins.headed, rowLeft: tallBy(), lined: lined(against()), crashed: crashed(view) });
+								} finally {
+									preview.holdFor(0);
+								}
+								each.undone = await putBack();
+								await key('Escape');
+								out.tall.push(each);
+							}
+
+							// Near the table's top, its header just pinned, its first body row 30 px above the pane's top: the corner's growth
+							// took that row below the pane's top, so the note didn't move with it, as in a table of one block (BMT-197).
+							await slideTo(0);
+							await aimTop(100);
+							const headNow = () => model.blocks[0]?.thead?.rows[0]?.getBoundingClientRect().height ?? 0;
+							await aim(() => (model.blocks[0]?.table.isConnected ? model.blocks[0].table.getBoundingClientRect().top : NaN), () => view.scrollDOM.getBoundingClientRect().top - 30 - headNow());
+							await still();
+							await mouse(inCell(0, 3));
+							await still();
+							const nearRow = bodyRow();
+							const nearRowTop = nearRow?.getBoundingClientRect().top;
+							const nearBy = () => (nearRow?.isConnected && nearRowTop !== undefined ? round(nearRow.getBoundingClientRect().top - nearRowTop) : NaN);
+							const headWas = headNow();
+							await mouse(inCell(0, 0), { count: 2 });
+							await sleep(400);
+							await still();
+							out.nearTop = { headed: model.pins.headed, open: now().open, grew: round(headNow() - headWas), rowBy: nearBy() };
+							await key('Escape');
+							await sleep(300);
+							await frames(4);
+							await still();
+							Object.assign(out.nearTop, { left: now().open, rowLeft: nearBy(), text: view.state.doc.toString() === textBefore, crashed: crashed(view) });
+							await key('Escape');
 							return out;
 						};
 						// A click selects a cell, as it does for everyone: the script's other sections have it open one.
@@ -10855,6 +11038,8 @@
 						check('Header 20: a wheel down over the header scrolls the note, and the table stays where it is sideways', one.wheeled.onTop && one.wheeled.moved > 100 && Math.abs(one.wheeled.scroll - one.swiped.scroll) <= 0.5, one.wheeled);
 						check('Header 21: with the pointer over a link in the pinned row, no preview shows until Cmd is held, and a click on a note\'s link or a web address opens it', one.links.hitLink && one.links.hitOuter && one.links.plain === 0 && one.links.withCmd === 1 && one.links.heard === 'editor:Table 50 by 8' && one.links.followed === `note,Table 50 by 8,${note}.md,false web,https://example.com/lantern` && one.links.open === '-', one.links);
 						check('Header 22: a click on the corner cell selects the real cell, and a double-click or a press opens it in place, the rows under it still while it\'s open and after Escape', one.corner.isCorner && one.corner.clicked === '0,0' && one.corner.clickOpen === '-' && one.corner.open === '0,0' && one.corner.editorIn && one.corner.left === '-' && Math.abs(one.corner.rowMoved) <= 1 && Math.abs(one.corner.rowLeft) <= 1 && one.corner.pressed?.open === '0,0' && one.corner.pressed.left === '-' && Math.abs(one.corner.pressed.rowMoved) <= 1 && Math.abs(one.corner.pressed.rowLeft) <= 1 && one.corner.lined && one.corner.text && one.corner.crashed === 0, one.corner);
+						check('Header 25: deep in the table, the corner typed until the frozen rows are taller than half the pane keeps them pinned and the rows on screen still, with the pause and written on every key; closed, they pin again and the rows are still where they were', one.tall.length === 2 && one.tall.every((t) => t.open === '0,0' && t.words > 0 && t.high * 2 > t.pane && t.headed && t.stillOpen === '0,0' && Math.abs(t.rowBy) <= 1 && t.closed && t.highAfter * 2 <= t.pane && t.headedAfter && Math.abs(t.rowLeft) <= 1 && t.lined && t.crashed === 0), one.tall);
+						check('Header 26: near the table\'s top, with its header just pinned, the corner opened and closed keeps the rows on screen still', one.nearTop.headed && one.nearTop.open === '0,0' && one.nearTop.grew > 20 && Math.abs(one.nearTop.rowBy) <= 1 && one.nearTop.left === '-' && Math.abs(one.nearTop.rowLeft) <= 1 && one.nearTop.text && one.nearTop.crashed === 0, one.nearTop);
 
 
 						// The freeze mark turns the header off and on at once: `%%freeze 0 0%%` in its place, then the mark back.

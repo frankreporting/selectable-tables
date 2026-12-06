@@ -537,6 +537,14 @@ export class Pins {
 	private chosenCopies: HTMLTableCellElement[] = [];
 	/** The open cell, and its real row, while it's open. */
 	private opened: { tr: HTMLTableRowElement; cell: Cell } | null = null;
+	/**
+	 * Whether the frozen rows pinned when a cell in them opened, and how many were frozen then. They keep that until it
+	 * closes, however tall typing makes them: rows past half the pane stop pinning, and the open cell's real row, back at
+	 * a long table's top, took the note there at the next write (BMT-196). The rule applies again once it has closed, or
+	 * if the freeze changes. `closing` holds it through the first measure after the cell closes, which still reads the
+	 * pinned copy of its row as tall as the open cell was, and measures again.
+	 */
+	private openFit: { rows: boolean; frozen: number; closing: boolean } | null = null;
 	private liftedCells: HTMLElement[] = [];
 	private hiddenCopies: HTMLElement[] = [];
 	/** A cell of the frozen rows about to open, deep in a table of more blocks, whose row is carried once it's drawn. */
@@ -609,12 +617,16 @@ export class Pins {
 	 * The open cell, or none. In a frozen column, while the table moves sideways, its row's frozen cells take the
 	 * opposite move, so the cell stays where the strip is, with the editor in the real cell, and its row's copy in the
 	 * strip hides. In a frozen row of a table of more blocks, its row is carried down with the note (`carried`). In a
-	 * frozen row and a frozen column, the first block's strip goes under the pinned rows (`holdsCorner`).
+	 * frozen row and a frozen column, the first block's strip goes under the pinned rows (`holdsCorner`). While a cell
+	 * of the frozen rows is open, they pin or don't as they did when it opened (`openFit`).
 	 */
 	openCell(tr: HTMLTableRowElement | null, cell: Cell | null): void {
 		const was = this.opened;
 		this.opened = tr && cell ? { tr, cell } : null;
 		if (this.opened) this.coming = null;
+		if (!this.opened || this.opened.cell.row >= this.freeze.rows) {
+			if (this.openFit) this.openFit.closing = true;
+		} else if (!this.openFit || this.openFit.closing) this.openFit = { rows: this.fit.rows, frozen: this.freeze.rows, closing: false };
 		if (was?.tr === this.opened?.tr && was?.cell.column === this.opened?.cell.column && was?.cell.row === this.opened?.cell.row) return;
 		this.marks();
 		if (this.carried() || (was && was.cell.row < this.freeze.rows)) this.measure();
@@ -1055,6 +1067,7 @@ export class Pins {
 		const rows = heights.reduce((sum, height) => sum + height, 0);
 		const table = host.blockCount > 1 ? Infinity : shown[0]!.table.offsetHeight;
 		const fit = pinsFit(this.freeze, { rows, table, pane: scroller.clientHeight, columns, room, slides: host.slides });
+		if (this.openFit && this.openFit.frozen === this.freeze.rows) fit.rows = this.openFit.rows;
 		const blocks = shown.map((block) => {
 			const dom = block.dom;
 			const table = block.table;
@@ -1250,7 +1263,10 @@ export class Pins {
 		this.marks();
 		// What was just made is measured in the same frame: CodeMirror runs a measure asked for while it writes. Colors
 		// that can't be read yet, with no rows drawn, wait for the rows: drawing them measures again.
-		if ((again && (read.paint || this.tries++ < 2)) || (fitChanged && this.fit.rows && !single)) this.measure();
+		// The first measure after a frozen row's cell closed held the rows as they were; the next reads them as now drawn.
+		const closed = !!this.openFit?.closing;
+		if (closed) this.openFit = null;
+		if (closed || (again && (read.paint || this.tries++ < 2)) || (fitChanged && this.fit.rows && !single)) this.measure();
 		if (read.paint) this.tries = 0;
 	}
 

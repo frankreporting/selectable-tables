@@ -344,6 +344,10 @@ export class Model implements Span, DrawnTable, DragTable {
 	private rowWords: Words[][] = [];
 	readonly heights = new Heights();
 	private headHeight = 0;
+	/** Whether `headHeight` was measured from the page, since the look last changed, rather than estimated. */
+	private headMeasured = false;
+	/** The part of the last move of the note, a fraction of a pixel, that its scroll couldn't take. */
+	private scrollRest = 0;
 	private metrics: Metrics | null = null;
 	/** The shape is to be worked out again from the whole text. */
 	private stale = true;
@@ -1299,7 +1303,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.headWords = cellsOf(headLine, columns).map((text) => this.withMedia(text, true, measureCell(text, metrics, true, measure)));
 		this.rowWords = lines.map((line) => this.measureRow(line));
 		this.widths = this.fit();
-		this.headHeight = rowHeight(this.headWords, this.widths, metrics, true);
+		if (!sameLook) this.headMeasured = false;
+		this.estimateHead();
 		const estimates = this.rowWords.map((cells, r) => skewed(rowHeight(cells, this.widths, metrics, false), r));
 		// A look that changed measures everything anew; otherwise rows the change left keep the height they were drawn at.
 		if (!sameLook) this.before = null;
@@ -1487,7 +1492,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (!sameCells(oldHead, head, this.columns, -1)) {
 			this.headWords = cellsOf(head, this.columns).map((text) => this.withMedia(text, true, measureCell(text, this.metrics!, true, measure)));
 			const was = this.headHeight;
-			this.headHeight = rowHeight(this.headWords, this.widths, this.metrics!, true);
+			this.estimateHead();
 			taller ||= was !== this.headHeight;
 		}
 		for (const row of changed) {
@@ -1499,6 +1504,22 @@ export class Model implements Span, DrawnTable, DragTable {
 		// for a row that grows or shrinks in the strip and the frozen rows' copies.
 		if (this.refit() || taller) this.pins.measure();
 		return true;
+	}
+
+	/**
+	 * The header's height from its words, for a new shape or widths, or a change to its text. A header drawn and measured
+	 * keeps the height it was measured at instead, and is measured again on the next draw, which moves the note by its
+	 * real change: the row at the pane's top is kept still from the heights the rows were drawn at, and an estimate
+	 * knows nothing of an open cell's editor, which shows the freeze mark. Estimated as a key in the open corner was
+	 * written, or the columns fitted again as it closed, the header lost about 100 px it still had on the page, and the
+	 * note moved by that much (BMT-197).
+	 */
+	private estimateHead(): void {
+		if (this.headMeasured && this.blocks[0]?.thead?.isConnected) {
+			this.remeasure = true;
+			return;
+		}
+		this.headHeight = rowHeight(this.headWords, this.widths, this.metrics!, true);
 	}
 
 	/**
@@ -1514,7 +1535,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		// Every row's estimate changes, so the blocks are decorated again for CodeMirror to take their heights.
 		this.generation++;
 		this.widths = widths;
-		this.headHeight = rowHeight(this.headWords, widths, this.metrics!, true);
+		this.estimateHead();
 		this.rowWords.forEach((cells, r) => this.heights.set(r, rowHeight(cells, widths, this.metrics!, false), false));
 		this.remeasure = true;
 		return true;
@@ -2260,8 +2281,15 @@ export class Model implements Span, DrawnTable, DragTable {
 			}
 		}
 		if (!block) return null;
-		// Where body row 0 starts on the page: a block's body starts at its first row.
-		const body = block.tbody.getBoundingClientRect().top - this.heights.top(blockRows(this.count, block.index).first);
+		// Where body row 0 starts on the page: a block's body starts at its first row. The first block's starts below the
+		// header, which an open cell may have grown or shrunk since its height was taken. It's counted at that height, as
+		// the rows are at theirs, so the row at the pane's top is the one there before the change, and `fixHeights` moves
+		// the note by the change: opening the freeze mark's cell grew the header about 80 px, which put the first rows
+		// below the pane's top, so no row was there and the note didn't move (BMT-197). The header sticks, so only its
+		// height is read, not its place.
+		const head = block.index === 0 && block.thead ? (block.thead.firstElementChild?.getBoundingClientRect().height ?? 0) : 0;
+		const grown = head > 0 && this.headHeight > 0 ? head - this.headHeight : 0;
+		const body = block.tbody.getBoundingClientRect().top - grown - this.heights.top(blockRows(this.count, block.index).first);
 		const scrollTop = scroller.scrollTop * view.scaleY;
 		let line = view.lineBlockAtHeight(scrollTop + 8);
 		const first = view.viewportLineBlocks[0];
@@ -2293,6 +2321,11 @@ export class Model implements Span, DrawnTable, DragTable {
 		// kept in that block: by the estimates alone, near a seam, it could fall in the block above, and both would move
 		// the note for the same rows (STA-74). With CodeMirror's anchor outside the table, CodeMirror moves the note.
 		let anchor = visible.anchorBlock >= 0 && visible.top > 0 && visible.top < this.heights.total() ? this.heights.rowAt(visible.top) : -1;
+		// Pinned over the table's first rows, before any has passed the pane's top, the header still pushes the rows under
+		// it down as it grows: the first row is kept still then, so the note moves by the header's change (BMT-197). A
+		// header that isn't pinned pushes the rows down as it grows, as any row does.
+		const pinned = this.pins.room;
+		if (anchor < 0 && visible.anchorBlock === 0 && pinned.rows > 0 && this.count > 0 && visible.top <= 0 && visible.top > -(this.headHeight + pinned.band)) anchor = 0;
 		if (anchor >= 0) {
 			const range = blockRows(this.count, visible.anchorBlock);
 			anchor = range.end > range.first ? Math.max(range.first, Math.min(range.end - 1, anchor)) : -1;
@@ -2445,6 +2478,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (!view) return;
 		let changed = false;
 		for (const [row, height] of measured.rows) if (height > 0 && this.heights.set(row, height, true)) changed = true;
+		if (measured.head > 0) this.headMeasured = true;
 		if (measured.head > 0 && Math.abs(measured.head - this.headHeight) > 0.01) {
 			this.headHeight = measured.head;
 			changed = true;
@@ -2461,8 +2495,16 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.placeBar();
 		this.pins.measure();
 		if (anchor >= 0 && anchor < this.count) {
-			const delta = topInBlock(this.heights, anchor, this.headHeight) - anchorTop;
-			if (Math.abs(delta) > 0.01) view.scrollDOM.scrollTop += delta;
+			const delta = topInBlock(this.heights, anchor, this.headHeight) - anchorTop + this.scrollRest;
+			if (Math.abs(delta) > 0.01) {
+				const want = view.scrollDOM.scrollTop + delta;
+				view.scrollDOM.scrollTop = want;
+				// The scroll takes whole device pixels, so what it couldn't take goes into the next move: a pinned header typed
+				// taller line by line moved the rows a fifth of a pixel a line (BMT-197). Not more than that: a note at its end
+				// can't take a move at all.
+				const rest = want - view.scrollDOM.scrollTop;
+				this.scrollRest = Math.abs(rest) < 1 ? rest : 0;
+			}
 		}
 	}
 

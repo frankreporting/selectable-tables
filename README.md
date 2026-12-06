@@ -104,7 +104,7 @@ The comment doesn't show, and it stays with the table's text, so it copies, sync
 - `%%freeze 0 0%%`, or no comment, freezes nothing. Deleting the column that holds the comment ends the freeze.
 - **To freeze every table,** turn on **Freeze tables** in the plugin's settings, and choose how many rows and columns, 1 and 1 to start. It applies to every table without a comment of its own, and writes nothing into your notes. A table's own comment always wins, so `%%freeze 0 0%%` keeps a table unfrozen. On a table the setting freezes, **Unfreeze table** writes `%%freeze 0 0%%`, and the freeze commands write a comment of the table's own.
 - A table can freeze up to 9 columns.
-- Rows taller than half the pane, or columns as wide as the table, stop pinning until there's room, so there's always somewhere to scroll.
+- Rows taller than half the pane, or columns as wide as the table, stop pinning until there's room, so there's always somewhere to scroll. While you type in a frozen row's cell, its rows keep pinning however tall it grows, and the rule applies again when you leave the cell.
 - Frozen rows pin a little below the top of the pane, so the header's drag handles stay in reach.
 - A dragged row or column drops among the frozen ones only at the table's top or start, as in Obsidian's table. Hold it on the pinned rows, or on the frozen columns while the table is scrolled sideways, and the note scrolls back up, or the table slides back, until they're in their own place. Let go before then, and nothing moves.
 - A cell you select, open or type in comes back into view if a frozen row or column covers it.

@@ -26,8 +26,6 @@ With a screen reader, a long table's rows past those near the screen aren't in t
 
 ## Selecting and moving
 
-![The keys shown on screen: holding ↓ passes the tables, → selects one, the arrows and jump keys move between cells without opening them, and Enter opens a cell](docs/keys.gif)
-
 **Next to a table** (the caret on the line just above or just below it):
 
 | Key | What happens |

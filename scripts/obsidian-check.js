@@ -4503,6 +4503,14 @@
 						await leaveAll(view);
 						const narrowText = view.state.doc.toString();
 						const narrowFile = app.vault.getAbstractFileByPath('Two report tables.md');
+						// A change from outside, as Sync writes one: the note saved first, so the vault sees the file change, and
+						// the editor takes it in as small changes.
+						const fromOutside = async (body) => {
+							await app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view).find((each) => each.file === narrowFile)?.save?.();
+							await sleep(200);
+							await app.vault.modify(narrowFile, body);
+							await sleep(800);
+						};
 						const fernLine = () => view.state.doc.line(view.state.doc.lineAt(models(view)[0].from).number + 2);
 						const EXTRA = ' x |';
 						// Each drawn row's cells, the header first, read once the table is drawn again.
@@ -4525,8 +4533,7 @@
 						view.dispatch({ changes: { from: wideLine.to - EXTRA.length, to: wideLine.to }, userEvent: 'delete' });
 						narrowSteps.edit = await drawnWidths();
 						await widen();
-						await app.vault.modify(narrowFile, narrowText);
-						await sleep(600);
+						await fromOutside(narrowText);
 						narrowSteps.outside = await drawnWidths();
 						narrowSteps.outsideText = view.state.doc.toString() === narrowText;
 						await sleep(600);
@@ -4539,8 +4546,7 @@
 						// The extra cell open, and taken out by a change from outside.
 						await widen();
 						narrowSteps.opened = await openCellAt(view, true, null, 1, 3);
-						await app.vault.modify(narrowFile, narrowText);
-						await sleep(600);
+						await fromOutside(narrowText);
 						narrowSteps.openOutside = await drawnWidths();
 						narrowSteps.openAfter = openAtNow(view);
 						narrowSteps.drawn = { crashed: crashed(view), rows: rowsRight(view).length };
@@ -9438,13 +9444,10 @@
 						const formattedText = text.replace('| A1   | [[Watering schedule\\|Fern]] |', '| A1   | **[[Watering schedule\\|Fern]]** |');
 						formats['Clear formatting'] = { off: await runItem(false, FERN, ['Format', 'Clear formatting'], formattedText), on: await runItem(true, FERN, ['Format', 'Clear formatting'], formattedText) };
 						const formatMisses = Object.entries(formats).filter(([, { on, off }]) => !on.chosen || cellsOf(on.table) !== cellsOf(off.table) || on.table === trays || !on.undone).map(([name]) => name);
-						// Obsidian 1.16's range leaves Comment unchecked once every cell with text is a comment, which looks like its own
-						// bug (Brian, 12/6, BMT-200): the plugin checks it, the one difference allowed.
-						const commentAside = (name, on, off) => (name === 'Comment' ? on.map((line) => (/: Comment ✓$/.test(line) && off.includes(line.slice(0, -2)) ? line.slice(0, -2) : line)) : on);
-						const checkMisses = Object.entries(formats).filter(([name, { on, off }]) => on.after && (commentAside(name, on.after.format, off.after?.format ?? []).join() !== off.after?.format.join() || on.after.highlight.join() !== off.after?.highlight.join())).map(([name]) => name);
+						const checkMisses = Object.entries(formats).filter(([name, { on, off }]) => on.after && (on.after.format.join() !== off.after?.format.join() || on.after.highlight.join() !== off.after?.highlight.join())).map(([name]) => name);
 						const checkedOn = (name, title) => formats[name].on.after?.format.some((line) => line.endsWith(`: ${title} ✓`) || line.endsWith(`: ${title} ✓ ›`));
 						check('Own 169: each Format item acts on every cell of the range as on Obsidian\'s range, and Undo takes it back', formatMisses.length === 0 && formattedText !== text, { misses: formatMisses, formats: Object.fromEntries(formatMisses.map((name) => [name, formats[name]])) });
-						check('Own 169: once on, each shows its checkmark, as on Obsidian\'s range, and Comment too', checkMisses.length === 0 && checkedOn('Bold', 'Bold') && checkedOn('Italic', 'Italic') && checkedOn('Code', 'Code') && checkedOn('Comment', 'Comment') && formats['Highlight › Red'].on.after?.highlight.some((line) => line.endsWith(': Red ✓')), { misses: checkMisses, bold: formats.Bold.on.after, comment: [formats.Comment.on.after?.format, formats.Comment.off.after?.format], red: formats['Highlight › Red'].on.after, redOff: formats['Highlight › Red'].off.after });
+						check('Own 169: once on, each shows its checkmark as on Obsidian\'s range, which shows none for Comment there (it reads the commented code cell as code)', checkMisses.length === 0 && checkedOn('Bold', 'Bold') && checkedOn('Italic', 'Italic') && checkedOn('Code', 'Code') && !checkedOn('Comment', 'Comment') && formats['Highlight › Red'].on.after?.highlight.some((line) => line.endsWith(': Red ✓')), { misses: checkMisses, bold: formats.Bold.on.after, comment: [formats.Comment.on.after?.format, formats.Comment.off.after?.format], red: formats['Highlight › Red'].on.after, redOff: formats['Highlight › Red'].off.after });
 						// Own 259 (BMT-200): a format is checked only when every cell with text has it, as Obsidian 1.16 reads a range.
 						// With Fern made bold, the range's first cell and Keep damp are bold and Basil isn't: no checkmark, where 1.15
 						// read the first cell only. Every cell with text bold, the blank one aside: checked.
@@ -9508,19 +9511,21 @@
 							[['Format', 'Math'], 'editor:toggle-inline-math'],
 							[['Format', 'Comment'], 'editor:toggle-comments'],
 						];
+						// On Tomato, plain text: Obsidian reads a link wrapped in $ as not math, so Fern's Math would show no checkmark,
+						// as Obsidian's own reading has it.
 						const cellFormats = {};
 						for (const [path, command] of FORMAT_COMMANDS) {
 							const name = path.slice(1).join(' › ');
 							const out = { command: !!app.commands.commands[command] };
 							view = await seedTrays(true, text);
-							await selectCell(view, 1, 1);
-							await rightClick(inCell(cellIn(view, true, 1, 1)));
+							await selectCell(view, 3, 1);
+							await rightClick(inCell(cellIn(view, true, 3, 1)));
 							out.chosen = await choose(path);
 							await closeMenus();
 							await sleep(300);
 							out.menu = tableText(view, 'Seed trays');
 							out.at = where(view);
-							await rightClick(inCell(cellIn(view, true, 1, 1)));
+							await rightClick(inCell(cellIn(view, true, 3, 1)));
 							const format = await openSub('Format');
 							out.checked = path.length > 2 ? shapeOf(await openSub(path[1])).some((line) => line.endsWith(`: ${path[2]} ✓`)) : shapeOf(format).some((line) => line.endsWith(`: ${path[1]} ✓`));
 							await closeMenus();
@@ -9528,7 +9533,7 @@
 							out.undone = await putBack(view);
 							await leave(view);
 							view = await seedTrays(true, text);
-							await selectCell(view, 1, 1);
+							await selectCell(view, 3, 1);
 							app.commands.executeCommandById(command);
 							await sleep(400);
 							out.key = tableText(view, 'Seed trays');
@@ -9536,8 +9541,8 @@
 							await leave(view);
 							cellFormats[name] = out;
 						}
-						const cellMisses = Object.entries(cellFormats).filter(([, out]) => !out.command || !out.chosen || out.menu !== out.key || out.menu === trays || out.at !== '1,1' || !out.checked || !out.undone).map(([name]) => name);
-						check('Own 257: each Format item on a selected cell writes what its command writes, the cell still selected, shows its checkmark once on, and Undo takes it back', cellMisses.length === 0, Object.fromEntries(cellMisses.map((name) => [name, cellFormats[name]])));
+						const cellMisses = Object.entries(cellFormats).filter(([, out]) => !out.command || !out.chosen || out.menu !== out.key || out.menu === trays || out.at !== '3,1' || !out.checked || !out.undone).map(([name]) => name);
+						check('Own 257: each Format item on Tomato, selected, writes what its command writes, the cell still selected, shows its checkmark once on, and Undo takes it back', cellMisses.length === 0, Object.fromEntries(cellMisses.map((name) => [name, cellFormats[name]])));
 						// Copy on Fern, then Paste on Tomato; then Cut on Fern.
 						const cellClip = {};
 						board?.clear();

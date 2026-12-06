@@ -4,7 +4,7 @@
 
 An Obsidian plugin that makes Markdown tables in Live Preview faster and easier to navigate. The plugin takes over rendering of each table from Obsidian, so a table of thousands of rows scrolls and takes typing much more smoothly. Select a cell and move with the arrow keys without opening anything, type to replace a cell, select a range of cells, freeze the first rows and columns, and move, add, sort and format rows, columns and cells. `Enter` drops into a cell for editing.
 
-![Demo with the keys shown on screen: holding ↓ passes the tables, → selects one, the arrows and jump keys move between cells without opening them, and Enter opens a cell](docs/demo.gif)
+![Demo in a table of 1,500 rows: the header row and Date column stay in view as the table scrolls down and sideways, a fast scroll runs through the rows, the arrow keys select cells and Shift with an arrow a range, which is made italic and highlighted, and a held ↓ runs down the rows](docs/demo.gif)
 
 ## Why I made this
 
@@ -25,6 +25,8 @@ Only the rows near the screen are drawn, and the rest stand in at their size, so
 With a screen reader, a long table's rows past those near the screen aren't in the page, so move through it with the plugin's keys: select the table, press Enter, then use the arrows. As the selected cell moves, the screen reader hears its row, its column's name and its text, anywhere in the table.
 
 ## Selecting and moving
+
+![The keys shown on screen: holding ↓ passes the tables, → selects one, the arrows and jump keys move between cells without opening them, and Enter opens a cell](docs/keys.gif)
 
 **Next to a table** (the caret on the line just above or just below it):
 

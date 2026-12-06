@@ -184,4 +184,7 @@ test('Align sets each of a range\'s columns and stays on the cell moved to last'
 	assert.deepEqual(edited?.cell, cell(2, 2));
 	const left = editCells(trays, { kind: 'align', bounds: boundsOf(cell(1, 0), cell(1, 0)), head: cell(1, 0), alignment: 'left' });
 	assert.equal(left?.lines?.[1], '| :--- | --------------------------- | ------------- |');
+	// Reset column alignment on the same range puts both columns back.
+	const reset = editCells(edited?.lines ?? [], { kind: 'align', bounds: boundsOf(cell(1, 1), cell(2, 2)), head: cell(2, 2), alignment: null });
+	assert.deepEqual(reset?.lines, trays);
 });

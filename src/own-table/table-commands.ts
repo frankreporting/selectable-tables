@@ -10,7 +10,7 @@ import { type Place, selectAt, targetIn } from '../editor/freeze-commands';
 import { hasMark, markText, readFreeze, withoutMark } from '../editor/freeze-mark';
 import { type DrawnTable, openCells, type OwnCell, ownTables, viewLayout } from '../editor/layout';
 import { byCell, cellsBack, type Picked, selectedRecord, sideOf, wholeTable } from '../editor/selected';
-import { type Cell, caretAt, type Span, toCellSource } from '../editor/table-text';
+import { alignmentOf, type Cell, caretAt, rowCells, type Span, toCellSource } from '../editor/table-text';
 import { cellPlace, difference, paddingFor, writeCell } from './cell-write';
 import { ADDS, editCells, type Edited, editTable, type LineChange, lineChanges, readTableData, shownText, type TableEdit } from './table-edits';
 
@@ -29,6 +29,8 @@ interface Item {
 	section: string;
 	/** Whether it applies at a cell of a table this size: a move that would leave the table doesn't. */
 	offered?: (cell: Cell, size: { rows: number; columns: number }) => boolean;
+	/** As a command, offered only on a column with an alignment, as Obsidian 1.16's is; as a menu item, always shown. */
+	aligned?: true;
 }
 
 const ROW_ITEMS: Item[] = [
@@ -44,6 +46,8 @@ export const ALIGN_ITEMS: Item[] = [
 	{ edit: 'col-align-left', name: 'Align left', icon: 'lucide-align-left', section: 'table-align' },
 	{ edit: 'col-align-center', name: 'Align center', icon: 'lucide-align-center', section: 'table-align' },
 	{ edit: 'col-align-right', name: 'Align right', icon: 'lucide-align-right', section: 'table-align' },
+	// Obsidian 1.16's, on every version (Brian, 12/6, BMT-200): Obsidian 1.15's own table has no such item.
+	{ edit: 'col-align-default', name: 'Reset column alignment', icon: 'lucide-align-justify', section: 'table-align', aligned: true },
 ];
 
 const COLUMN_ITEMS: Item[] = [
@@ -61,7 +65,10 @@ const SORT_ITEMS: Item[] = [
 	{ edit: 'sort-za', name: 'Sort by column (Z to A)', icon: 'lucide-arrow-up-za', section: 'table-sort' },
 ];
 
-/** Obsidian's 15 table commands, in its order: the rows', the columns', then the alignments. Sort has none. */
+/**
+ * Obsidian's table commands, in its order: the rows', the columns', then the alignments, Reset column alignment from
+ * 1.16 last. Sort has none. 1.16's *Delete table* isn't one of them yet.
+ */
 const COMMANDS: Item[] = [...ROW_ITEMS, ...COLUMN_ITEMS.filter((item) => !ALIGN_ITEMS.includes(item)), ...ALIGN_ITEMS];
 
 /** The plugin's own table a span is, in a note's editor. */
@@ -317,13 +324,14 @@ export function deleteRange(view: EditorView, from: number, anchor: Cell, cell: 
 
 /**
  * The range menu's *Align left*, *center* and *right*, on each of the range's columns, as Obsidian's: to the start or
- * the end of the table's direction. The range stays selected.
+ * the end of the table's direction. *Reset column alignment* takes each column's alignment away. The range stays
+ * selected.
  */
 export function alignRange(view: EditorView, from: number, anchor: Cell, cell: Cell, edit: TableEdit): void {
 	const found = rangeStill(view, from, anchor, cell);
 	if (!found) return;
 	const rtl = found.own.rtl;
-	const alignment = edit === 'col-align-center' ? 'center' : (edit === 'col-align-left') !== rtl ? 'left' : 'right';
+	const alignment = edit === 'col-align-default' ? null : edit === 'col-align-center' ? 'center' : (edit === 'col-align-left') !== rtl ? 'left' : 'right';
 	const edited = editCells(linesOf(view, found.table), { kind: 'align', bounds: found.bounds, head: found.cell, alignment });
 	if (edited) commit(view, found.table, found.own, edited, { opens: false, kind: 'cells', anchor: found.anchor });
 }
@@ -511,6 +519,13 @@ export function gripMenu(view: EditorView, place: Place, grip: 'row' | 'column',
 	menu.showAtMouseEvent(at);
 }
 
+/** Whether a table's column has an alignment, read from its delimiter cell. */
+function alignedAt(view: EditorView, table: Span, column: number): boolean {
+	const { doc } = view.state;
+	const header = doc.lineAt(table.from).number;
+	return header < doc.lines && alignmentOf(rowCells(doc.line(header + 1).text)[column] ?? '') !== null;
+}
+
 /** The table commands, offered with a cell of the plugin's table selected or open, under Obsidian's names. */
 export function tableCommands(): Command[] {
 	return COMMANDS.map((each) => ({
@@ -522,6 +537,7 @@ export function tableCommands(): Command[] {
 			const target = view && targetIn(view);
 			const own = view && target && ownTable(view, target.table);
 			if (!view || !target || !own || (each.offered && !each.offered(target.cell, sizeOf(own)))) return false;
+			if (each.aligned && !alignedAt(view, target.table, target.cell.column)) return false;
 			if (!checking) runEdit(view, each.edit);
 			return true;
 		},

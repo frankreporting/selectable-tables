@@ -248,6 +248,8 @@ const NO_FORMATS: Formats = { bold: false, italic: false, strikethrough: false, 
 
 /** Each kind of formatting and the class its text's tokens carry. */
 const KINDS = { italic: 'em', code: 'inline-code', comment: 'comment', bold: 'strong', highlight: 'highlight', strikethrough: 'strikethrough', math: 'math' } as const;
+
+const KIND_NAMES = Object.keys(KINDS) as Kind[];
 type Kind = keyof typeof KINDS;
 
 /** A highlight's color, from the character after its `==`, as Obsidian writes them (1.15.1). */
@@ -270,9 +272,9 @@ const HIGHLIGHT_COLORS: Record<string, string> = {
 const classesAt = (cursor: TreeCursor, prop: NodeProp<string>) => new Set((cursor.type.prop(prop) ?? '').split(' '));
 
 /**
- * The formatting a cell's text has throughout, read from a parsed table as Obsidian's range menu reads its first cell
- * (1.15.1's `bd`, for one line): each kind holds only while every token from the text's start to its end that isn't
- * formatting carries it, with no text between tokens.
+ * The formatting a cell's text has throughout, read from a parsed table as Obsidian's range menu reads each cell (1.15.1's
+ * `bd` and 1.16.0's `Rg`, for one line): each kind holds only while every token from the text's start to its end that
+ * isn't formatting carries it, with no text between tokens.
  */
 function formatsAt(state: EditorState, { from, to }: { from: number; to: number }, prop: NodeProp<string>): Formats {
 	const cursor = syntaxTree(state).cursor();
@@ -323,21 +325,34 @@ function formatsAt(state: EditorState, { from, to }: { from: number; to: number 
 }
 
 /**
- * The formatting the note's selected range's first cell has throughout, as Obsidian's range menu reads it for its
- * checkmarks: its text in a stand-in table, parsed by Obsidian's own language for notes. An empty cell has none.
+ * The formatting the note's selected cells have throughout, a range's or one cell's, for the Format menu's checkmarks,
+ * as Obsidian 1.16's range menu reads them (`bv`, BMT-200): a kind is checked only when every cell with text has it, and
+ * the highlight's color is the first such cell's. Empty cells count for nothing, and with none nothing is checked. Each
+ * cell's text is read in a stand-in table, parsed by Obsidian's own language for notes. The first cell is read alone
+ * first: with no formatting there, none can be on every cell, and a long range isn't parsed. 1.15 read the first cell
+ * only.
  */
-export function firstCellFormats(view: EditorView): Formats {
+export function selectedFormats(view: EditorView): Formats {
 	const found = selectedCells(view);
 	const language = knownLanguages(view).obsidian;
-	if (!found || !language || !tokenClassProp) return NO_FORMATS;
-	const { top, left } = boundsOf(found.anchor ?? found.cell, found.cell);
+	const prop = tokenClassProp;
+	if (!found || !language || !prop) return NO_FORMATS;
 	const lines = linesOf(view, found.table);
-	const targets = targetsIn(lines, [{ row: top, column: left }]);
+	const targets = targetsIn(lines, cellsIn(boundsOf(found.anchor ?? found.cell, found.cell)));
 	if (!targets.length) return NO_FORMATS;
-	const stand = documentOf(lines, targets);
-	try {
+	const read = (some: typeof targets): Formats[] | null => {
+		const stand = documentOf(lines, some);
 		const state = parsed(stand.doc, language);
-		return state ? formatsAt(state, stand.ranges[0]!, tokenClassProp) : NO_FORMATS;
+		return state && stand.ranges.map((range) => formatsAt(state, range, prop));
+	};
+	try {
+		const first = read(targets.slice(0, 1))?.[0];
+		if (!first || targets.length === 1 || !KIND_NAMES.some((kind) => first[kind])) return first ?? NO_FORMATS;
+		const each = read(targets);
+		if (!each) return NO_FORMATS;
+		const every = { ...each[0]! };
+		for (const kind of KIND_NAMES) every[kind] = each.every((formats) => formats[kind]);
+		return every;
 	} catch (error) {
 		console.error('Better Markdown Tables: reading a cell\'s formatting failed', error);
 		return NO_FORMATS;
@@ -358,10 +373,10 @@ export const HIGHLIGHTS = [
 export const swatchIcon = (color: string) => `selectable-tables-highlight-${color}`;
 
 /**
- * The range menu's Format submenu, as Obsidian's range has it (1.15.1's `T5`, in section `selection`): Bold, Italic,
- * Strikethrough and Highlight, with its colors; Code, Math and Comment; then Clear formatting. Each calls the note's
- * `Editor`, which hands formatting over to the selected cells, as the formatting commands do; each is checked when the
- * range's first cell has it throughout.
+ * The Format submenu of a range's menu, and of a selected cell's (BMT-202), as Obsidian's range has it (1.15.1's `T5`,
+ * in section `selection`): Bold, Italic, Strikethrough and Highlight, with its colors; Code, Math and Comment; then
+ * Clear formatting. Each calls the note's `Editor`, which hands formatting over to the selected cells, as the formatting
+ * commands do; each is checked when every selected cell with text has it throughout (`selectedFormats`).
  */
 export function formatItems(menu: Menu, view: EditorView): void {
 	const info = view.state.field(editorInfoField, false);
@@ -371,7 +386,7 @@ export function formatItems(menu: Menu, view: EditorView): void {
 		const method = editor[name];
 		if (typeof method === 'function') Reflect.apply(method, editor, args);
 	};
-	const has = firstCellFormats(view);
+	const has = selectedFormats(view);
 	menu.addItem((item) => {
 		item.setSection('selection').setTitle('Format').setIcon('lucide-paintbrush');
 		const sub = submenuOf(item);

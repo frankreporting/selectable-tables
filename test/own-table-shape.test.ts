@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fitColumns, linesAt, measureCell, type Metrics, rowHeight } from '../src/own-table/estimate';
 import { covers, Heights, keptDrawn, TURN, wanted, Way } from '../src/own-table/heights';
 import { hidingRows, ROW_CLASS } from '../src/own-table/hide-rows';
-import { alignOf, cellsOf, columnAt, markdownOf, rowSplices } from '../src/own-table/shape';
+import { alignOf, cellsOf, columnAt, markdownOf, narrowedRows, rowSplices } from '../src/own-table/shape';
 
 /** Invented sizes: every character 10 px wide, a space 5, and simple padding. */
 const metrics: Metrics = {
@@ -240,6 +240,38 @@ test('a change in one row replaces that row, and rows before and after keep what
 	]);
 	// The header changed: every row is read again.
 	assert.equal(rowSplices({ header: 3, count: 10 }, { header: 3, count: 10 }, { oldFirst: 3, oldLast: 3, first: 3, last: 3 }), null);
+});
+
+test('a row as wide as the table made narrower or taken out may take a column away, and only then are old rows read', () => {
+	// Invented body rows of a 3-column table that row 2 widened to 4.
+	const old = ['| a | b | c |', '| d | e | f |', '| g | h | i | x |', '| j | k | l |'];
+	const read: number[] = [];
+	const oldRow = (row: number) => {
+		read.push(row);
+		return old[row]!;
+	};
+	// Row 2's extra cell taken out.
+	assert.equal(narrowedRows(4, [{ at: 2, removed: 1, added: 1 }], [[3]], oldRow), true);
+	// Row 2 taken out whole.
+	assert.equal(narrowedRows(4, [{ at: 2, removed: 1, added: 0 }], [[]], oldRow), true);
+	// A row as narrow as the rest typed in: its old text had three cells too.
+	read.length = 0;
+	assert.equal(narrowedRows(4, [{ at: 1, removed: 1, added: 1 }], [[3]], oldRow), false);
+	assert.deepEqual(read, [1]);
+	// A key typed in the wide row keeps it wide: no old row is read.
+	read.length = 0;
+	assert.equal(narrowedRows(4, [{ at: 2, removed: 1, added: 1 }], [[4]], oldRow), false);
+	assert.deepEqual(read, []);
+	// The wide row moved down a row: it's taken out and put back as wide.
+	assert.equal(narrowedRows(4, [{ at: 2, removed: 2, added: 2 }], [[3, 4]], oldRow), false);
+	// A second splice reads the old rows past what the first added: a row put in above, then the wide row emptied.
+	read.length = 0;
+	const twice = [
+		{ at: 0, removed: 0, added: 1 },
+		{ at: 3, removed: 1, added: 1 },
+	];
+	assert.equal(narrowedRows(4, twice, [[3], [3]], oldRow), true);
+	assert.deepEqual(read, [2]);
 });
 
 test("the language copy's rows carry only the plugin's class, and lines outside tables keep their styles", () => {

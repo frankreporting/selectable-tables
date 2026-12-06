@@ -28,7 +28,7 @@ import { clickLinksAsContent, hoverLinksAsEditor } from './hover-links';
 import { ACTIVE_COLUMN_CLASS, ACTIVE_ROW_CLASS, addButtons, addGrips, BUTTONS, gripOf, GRIPS, MovingGrip, tableControls } from './grips';
 import type { DragTable } from './drag';
 import { columnExtents, type DragArea, type Extent, type LineArea } from './drag-sums';
-import { type Align, alignOf, cellsOf, columnAt, type LineChange, linesOf, markdownOf, rowSplices, type TableLines } from './shape';
+import { type Align, alignOf, cellsOf, columnAt, headColumns, type LineChange, linesOf, markdownOf, narrowedRows, rowSplices, type TableLines } from './shape';
 import { copyRange, paintRange, rangeKey } from './range';
 
 /** Starts the HTML Copy puts on the clipboard, as Obsidian's does: Obsidian's own paste then takes the Markdown instead. */
@@ -1373,14 +1373,18 @@ export class Model implements Span, DrawnTable, DragTable {
 		const now = linesOf(doc, this);
 		if (change && now.count === before.count && this.repadded(oldDoc, doc, before, now, change, changes)) return;
 		const splices = change ? rowSplices(before, now, change) : before.count === now.count ? [] : null;
-		const added = (splice: { at: number; added: number }) => Array.from({ length: splice.added }, (_, i) => doc.line(now.header + 2 + splice.at + i).text);
-		if (!splices || splices.some((splice) => added(splice).some((line) => rowCells(line).length > this.columns))) {
+		const added = splices?.map((splice) => Array.from({ length: splice.added }, (_, i) => doc.line(now.header + 2 + splice.at + i).text)) ?? [];
+		const widths = added.map((lines) => lines.map((line) => rowCells(line).length));
+		// A row wider than the table adds a column. A row as wide as it made narrower or taken out, with the header and the
+		// delimiter row narrower, may take one away: the columns are counted again from every row (BMT-201).
+		const wider = widths.some((each) => each.some((width) => width > this.columns));
+		if (!splices || wider || (narrowedRows(this.columns, splices, widths, (row) => oldDoc.line(before.header + 2 + row).text) && headColumns(doc, now.header) < this.columns)) {
 			this.remember(oldDoc, before);
 			this.stale = true;
 			return;
 		}
-		for (const { at, removed, added: count } of splices) {
-			const lines = added({ at, added: count });
+		for (const [index, { at, removed, added: count }] of splices.entries()) {
+			const lines = added[index]!;
 			const words = lines.map((line) => this.measureRow(line));
 			// A row the change rewrote but left with the same cells, padding aside, keeps the height it was drawn at, as rows a
 			// sort or a move carries elsewhere do: estimated again, the rows on screen would move.
@@ -1465,7 +1469,10 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (was.length !== is.length || was.some((cell, column) => alignOf(cell) !== alignOf(is[column] ?? ''))) return false;
 		const oldHead = oldDoc.line(before.header).text;
 		const head = doc.line(now.header).text;
-		if (rowCells(head).length > this.columns) return false;
+		const headWidth = rowCells(head).length;
+		if (headWidth > this.columns) return false;
+		// Whether a row or the header as wide as the table was made narrower, which may take a column away (BMT-201).
+		let narrower = false;
 		const first = Math.max(0, change.first - now.header - 2);
 		const last = Math.min(now.count - 1, change.last - now.header - 2);
 		// With the change itself, the rows it touched other than by padding: spaces put in or taken out beside a pipe, and
@@ -1485,9 +1492,13 @@ export class Model implements Span, DrawnTable, DragTable {
 			// Padding is spaces beside the pipes: lines equal without them have the same cells, but for runs of spaces
 			// inside a cell, which draw as one. Cheaper than reading each row's cells, on every key in a long table.
 			if (from === after || unpadded(from) === unpadded(after)) continue;
-			if (rowCells(after).length > this.columns) return false;
+			const width = rowCells(after).length;
+			if (width > this.columns) return false;
+			if (width < this.columns && !narrower && rowCells(from).length >= this.columns) narrower = true;
 			changed.push(row);
 		}
+		// The table may have a column fewer: its columns are counted again from every row, as `shape` does.
+		if (headWidth < this.columns && is.length < this.columns && (narrower || rowCells(oldHead).length >= this.columns)) return false;
 		let taller = false;
 		if (!sameCells(oldHead, head, this.columns, -1)) {
 			this.headWords = cellsOf(head, this.columns).map((text) => this.withMedia(text, true, measureCell(text, this.metrics!, true, measure)));

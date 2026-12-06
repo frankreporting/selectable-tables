@@ -13,7 +13,7 @@ import { startDrag } from './own-table/drag';
 import { clickCell, clickSelectsCells, pressCell, selectEvery, setClickSelects } from './own-table/cell-drag';
 import { setTableControls } from './own-table/grips';
 import { formattingOnCells, giveBackAll, HIGHLIGHTS, swatchIcon } from './own-table/formatting';
-import { rangeItems } from './own-table/range-menu';
+import { rangeItems, selectionItems } from './own-table/range-menu';
 import { followLinks } from './own-table/links';
 
 /** Set on the body by the plugin's stylesheet, styles.css. */
@@ -196,7 +196,12 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 	// Obsidian's table controls on the plugin's table: its Row, Column and Sort items, before the freeze items in a cell's
 	// right-click menu, and its table commands, which act only on the plugin's table.
 	// A range of cells has its own menu, with Obsidian's highlight colors as swatches, which the plugin adds as icons.
-	setTableItems((menu, view, place, kind) => (kind === 'range' ? rangeItems(menu, view) : kind ? gripItems(menu, view, place, kind) : tableItems(menu, view, place)));
+	setTableItems((menu, view, place, kind) => {
+		if (kind === 'range') return rangeItems(menu, view);
+		if (kind === 'row' || kind === 'column') return gripItems(menu, view, place, kind);
+		if (kind === 'cell') selectionItems(menu, view);
+		tableItems(menu, view, place);
+	});
 	for (const { color } of HIGHLIGHTS) addIcon(swatchIcon(color), `<circle cx="50" cy="50" r="38" style="fill: var(--color-${color}); stroke: none" />`);
 	plugin.register(() => {
 		for (const { color } of HIGHLIGHTS) removeIcon(swatchIcon(color));

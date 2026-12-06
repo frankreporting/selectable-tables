@@ -28,6 +28,10 @@
 	const sleep = (ms) => new Promise((resolve, reject) => setTimeout(() => (window.__checkStop && !unwinding ? reject(new Error(`stopped by the runner: ${window.__checkStop}`)) : resolve()), ms));
 	const settle = () => sleep(120);
 	const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: ok ? undefined : detail });
+	// Obsidian 1.16's Reset column alignment, which the plugin's menus have on every version (BMT-200): where a check
+	// compares with Obsidian's own menu and Obsidian's has no such item, as 1.15's hasn't, the plugin's is the one extra.
+	const RESET = 'Reset column alignment';
+	const resetAside = (on, off) => (off.some((each) => each.includes(RESET)) ? on : on.filter((each) => !each.includes(RESET)));
 
 	async function open(name) {
 		progress(`opening ${name}`);
@@ -4077,9 +4081,13 @@
 						const offMenus = await menusFor(false);
 						const onMenus = await menusFor(true);
 						const tableTop = ['Row', 'Column', 'Sort by column (A to Z)', 'Sort by column (Z to A)', 'Freeze rows up to here', 'Freeze columns up to here', 'Freeze rows and columns up to here'];
-						check('Own 74: a right-click on a cell that isn\'t open shows Row, Column, the two sorts, as Obsidian\'s own table does, then the freeze items', onMenus.closed.top.join() === tableTop.join() && offMenus.closed.top.join() === tableTop.slice(0, 4).join(), { on: onMenus.closed.top, off: offMenus.closed.top });
+						// A selected cell's menu starts with a range's Cut, Copy, Paste and Format (BMT-202), where Obsidian's own table
+						// has only Row, Column and the sorts on a cell it isn't editing.
+						const selectionTop = ['Cut', 'Copy', 'Paste', 'Format'];
+						check('Own 74: a right-click on a cell that isn\'t open shows Cut, Copy, Paste and Format, then Row, Column and the two sorts, as Obsidian\'s own table does, then the freeze items', onMenus.closed.top.join() === [...selectionTop, ...tableTop].join() && offMenus.closed.top.join() === tableTop.slice(0, 4).join(), { on: onMenus.closed.top, off: offMenus.closed.top });
 						check('Own 74: the right-clicked cell is selected as its menu shows', onMenus.selected?.row === 2 && onMenus.selected?.column === 0, onMenus.selected);
-						check('Own 74: its Row and Column submenus hold Obsidian\'s items, worded and ordered as in Obsidian\'s', JSON.stringify([onMenus.closed.Row, onMenus.closed.Column]) === JSON.stringify([offMenus.closed.Row, offMenus.closed.Column]) && onMenus.closed.Row?.length === 6 && onMenus.closed.Column?.length === 8, { on: [onMenus.closed.Row, onMenus.closed.Column], off: [offMenus.closed.Row, offMenus.closed.Column] });
+						const columnOn = onMenus.closed.Column ?? [];
+						check('Own 74: its Row and Column submenus hold Obsidian\'s items, worded and ordered as in Obsidian\'s, with Reset column alignment under Align right', JSON.stringify([onMenus.closed.Row, resetAside(columnOn, offMenus.closed.Column ?? [])]) === JSON.stringify([offMenus.closed.Row, offMenus.closed.Column]) && onMenus.closed.Row?.length === 6 && columnOn.length === 9 && columnOn[columnOn.indexOf('Align right') + 1] === RESET, { on: [onMenus.closed.Row, onMenus.closed.Column], off: [offMenus.closed.Row, offMenus.closed.Column] });
 						// Obsidian's open cell puts the freeze items, from editor-menu, before its own table items; the plugin's cell puts
 						// the table items first, then the freeze items, as on a cell that isn't open.
 						const textItems = (titles) => titles.filter((title) => !tableTop.includes(title));
@@ -4214,6 +4222,43 @@
 						const withoutCell = ids.filter((id) => offeredNow(`selectable-tables:table-${id}`));
 						check('Own 78: with no cell selected or open, no table command is offered', withoutCell.length === 0, withoutCell);
 						await restore(view, reportText);
+						// Own 258 (BMT-200): Reset column alignment, Obsidian 1.16's, on every version. As a command it's offered only on a
+						// column with an alignment, as 1.16's is; from the Column menu, on Fern's column with none, it writes nothing;
+						// centered first, it takes the colons out of the column's delimiter cell, and Undo puts them back.
+						const delimiterCell = () => view.state.doc.line(view.state.doc.lineAt(models(view)[0].from).number + 1).text.split('|')[1]?.trim() ?? '';
+						const toFern = async () => {
+							const lineAbove = view.state.doc.line(view.state.doc.lineAt(models(view)[0].from).number - 1);
+							view.dispatch({ selection: { anchor: lineAbove.to }, scrollIntoView: true });
+							view.focus();
+							await sleep(250);
+							await key('ArrowRight');
+							await key('Enter');
+							await key('ArrowDown');
+						};
+						const resetCheck = {};
+						await toFern();
+						resetCheck.offeredNone = offeredNow('selectable-tables:table-col-align-default');
+						await pointAt(middle(cellOf(view, true, null, 1, 0)), 'right');
+						resetCheck.pickedNone = await pick('Column', RESET);
+						resetCheck.unchanged = view.state.doc.toString() === reportText;
+						await leaveAll(view);
+						await toFern();
+						app.commands.executeCommandById('selectable-tables:table-col-align-center');
+						await sleep(300);
+						resetCheck.centered = delimiterCell();
+						resetCheck.offeredCentered = offeredNow('selectable-tables:table-col-align-default');
+						await pointAt(middle(cellOf(view, true, null, 1, 0)), 'right');
+						resetCheck.picked = await pick('Column', RESET);
+						resetCheck.reset = delimiterCell();
+						resetCheck.back = view.state.doc.toString() === reportText;
+						resetCheck.cell = models(view)[0].cell;
+						await key('z', { meta: true });
+						await sleep(300);
+						resetCheck.undone = delimiterCell();
+						await leaveAll(view);
+						await restore(view, reportText);
+						check('Own 258: Reset column alignment is offered as a command only on a column with an alignment, and from the Column menu writes nothing on one with none', resetCheck.offeredNone === false && resetCheck.offeredCentered === true && resetCheck.pickedNone && resetCheck.unchanged, resetCheck);
+						check('Own 258: on a centered column, Reset column alignment from the Column menu takes the colons out of its delimiter cell, the cell still selected, and Undo puts them back', /^:-+:$/.test(resetCheck.centered) && resetCheck.picked && /^-+$/.test(resetCheck.reset) && resetCheck.back && resetCheck.cell?.row === 1 && resetCheck.cell?.column === 0 && /^:-+:$/.test(resetCheck.undone), resetCheck);
 						// Add row above on the header puts a new header above it, and the table stays one table, with its blank line above.
 						const tablesBefore = models(view).length;
 						const lineAbove = view.state.doc.line(view.state.doc.lineAt(models(view)[0].from).number - 1);
@@ -4447,6 +4492,63 @@
 							await restore(view, text);
 						}
 						check('Own 244: Move row down from Basil\'s menu puts its row below Cactus\'s, Basil selected, and Cmd+Z puts the row back with Basil selected, not Cactus', menuUndo.picked && menuUndo.moved && menuUndo.afterMove === '3,0' && menuUndo.undone && menuUndo.afterUndo === '2,0' && menuUndo.drawn.crashed === 0 && menuUndo.drawn.rows === 0, menuUndo);
+
+						// Own 256 (BMT-201): a cell typed past a row's last one adds a column, and taken out again the column goes at once,
+						// as Obsidian's own table draws it: by a small edit, by a change to the note from outside (the vault's own modify,
+						// as Sync makes it), and by Undo. Then with that cell open, a change from outside takes it out.
+						preview.use(true);
+						await sleep(400);
+						view = await open('Two report tables');
+						await sleep(300);
+						await leaveAll(view);
+						const narrowText = view.state.doc.toString();
+						const narrowFile = app.vault.getAbstractFileByPath('Two report tables.md');
+						const fernLine = () => view.state.doc.line(view.state.doc.lineAt(models(view)[0].from).number + 2);
+						const EXTRA = ' x |';
+						// Each drawn row's cells, the header first, read once the table is drawn again.
+						const drawnWidths = async () => {
+							await sleep(300);
+							await frames(3);
+							const model = models(view)[0];
+							const head = model?.cellElement({ row: 0, column: 0 })?.parentElement?.cells.length ?? 0;
+							return [head, ...Array.from(model?.drawnRows() ?? []).filter(({ tr }) => tr.isConnected).map(({ tr }) => tr.cells.length)].join(',');
+						};
+						const widen = async () => {
+							const line = fernLine();
+							view.dispatch({ changes: { from: line.to, insert: EXTRA }, userEvent: 'input.type' });
+							return drawnWidths();
+						};
+						const narrowSteps = {};
+						narrowSteps.before = await drawnWidths();
+						narrowSteps.widened = await widen();
+						const wideLine = fernLine();
+						view.dispatch({ changes: { from: wideLine.to - EXTRA.length, to: wideLine.to }, userEvent: 'delete' });
+						narrowSteps.edit = await drawnWidths();
+						await widen();
+						await app.vault.modify(narrowFile, narrowText);
+						await sleep(600);
+						narrowSteps.outside = await drawnWidths();
+						narrowSteps.outsideText = view.state.doc.toString() === narrowText;
+						await sleep(600);
+						narrowSteps.again = await widen();
+						await key('z', { meta: true });
+						narrowSteps.undo = await drawnWidths();
+						narrowSteps.undoText = view.state.doc.toString() === narrowText;
+						await leaveAll(view);
+						await restore(view, narrowText);
+						// The extra cell open, and taken out by a change from outside.
+						await widen();
+						narrowSteps.opened = await openCellAt(view, true, null, 1, 3);
+						await app.vault.modify(narrowFile, narrowText);
+						await sleep(600);
+						narrowSteps.openOutside = await drawnWidths();
+						narrowSteps.openAfter = openAtNow(view);
+						narrowSteps.drawn = { crashed: crashed(view), rows: rowsRight(view).length };
+						await leaveAll(view);
+						await restore(view, narrowText);
+						const three = narrowSteps.before;
+						check('Own 256: a cell typed past Fern\'s last one draws the table a column wider, and taken out by a small edit, by a change from outside, or by Undo, the table is drawn a column narrower at once', /^3(,3)+$/.test(three) && /^4(,4)+$/.test(narrowSteps.widened) && narrowSteps.edit === three && narrowSteps.outside === three && narrowSteps.outsideText && /^4(,4)+$/.test(narrowSteps.again) && narrowSteps.undo === three && narrowSteps.undoText, narrowSteps);
+						check('Own 256: with that cell open, taking it out from outside draws the table a column narrower, no cell is left open past the table\'s columns, and nothing crashed', narrowSteps.opened && narrowSteps.openOutside === three && (narrowSteps.openAfter === null || Number(narrowSteps.openAfter.split(',')[1]) < 3) && narrowSteps.drawn.crashed === 0 && narrowSteps.drawn.rows === 0, narrowSteps);
 					} finally {
 						await closeMenus();
 						if (hadNative) config.nativeMenus = nativeBefore;
@@ -4727,7 +4829,7 @@
 						};
 						const gripMenusOff = await gripMenusFor(false);
 						const gripMenusOn = await gripMenusFor(true);
-						check('Own 94: a right-click on a row\'s grip shows that row\'s items, and on a column\'s grip Sort and its items, as Obsidian\'s grips do', gripMenusOn['row right-click'].join() === gripMenusOff['row right-click'].join() && gripMenusOn['column right-click'].join() === gripMenusOff['column right-click'].join() && gripMenusOn['row right-click'].length >= 5 && gripMenusOn['column right-click'].length >= 8, { on: gripMenusOn, off: gripMenusOff });
+						check('Own 94: a right-click on a row\'s grip shows that row\'s items, and on a column\'s grip Sort and its items, as Obsidian\'s grips do, Reset column alignment included', gripMenusOn['row right-click'].join() === gripMenusOff['row right-click'].join() && resetAside(gripMenusOn['column right-click'], gripMenusOff['column right-click']).join() === gripMenusOff['column right-click'].join() && gripMenusOn['column right-click'].includes(RESET) && !gripMenusOn['row right-click'].includes(RESET) && gripMenusOn['row right-click'].length >= 5 && gripMenusOn['column right-click'].length >= 8, { on: gripMenusOn, off: gripMenusOff });
 						check('Own 94: a click on a grip without dragging shows no menu, and selects its row or its column as a range, from its first cell', gripMenusOn['row click'].length === 0 && gripMenusOn['column click'].length === 0 && gripMenusOn['row selected']?.row === 2 && gripMenusOn['row selected']?.column === 0 && gripMenusOn['row anchor']?.row === 2 && gripMenusOn['row anchor']?.column === 2 && gripMenusOn['column selected']?.column === 1 && gripMenusOn['column selected']?.row === 0 && gripMenusOn['column anchor']?.column === 1 && gripMenusOn['column anchor']?.row === gripMenusOn['column rows'] - 1, gripMenusOn);
 
 						// Own 95: the + buttons, against Obsidian's: a row at the end, its first cell open; a column at the end, its
@@ -9254,7 +9356,10 @@
 						const menuOn = await menuFor(true);
 						const italicOff = await runItem(false, FERN, ['Format', 'Italic'], text);
 						const italicOn = await runItem(true, FERN, ['Format', 'Italic'], text);
-						check('Own 167: inside a range, the right-click menu has Obsidian\'s range items, in its order and sections, as on Obsidian\'s own range', menuOn.at === '2,2 from 1,1' && menuOn.top.join('\n') === menuOff.top.join('\n') && menuOn.top.length >= 9 && menuOn.topIcons.join() === menuOff.topIcons.join(), { on: menuOn.top, off: menuOff.top, icons: [menuOn.topIcons, menuOff.topIcons], at: menuOn.at, range: menuOff.range });
+						// Reset column alignment is Obsidian 1.16's: on 1.15 the plugin's range menu has it, and Obsidian's hasn't.
+						const iconsOn = menuOff.topIcons.includes('lucide-align-justify') ? menuOn.topIcons : menuOn.topIcons.filter((icon) => icon !== 'lucide-align-justify');
+						const resetAt = menuOn.top.indexOf(`table-align: ${RESET}`);
+						check('Own 167: inside a range, the right-click menu has Obsidian\'s range items, in its order and sections, as on Obsidian\'s own range, with Reset column alignment under Align right', menuOn.at === '2,2 from 1,1' && resetAside(menuOn.top, menuOff.top).join('\n') === menuOff.top.join('\n') && menuOn.top.length >= 10 && resetAt > 0 && menuOn.top[resetAt - 1] === 'table-align: Align right' && iconsOn.join() === menuOff.topIcons.join(), { on: menuOn.top, off: menuOff.top, icons: [menuOn.topIcons, menuOff.topIcons], at: menuOn.at, range: menuOff.range });
 						check('Own 167: its Format submenu and Highlight colors are Obsidian\'s', menuOn.format.join('\n') === menuOff.format.join('\n') && menuOn.format.length >= 8 && menuOn.formatIcons.join() === menuOff.formatIcons.join() && menuOn.highlight.join('\n') === menuOff.highlight.join('\n') && menuOn.highlight.length === 7, { on: [menuOn.format, menuOn.highlight, menuOn.formatIcons], off: [menuOff.format, menuOff.highlight, menuOff.formatIcons] });
 						check('Own 167: Format › Italic puts every cell of the range in italics, as on Obsidian\'s range, the range still selected, and Undo takes it back', italicOn.chosen && cellsOf(italicOn.table) === cellsOf(italicOff.table) && italicOn.table !== trays && italicOn.at === '2,2 from 1,1' && italicOn.undone, { on: italicOn, off: italicOff });
 
@@ -9287,6 +9392,12 @@
 						check('Own 168: Align left, center and right align the range\'s columns, as on Obsidian\'s range, the range still selected', ['left', 'center', 'right'].every(same) && items.center.on.at === '2,2 from 1,1', { left: items.left, center: items.center, right: items.right });
 						check('Own 168: the plugin\'s table draws each alignment at once, the header and the body, as Obsidian\'s table draws it', ['left', 'center', 'right'].every((name) => items[name].on.after?.join() === items[name].off.after?.join()) && items.center.on.after?.every((align) => align === 'center') && items.right.on.after?.every((align) => align === 'end' || align === 'right'), { left: [items.left.on.after, items.left.off.after], center: [items.center.on.after, items.center.off.after], right: [items.right.on.after, items.right.off.after] });
 						check('Own 168: on A2\'s row, Delete cells deletes the row, as on Obsidian\'s range', same('delete') && !items.delete.on.table.includes('| A2 '), items.delete);
+						// Reset column alignment on the two columns, centered first: both go back to no alignment, as on Obsidian 1.16's
+						// range, and one Undo takes it back (BMT-200).
+						const centered = text.replace(trays, items.center.on.table);
+						const resetOn = await runItem(true, FERN, [RESET], centered, drawnAlign(true));
+						const resetOff = menuOff.top.includes(`table-align: ${RESET}`) ? await runItem(false, FERN, [RESET], centered) : null;
+						check('Own 168: Reset column alignment on a range across two centered columns takes both back to none, drawn so at once, as on Obsidian 1.16\'s range, and one Undo puts them back', items.center.on.table !== trays && resetOn.chosen && resetOn.table === trays && resetOn.at === '2,2 from 1,1' && resetOn.undone && resetOn.after?.every((align) => align !== 'center') && (!resetOff || resetOff.table === resetOn.table), { on: resetOn, off: resetOff });
 						// The clipboard: what Copy and Cut put there, and what Paste writes from it, onto Tomato's two rows.
 						const clipboardFor = async (on) => {
 							const out = {};
@@ -9327,10 +9438,32 @@
 						const formattedText = text.replace('| A1   | [[Watering schedule\\|Fern]] |', '| A1   | **[[Watering schedule\\|Fern]]** |');
 						formats['Clear formatting'] = { off: await runItem(false, FERN, ['Format', 'Clear formatting'], formattedText), on: await runItem(true, FERN, ['Format', 'Clear formatting'], formattedText) };
 						const formatMisses = Object.entries(formats).filter(([, { on, off }]) => !on.chosen || cellsOf(on.table) !== cellsOf(off.table) || on.table === trays || !on.undone).map(([name]) => name);
-						const checkMisses = Object.entries(formats).filter(([, { on, off }]) => on.after && (on.after.format.join() !== off.after?.format.join() || on.after.highlight.join() !== off.after?.highlight.join())).map(([name]) => name);
+						// Obsidian 1.16's range leaves Comment unchecked once every cell with text is a comment, which looks like its own
+						// bug (Brian, 12/6, BMT-200): the plugin checks it, the one difference allowed.
+						const commentAside = (name, on, off) => (name === 'Comment' ? on.map((line) => (/: Comment ✓$/.test(line) && off.includes(line.slice(0, -2)) ? line.slice(0, -2) : line)) : on);
+						const checkMisses = Object.entries(formats).filter(([name, { on, off }]) => on.after && (commentAside(name, on.after.format, off.after?.format ?? []).join() !== off.after?.format.join() || on.after.highlight.join() !== off.after?.highlight.join())).map(([name]) => name);
 						const checkedOn = (name, title) => formats[name].on.after?.format.some((line) => line.endsWith(`: ${title} ✓`) || line.endsWith(`: ${title} ✓ ›`));
 						check('Own 169: each Format item acts on every cell of the range as on Obsidian\'s range, and Undo takes it back', formatMisses.length === 0 && formattedText !== text, { misses: formatMisses, formats: Object.fromEntries(formatMisses.map((name) => [name, formats[name]])) });
-						check('Own 169: once on, each shows its checkmark, as on Obsidian\'s range', checkMisses.length === 0 && checkedOn('Bold', 'Bold') && checkedOn('Italic', 'Italic') && checkedOn('Code', 'Code') && formats['Highlight › Red'].on.after?.highlight.some((line) => line.endsWith(': Red ✓')), { misses: checkMisses, bold: formats.Bold.on.after, red: formats['Highlight › Red'].on.after, redOff: formats['Highlight › Red'].off.after });
+						check('Own 169: once on, each shows its checkmark, as on Obsidian\'s range, and Comment too', checkMisses.length === 0 && checkedOn('Bold', 'Bold') && checkedOn('Italic', 'Italic') && checkedOn('Code', 'Code') && checkedOn('Comment', 'Comment') && formats['Highlight › Red'].on.after?.highlight.some((line) => line.endsWith(': Red ✓')), { misses: checkMisses, bold: formats.Bold.on.after, comment: [formats.Comment.on.after?.format, formats.Comment.off.after?.format], red: formats['Highlight › Red'].on.after, redOff: formats['Highlight › Red'].off.after });
+						// Own 259 (BMT-200): a format is checked only when every cell with text has it, as Obsidian 1.16 reads a range.
+						// With Fern made bold, the range's first cell and Keep damp are bold and Basil isn't: no checkmark, where 1.15
+						// read the first cell only. Every cell with text bold, the blank one aside: checked.
+						const fernBold = formattedText;
+						const checksOf = async (on, body) => {
+							const view = await seedTrays(on, body);
+							await rangeIn(view, on, FERN.from, FERN.moves, FERN.to);
+							const { format } = await reopened(view, on);
+							await leave(view);
+							return format;
+						};
+						const allBold = fernBold.replace('| A2   | `Basil`  ', '| A2   | **Basil**');
+						const someOn = await checksOf(true, fernBold);
+						const someOff = await checksOf(false, fernBold);
+						const allOn = await checksOf(true, allBold);
+						view = await seedTrays(true, text);
+						const ticked = (format) => format.some((line) => /: Bold ✓$/.test(line));
+						const obsidianVersion = window.electron.ipcRenderer.sendSync('version');
+						check('Own 259: on a range whose first cell is bold and Basil isn\'t, Format › Bold has no checkmark, as on Obsidian 1.16\'s range; with every cell with text bold it has one', fernBold !== text && allBold !== fernBold && !ticked(someOn) && ticked(allOn) && (obsidianVersion.startsWith('1.15') || !ticked(someOff)), { someOn, someOff, allOn, obsidianVersion });
 
 						// Own 170 (step 4): a right-click outside the range, on Tomato, ends it and shows Tomato's menu, as now.
 						view = await seedTrays(true, text);
@@ -9341,6 +9474,117 @@
 						await leave(view);
 						const titled = (title) => outside.menu.some((line) => line.includes(`: ${title}`));
 						check('Own 170: a right-click on Tomato, outside the range, ends it, selects Tomato, and shows its menu: Row, Column, Sort and the freeze items', outside.at === '3,1' && outside.outlined && titled('Row') && titled('Column') && titled('Sort by column (A to Z)') && titled('Freeze rows up to here') && !titled('Clear cells'), outside);
+
+						// Own 257 (BMT-202): a selected cell's menu starts with Cut, Copy, Paste and Format, then Row, Column, the sorts and
+						// the freeze items, and the cell stays selected. Each Format item writes what its command writes on the same cell,
+						// the cell still selected, its checkmark shows once it's on, and Undo takes it back. Copy, then Paste on Tomato,
+						// writes Fern there; Cut empties Fern.
+						const titlesOf = (menu) => itemsOf(menu).filter((el) => el.classList.contains('menu-item')).map((el) => el.querySelector('.menu-item-title')?.textContent ?? '');
+						const selectCell = async (view, row, column) => {
+							await click(inCell(under(view, 'Seed trays').cellElement({ row, column })));
+							await sleep(200);
+						};
+						const putBack = async (view) => {
+							if (view.state.doc.toString() === text) return true;
+							view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+							await sleep(300);
+							return false;
+						};
+						view = await seedTrays(true, text);
+						await selectCell(view, 1, 1);
+						await rightClick(inCell(cellIn(view, true, 1, 1)));
+						const cellMenu = { at: where(view), titles: titlesOf(menusShown()[0]), shape: shapeOf(menusShown()[0]) };
+						await closeMenus();
+						cellMenu.after = where(view);
+						await leave(view);
+						const CELL_TOP = ['Cut', 'Copy', 'Paste', 'Format', 'Row', 'Column', 'Sort by column (A to Z)', 'Sort by column (Z to A)'];
+						check('Own 257: a right-click on a selected cell shows Cut, Copy, Paste and Format, then Row, Column, the sorts and the freeze items, and the cell stays selected', cellMenu.titles.slice(0, CELL_TOP.length).join() === CELL_TOP.join() && cellMenu.titles.slice(CELL_TOP.length).length > 0 && cellMenu.titles.slice(CELL_TOP.length).every((title) => /freeze/i.test(title)) && cellMenu.at === '1,1' && cellMenu.after === '1,1', cellMenu);
+						const FORMAT_COMMANDS = [
+							[['Format', 'Bold'], 'editor:toggle-bold'],
+							[['Format', 'Italic'], 'editor:toggle-italics'],
+							[['Format', 'Strikethrough'], 'editor:toggle-strikethrough'],
+							[['Format', 'Highlight', 'Default'], 'editor:toggle-highlight'],
+							[['Format', 'Code'], 'editor:toggle-code'],
+							[['Format', 'Math'], 'editor:toggle-inline-math'],
+							[['Format', 'Comment'], 'editor:toggle-comments'],
+						];
+						const cellFormats = {};
+						for (const [path, command] of FORMAT_COMMANDS) {
+							const name = path.slice(1).join(' › ');
+							const out = { command: !!app.commands.commands[command] };
+							view = await seedTrays(true, text);
+							await selectCell(view, 1, 1);
+							await rightClick(inCell(cellIn(view, true, 1, 1)));
+							out.chosen = await choose(path);
+							await closeMenus();
+							await sleep(300);
+							out.menu = tableText(view, 'Seed trays');
+							out.at = where(view);
+							await rightClick(inCell(cellIn(view, true, 1, 1)));
+							const format = await openSub('Format');
+							out.checked = path.length > 2 ? shapeOf(await openSub(path[1])).some((line) => line.endsWith(`: ${path[2]} ✓`)) : shapeOf(format).some((line) => line.endsWith(`: ${path[1]} ✓`));
+							await closeMenus();
+							await undo();
+							out.undone = await putBack(view);
+							await leave(view);
+							view = await seedTrays(true, text);
+							await selectCell(view, 1, 1);
+							app.commands.executeCommandById(command);
+							await sleep(400);
+							out.key = tableText(view, 'Seed trays');
+							await putBack(view);
+							await leave(view);
+							cellFormats[name] = out;
+						}
+						const cellMisses = Object.entries(cellFormats).filter(([, out]) => !out.command || !out.chosen || out.menu !== out.key || out.menu === trays || out.at !== '1,1' || !out.checked || !out.undone).map(([name]) => name);
+						check('Own 257: each Format item on a selected cell writes what its command writes, the cell still selected, shows its checkmark once on, and Undo takes it back', cellMisses.length === 0, Object.fromEntries(cellMisses.map((name) => [name, cellFormats[name]])));
+						// Copy on Fern, then Paste on Tomato; then Cut on Fern.
+						const cellClip = {};
+						board?.clear();
+						view = await seedTrays(true, text);
+						await selectCell(view, 1, 1);
+						await rightClick(inCell(cellIn(view, true, 1, 1)));
+						cellClip.copied = await choose(['Copy']);
+						await closeMenus();
+						cellClip.board = board?.readText() ?? null;
+						await selectCell(view, 3, 1);
+						await rightClick(inCell(cellIn(view, true, 3, 1)));
+						cellClip.pasted = await choose(['Paste']);
+						await closeMenus();
+						await sleep(300);
+						cellClip.tomato = tableText(view, 'Seed trays').split('\n')[4] ?? '';
+						await undo();
+						cellClip.pasteUndone = await putBack(view);
+						await selectCell(view, 1, 1);
+						await rightClick(inCell(cellIn(view, true, 1, 1)));
+						cellClip.cut = await choose(['Cut']);
+						await closeMenus();
+						await sleep(300);
+						cellClip.fern = tableText(view, 'Seed trays').split('\n')[2] ?? '';
+						await undo();
+						cellClip.cutUndone = await putBack(view);
+						await leave(view);
+						check('Own 257: a selected cell\'s Copy, then Paste on Tomato, writes Fern there, and its Cut empties Fern; Undo takes each back', !!board && cellClip.copied && cellClip.pasted && cellClip.cut && /Fern/.test(cellClip.board ?? '') && /^\| B1 +\| \[\[Watering schedule\\\|Fern\]\]/.test(cellClip.tomato) && /^\| A1 +\| +\|/.test(cellClip.fern) && cellClip.pasteUndone && cellClip.cutUndone, cellClip);
+
+						// With Freeze tables on, a frozen cell's menu has the same items, and the cell stays selected (BMT-202).
+						const tab = app.setting.pluginTabs.find((each) => each.id === 'selectable-tables');
+						const freezeBefore = ['freezeTables', 'freezeRows', 'freezeColumns'].map((key) => [key, tab?.getControlValue?.(key)]);
+						for (const [key, value] of [['freezeRows', '1'], ['freezeColumns', '1'], ['freezeTables', true]]) await tab?.setControlValue?.(key, value);
+						await sleep(400);
+						view = await open('Two report tables');
+						await sleep(300);
+						await leave(view);
+						const frozenCell = () => models(view)[0]?.cellElement({ row: 2, column: 0 });
+						await click(inCell(frozenCell()));
+						await sleep(200);
+						await rightClick(inCell(frozenCell()));
+						const frozenMenu = { frozen: `${models(view)[0]?.pins.frozen.rows} ${models(view)[0]?.pins.frozen.columns}`, at: where(view), titles: titlesOf(menusShown()[0]) };
+						await closeMenus();
+						frozenMenu.after = where(view);
+						await leave(view);
+						for (const [key, value] of freezeBefore) await tab?.setControlValue?.(key, value);
+						await sleep(400);
+						check('Own 257: with Freeze tables on, a frozen cell\'s menu has the same items, and the cell stays selected', !!tab && frozenMenu.frozen === '1 1' && frozenMenu.titles.slice(0, CELL_TOP.length).join() === CELL_TOP.join() && frozenMenu.at === '2,0' && frozenMenu.after === '2,0', frozenMenu);
 
 						// Own 171 (step 5): Two report tables' grips. A click on Basil's row grip selects the row, with no menu, and
 						// Backspace deletes it; a click on Room's column grip selects the column, and Escape leaves its header; Cactus's

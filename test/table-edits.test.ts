@@ -120,6 +120,13 @@ test('Align left, center and right write the delimiter and pad the column, the o
 	assert.equal(edit(plants, 'col-align-left', cell(1, 0), { rtl: true }).lines![1], '| -----: | ------- | ----- |');
 });
 
+test('Reset column alignment takes the colons out of the delimiter and pads the column from its start, and leaves a column with none as it was', () => {
+	const centered = edit(plants, 'col-align-center', cell(1, 2)).lines!;
+	assert.deepEqual(edit(centered, 'col-align-default', cell(1, 2)).lines, plants);
+	assert.deepEqual(edit(plants, 'col-align-default', cell(1, 1)).lines, plants);
+	assert.deepEqual(edit(plants, 'col-align-default', cell(1, 1), { rtl: true }).lines, plants);
+});
+
 test('Sort orders the rows by their shown text, numbers in number order and case aside, the header kept on top', () => {
 	assert.deepEqual(edit(plants, 'sort-az', cell(0, 2)).lines?.slice(2), ['| Basil  | Balcony | 9     |', '| Fern   | Kitchen | 10    |', '| Cactus | Office  | 100   |']);
 	assert.deepEqual(edit(plants, 'sort-za', cell(1, 2)).lines?.slice(2), ['| Cactus | Office  | 100   |', '| Fern   | Kitchen | 10    |', '| Basil  | Balcony | 9     |']);

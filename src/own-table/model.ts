@@ -346,6 +346,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	private headHeight = 0;
 	/** Whether `headHeight` was measured from the page, since the look last changed, rather than estimated. */
 	private headMeasured = false;
+	/** The part of the last move of the note, a fraction of a pixel, that its scroll couldn't take. */
+	private scrollRest = 0;
 	private metrics: Metrics | null = null;
 	/** The shape is to be worked out again from the whole text. */
 	private stale = true;
@@ -2493,8 +2495,16 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.placeBar();
 		this.pins.measure();
 		if (anchor >= 0 && anchor < this.count) {
-			const delta = topInBlock(this.heights, anchor, this.headHeight) - anchorTop;
-			if (Math.abs(delta) > 0.01) view.scrollDOM.scrollTop += delta;
+			const delta = topInBlock(this.heights, anchor, this.headHeight) - anchorTop + this.scrollRest;
+			if (Math.abs(delta) > 0.01) {
+				const want = view.scrollDOM.scrollTop + delta;
+				view.scrollDOM.scrollTop = want;
+				// The scroll takes whole device pixels, so what it couldn't take goes into the next move: a pinned header typed
+				// taller line by line moved the rows a fifth of a pixel a line (BMT-197). Not more than that: a note at its end
+				// can't take a move at all.
+				const rest = want - view.scrollDOM.scrollTop;
+				this.scrollRest = Math.abs(rest) < 1 ? rest : 0;
+			}
 		}
 	}
 

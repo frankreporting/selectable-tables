@@ -31,6 +31,7 @@ export type TableEdit =
 	| 'col-align-left'
 	| 'col-align-center'
 	| 'col-align-right'
+	| 'col-align-default'
 	| 'sort-az'
 	| 'sort-za'
 	| 'row-move'
@@ -251,6 +252,10 @@ export function editTable(lines: readonly string[], edit: TableEdit, { row, colu
 			alignments[column] = edit === 'col-align-center' ? 'center' : edit === 'col-align-left' ? start : end;
 			break;
 		}
+		case 'col-align-default':
+			// Obsidian 1.16's Reset column alignment: the delimiter cell loses its colons.
+			alignments[column] = null;
+			break;
 		case 'sort-az':
 		case 'sort-za': {
 			const shown = options.shown ?? ((text: string) => text);

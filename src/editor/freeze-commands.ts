@@ -119,11 +119,11 @@ export function selectAt(view: EditorView, place: Place): boolean {
 
 /**
  * Items tables.ts puts before the freeze items: Obsidian's Row, Column and Sort, which
- * its own table menu has over its own table (src/own-table/table-commands.ts). A drag handle's menu is its row's or
- * its column's, and a right-click inside a range of cells gets the range's menu (src/own-table/range-menu.ts), with no
- * freeze items, as Obsidian's range has none.
+ * its own table menu has over its own table (src/own-table/table-commands.ts), after Cut, Copy, Paste and Format on a
+ * selected cell (`'cell'`, BMT-202). A drag handle's menu is its row's or its column's, and a right-click inside a range
+ * of cells gets the range's menu (src/own-table/range-menu.ts), with no freeze items, as Obsidian's range has none.
  */
-type TableItems = (menu: Menu, view: EditorView, place: Place, kind?: 'row' | 'column' | 'range') => void;
+type TableItems = (menu: Menu, view: EditorView, place: Place, kind?: 'row' | 'column' | 'range' | 'cell') => void;
 
 let tableItems: TableItems | null = null;
 
@@ -199,10 +199,10 @@ export const tableMenus = ViewPlugin.define((view) => {
 			return;
 		}
 		// The cell is selected first, so it shows which cell the menu is for, and a range ends. An open cell's empty space
-		// keeps it open.
+		// keeps it open, and its menu as it was; a selected cell's starts with Cut, Copy, Paste and Format (BMT-202).
 		const open = openCell(view)?.place.cell;
-		if (open?.row !== place.cell.row || open?.column !== place.cell.column) selectAt(view, place);
-		if (tableItems && place.table()) tableItems(Menu.forEvent(event), view, place);
+		const selected = (open?.row !== place.cell.row || open?.column !== place.cell.column) && selectAt(view, place);
+		if (tableItems && place.table()) tableItems(Menu.forEvent(event), view, place, selected ? 'cell' : undefined);
 	};
 	const onMenu = (event: MouseEvent) => {
 		const target = event.target as Element;

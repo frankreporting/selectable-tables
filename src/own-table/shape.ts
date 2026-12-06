@@ -102,3 +102,29 @@ export function rowSplices(old: TableLines, now: TableLines, change: LineChange)
 	if (oldAfter !== newAfter) splices.push({ at: before + newMiddle + common, removed: oldAfter - common, added: newAfter - common });
 	return splices;
 }
+
+/**
+ * Whether splices took out more rows as wide as the table than they put in, so the table may now have a column fewer
+ * (BMT-201): a row's extra cell taken out, or the row itself. `widths` holds each splice's added rows' cell counts, and
+ * `oldRow` gives a body row's old text by its old index. Old rows are read only for a splice that puts in fewer rows as
+ * wide as the table than it takes out, so a key typed in a row as wide as the table reads nothing more.
+ */
+export function narrowedRows(columns: number, splices: readonly Splice[], widths: readonly (readonly number[])[], oldRow: (row: number) => string): boolean {
+	// A splice's `at` counts the rows the splices before it left: back to the old rows by what they added and took out.
+	let shift = 0;
+	for (const [index, { at, removed, added }] of splices.entries()) {
+		const wide = (widths[index] ?? []).filter((width) => width >= columns).length;
+		if (wide < removed) {
+			let was = 0;
+			for (let row = at - shift; row < at - shift + removed && was <= wide; row++) if (rowCells(oldRow(row)).length >= columns) was++;
+			if (was > wide) return true;
+		}
+		shift += added - removed;
+	}
+	return false;
+}
+
+/** How many columns a table's header and delimiter rows give it, without its body rows. */
+export function headColumns(doc: Text, header: number): number {
+	return Math.max(rowCells(doc.line(header).text).length, header < doc.lines ? rowCells(doc.line(header + 1).text).length : 0);
+}

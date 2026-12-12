@@ -115,6 +115,8 @@ The plugin's table carries Obsidian's own classes for a table, so a theme's look
 
 A theme that centers tables, such as Baseline with **Table width** on **Auto (Center)**, still centers a table that fits. A wider one starts at the left edge, so you can scroll to every column.
 
+A theme's wider table widths, such as Baseline's **100% pane width** or Minimal's **Maximize table width**, and a width a note sets in its `cssclasses` property, are followed as you resize the pane or open the note: the columns fit the new width, and a table that still doesn't fit gets its scrollbar.
+
 ## How the plugin changes Obsidian
 
 Obsidian gives plugins no way to draw tables in its place, so the plugin changes a few things inside Obsidian that plugins usually leave alone. Each is checked before it's used, so an Obsidian update that changes one has the plugin step aside, as below, rather than fail.

@@ -17,7 +17,7 @@ import { BARS_CLASS, useBoxes, usesBars } from './bar';
 import { CLICKS_CLASS, clickSelectsCells } from './cell-drag';
 import { blockSpans } from './blocks';
 import { BOX_CLASS, BOX_ID, type BoxRange, boxes, turned } from './boxes';
-import { availableWidth, forgetMetrics, knownMetrics, lookChanged, metricsFor } from './metrics';
+import { availableWidth, boxChanged, forgetMetrics, knownMetrics, lookChanged, metricsFor } from './metrics';
 import { type Click, drawAhead, drawAsBefore, Model, skewEstimates } from './model';
 import { profile, timed } from './profile';
 import { Swipes, wheelStep } from './sideways';
@@ -335,6 +335,10 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		private width: number;
 		/** Boxes CodeMirror puts around a table's blocks, as it puts them in the page. */
 		private readonly boxes: MutationObserver;
+		/** Classes that can set a table's width: a note's own `cssclasses` on its view, and a theme's on the page. */
+		private readonly classes: MutationObserver;
+		/** The first table drawn in the editor and the room its box gave, at the last room check; undefined before the first. */
+		private drawnRoom: { id: number; room: number } | null | undefined = undefined;
 		private redecorating = false;
 		private readonly swipes = new Swipes();
 
@@ -364,6 +368,12 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 				}
 			});
 			this.boxes.observe(view.contentDOM, { childList: true });
+			this.classes = new MutationObserver(() => this.checkRoom());
+			if (!this.inert) {
+				const note = view.dom.closest('.markdown-source-view');
+				if (note) this.classes.observe(note, { attributes: true, attributeFilter: ['class'] });
+				this.classes.observe(view.dom.ownerDocument.body, { attributes: true, attributeFilter: ['class'] });
+			}
 			editors.add(this);
 		}
 
@@ -443,20 +453,49 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 					if (!model.view || model.view === update.view) model.setMatches(matches[index] ?? [], update.state.doc);
 				});
 			}
-			if (update.geometryChanged) {
-				update.view.requestMeasure({
-					key: this,
-					read: (view) => availableWidth(view),
-					write: (width, view) => {
-						if (this.width >= 0 && Math.abs(width - this.width) >= 1) this.resize(view);
-						this.width = width;
-					},
-				});
-			}
+			if (update.geometryChanged) this.checkRoom();
 			if (update.viewportChanged || update.heightChanged || update.geometryChanged) this.onScroll();
 			// A row carried down with the note rides between scroll offsets that hold its place in the note: a change of
 			// height above it moves that place (STA-93).
 			if (update.heightChanged || update.docChanged || update.geometryChanged) for (const model of this.models) if (model.view === update.view) model.keepCarried();
+		}
+
+		/**
+		 * The room the tables have may have changed, with the pane or a class: they're laid out again if the text's width
+		 * changed, or the width a table's box gets, which can change alone (BMT-205). The hidden table that measures a box
+		 * costs a layout, up to 20 ms in a note with many rows drawn, so it's asked only when it may say something new: on
+		 * the first check, which includes the first measure after a note opens in the pane, whose editor kept the last
+		 * note's metrics; when a drawn table's box changed width since the last check; and while none is drawn. Asked
+		 * again before the measure, once.
+		 */
+		private checkRoom() {
+			this.view.requestMeasure({
+				key: this,
+				read: (view) =>
+					timed('room', () => {
+						const width = availableWidth(view);
+						const moved = this.width >= 0 && Math.abs(width - this.width) >= 1;
+						const drawn = this.drawnRoomIn(view);
+						const was = this.drawnRoom;
+						const ask = this.models.length > 0 && (was === undefined || !drawn || !was || drawn.id !== was.id || Math.abs(drawn.room - was.room) >= 0.5);
+						return { width, drawn, refit: moved || (ask && boxChanged(view)) };
+					}),
+				write: ({ width, drawn, refit }, view) => {
+					this.drawnRoom = drawn;
+					if (refit) this.resize(view);
+					this.width = width;
+				},
+			});
+		}
+
+		/** The first table drawn in the editor and the room its box gives it now. */
+		private drawnRoomIn(view: EditorView): { id: number; room: number } | null {
+			for (const model of this.models) {
+				if (model.view !== view) continue;
+				const room = model.boxRoom();
+				if (room !== null) return { id: model.id, room };
+			}
+			return null;
 		}
 
 		/** The pane's width or the theme changed: every table is laid out again, once its editor can be measured. */
@@ -492,6 +531,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			this.view.contentDOM.removeEventListener('wheel', this.onWheel);
 			this.view.scrollDOM.removeEventListener('wheel', this.onWheelBeside);
 			this.boxes.disconnect();
+			this.classes.disconnect();
 			removeAnnouncer(this.view);
 			editors.delete(this);
 			retire(this.models);

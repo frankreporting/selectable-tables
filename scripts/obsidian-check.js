@@ -10654,7 +10654,7 @@
 					const textBefore = await app.vault.read(app.vault.getAbstractFileByPath(`${note}.md`));
 					let view = await open(note);
 					await sleep(600);
-					const model = models(view)[0];
+					let model = models(view)[0];
 					const port = () => view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.clientTop;
 					const pinAt = () => port() + (parseFloat(getComputedStyle(view.dom).getPropertyValue('--selectable-tables-band')) || 0);
 					const round = (n) => Math.round(n * 100) / 100;
@@ -11345,6 +11345,162 @@
 						const file = app.vault.getAbstractFileByPath(`${note}.md`);
 						if ((await app.vault.read(file)) !== textBefore) await app.vault.modify(file, textBefore);
 						await sleep(300);
+					}
+					// --- A table's box changing width while the note's text keeps its own (BMT-205): under Baseline's wider
+					// table widths the box follows the pane, and a note's own cssclasses can set it, but the columns were fitted
+					// again only when the text's width changed. Each change is made after a fit, as a user makes it: a theme's
+					// class with Obsidian's css-change, as a theme's settings send it, then the pane made wider and narrower by the
+					// left sidebar, with the note's text at its line width under Baseline; or the note opened in a tab whose last
+					// note was fitted at the standard width. Each time the fit's room is the box's, the table is drawn as wide as
+					// its fit, a table wider than its box slides with its bar, and the long table's header and a short table's
+					// shadow under its pinned rows span the table.
+					{
+						const WIDTHS = ['table-100', 'table-wide', 'table-max', 'maximize-tables', 'maximize-tables-auto'];
+						const LOOKS = [
+							['Baseline', ['table-100', 'table-wide', 'table-max']],
+							['Minimal', ['table-wide', 'table-max', 'table-100', 'maximize-tables', 'maximize-tables-auto']],
+						];
+						const themeWas = app.customCss.theme;
+						const widthsWere = WIDTHS.filter((cls) => document.body.classList.contains(cls));
+						const collapsedWas = side.collapsed;
+						const files = [note, 'Frozen tables'].map((name) => app.vault.getAbstractFileByPath(`${name}.md`));
+						const textsWere = await Promise.all(files.map((file) => app.vault.read(file)));
+						const settled = async (ms) => {
+							await sleep(ms);
+							await frames(6);
+						};
+						const lookIs = async (theme, cls) => {
+							if (app.customCss.theme !== theme) app.customCss.setTheme(theme);
+							document.body.classList.remove(...WIDTHS);
+							if (cls) document.body.classList.add(cls);
+							app.workspace.trigger('css-change');
+							await settled(900);
+						};
+						const paneIs = async (narrow) => {
+							if (narrow) side.expand();
+							else side.collapse();
+							await settled(900);
+						};
+						// The table's box: the box around a long table's blocks, or a short table's one block.
+						const boxOf = (m) => view.contentDOM.querySelector(`.selectable-tables-blocks[data-selectable-tables-table="${m.id}"]`) ?? m.blocks.find((block) => block?.dom.isConnected)?.dom ?? null;
+						// The room the table's box gives it now and the room its columns were fitted to, how wide it's drawn and how
+						// wide its fit is, and how wide the long table's header and the shadow under pinned rows are.
+						const fitOf = (m) => {
+							const box = boxOf(m);
+							const block = m?.blocks.find((each) => each?.dom.isConnected);
+							if (!box || !block) return { drawn: false };
+							const style = getComputedStyle(box);
+							const copy = m.pins.head?.rail.table.table ?? null;
+							const shade = m.pins.head?.rail.shade ?? m.pins.parts.get(block)?.shadeRail?.shade ?? null;
+							return {
+								drawn: true,
+								room: round(box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
+								fitRoom: round(m.metrics?.available ?? NaN),
+								table: round(block.table.getBoundingClientRect().width),
+								fit: round(parseFloat(block.table.style.width)),
+								slides: m.slides,
+								bar: !!m.sideways().bar,
+								header: copy ? round(copy.getBoundingClientRect().width) : null,
+								shade: shade ? round(shade.getBoundingClientRect().width) : null,
+								text: round(view.contentDOM.clientWidth),
+							};
+						};
+						const fitted = (f) => f.drawn && Math.abs(f.room - f.fitRoom) <= 1 && Math.abs(f.table - f.fit) <= 1 && (f.slides ? f.bar : f.table <= f.room + 1) && (f.header === null || Math.abs(f.header - f.table) <= 1) && (f.shade === null || Math.abs(f.shade - f.table) <= 1);
+						// The long table at rest, pinned deep in it, and slid to its far end there, if it slides.
+						const longAt = async () => {
+							model = models(view)[0];
+							await aimTop(-40);
+							const rest = against();
+							await aimRow(1000);
+							const pinned = against();
+							const fit = fitOf(model);
+							const slide = model.sideways().slide ?? 0;
+							let slid = null;
+							if (slide > 0) {
+								await slideTo(slide);
+								slid = against();
+								await slideTo(0);
+							}
+							return { rest, pinned, slid, fit };
+						};
+						const linedAt = (o) => [o.rest, o.pinned, o.slid].every((r) => r === null || (r.off <= 1 && r.same && r.cells > 0)) && fitted(o.fit) && o.fit.header !== null && o.fit.shade !== null;
+						// Plants, a short frozen table, 300 px past its top, where its rows pin.
+						const plants = () => models(view).find((m) => view.state.doc.lineAt(m.from).text.includes('%%freeze 2 1%%')) ?? null;
+						const shortAt = async () => {
+							for (let i = 0; i < 6 && !plants()?.blocks[0]?.table.isConnected; i++) {
+								view.dispatch({ effects: view.constructor.scrollIntoView(plants()?.from ?? view.state.doc.toString().indexOf('## Plants'), { y: 'start' }) });
+								await settled(300);
+							}
+							const m = plants();
+							if (!m?.blocks[0]?.table.isConnected) return { fit: { drawn: false } };
+							for (let i = 0; i < 8; i++) {
+								const off = m.blocks[0].table.getBoundingClientRect().top - pinAt() + 300;
+								if (Math.abs(off) < 0.3) break;
+								view.scrollDOM.scrollTop += off;
+								await frames(3);
+							}
+							await settled(200);
+							return { pinned: m.pins.pinned.rows, fit: fitOf(m) };
+						};
+						const found = { baseline: [], minimal: [], own: [], short: [] };
+						try {
+							view = await open(note);
+							await settled(600);
+							for (const [theme, classes] of LOOKS) {
+								if (!app.customCss.themes[theme]) continue;
+								for (const cls of classes) {
+									await paneIs(true);
+									await lookIs(theme, cls);
+									for (const narrow of [false, true]) {
+										await paneIs(narrow);
+										found[theme.toLowerCase()].push({ cls, pane: narrow ? 'narrower' : 'wider', ...(await longAt()) });
+									}
+								}
+							}
+							// A note's own table width, in its properties, opened in a tab that last showed Table 50 by 8, fitted at the
+							// standard width.
+							await app.vault.modify(files[0], `---\ncssclasses: table-100\n---\n${textsWere[0]}`);
+							await sleep(600);
+							for (const [theme] of LOOKS) {
+								if (!app.customCss.themes[theme]) continue;
+								await paneIs(false);
+								view = await open('Table 50 by 8');
+								await lookIs(theme, null);
+								view = await open(note);
+								await settled(900);
+								found.own.push({ theme, classed: !!view.dom.closest('.table-100'), ...(await longAt()) });
+							}
+							await app.vault.modify(files[0], textsWere[0]);
+							await sleep(600);
+							view = await open('Frozen tables');
+							await settled(600);
+							for (const [theme, classes] of LOOKS) {
+								if (!app.customCss.themes[theme]) continue;
+								for (const cls of classes) {
+									await paneIs(true);
+									await lookIs(theme, cls);
+									for (const narrow of [false, true]) {
+										await paneIs(narrow);
+										found.short.push({ theme, cls, pane: narrow ? 'narrower' : 'wider', ...(await shortAt()) });
+									}
+								}
+							}
+						} finally {
+							document.body.classList.remove(...WIDTHS);
+							document.body.classList.add(...widthsWere);
+							if (app.customCss.theme !== themeWas) app.customCss.setTheme(themeWas);
+							app.workspace.trigger('css-change');
+							if (side.collapsed !== collapsedWas) (collapsedWas ? side.collapse() : side.expand());
+							for (const [i, file] of files.entries()) if ((await app.vault.read(file)) !== textsWere[i]) await app.vault.modify(file, textsWere[i]);
+							await sleep(300);
+						}
+						const all = (list, ok) => list.length > 0 && list.every(ok);
+						// Under Baseline the note's text stays at its line width as the pane changes, so only the box changes.
+						const sameText = found.baseline.every((o) => found.baseline.every((other) => other.cls !== o.cls || Math.abs(other.fit.text - o.fit.text) <= 1));
+						check('Header 27: under Baseline\'s table widths (100% pane width, Wide, Maximum), with the pane made wider, then narrower, and the note\'s text at its line width, Frozen table 2000 by 12 is fitted to its box each time, and its pinned header spans the table with each cell over its column, at rest, pinned and slid sideways', all(found.baseline, linedAt) && sameText, { sameText, found: found.baseline });
+						check('Header 28: the same under Minimal\'s table widths (Wide, Max, 100%, and its two that fit tables to the page)', all(found.minimal, linedAt), found.minimal);
+						check('Header 29: with its own table width in its properties (cssclasses: table-100), opened in a tab that last showed Table 50 by 8, Frozen table 2000 by 12 is fitted to its box and its header lines up, under Baseline and Minimal, and under Minimal the table fills the pane', found.own.length === LOOKS.length && found.own.every((o) => o.classed && linedAt(o) && (o.theme !== 'Minimal' || o.fit.slides || Math.abs(o.fit.table - o.fit.room) <= 1)), found.own);
+						check('Header 30: Plants, a short frozen table, under each of those widths with the pane made wider, then narrower: fitted to its box, the shadow under its pinned rows spans the table, and a table wider than its box slides, with its bar', all(found.short, (o) => o.pinned > 0 && fitted(o.fit) && o.fit.shade !== null), found.short);
 					}
 				}
 				// --- Freeze tables by default (BMT-140): the settings tab's Freeze tables, read and set through the tab's own

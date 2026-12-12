@@ -11440,7 +11440,24 @@
 								await frames(3);
 							}
 							await settled(200);
-							return { pinned: m.pins.pinned.rows, fit: fitOf(m) };
+							const fit = fitOf(m);
+							// Slid to its far end, a table wider than its box shows its last column whole, inside the box.
+							let end = null;
+							const bar = m.sideways().bar;
+							if (fit.slides && bar) {
+								bar.scrollLeft = bar.scrollWidth;
+								await frames(4);
+								const box = boxOf(m);
+								const row = m.blocks[0].table.tBodies[0]?.rows[0];
+								const last = row?.cells[row.cells.length - 1];
+								if (box && last) {
+									const inner = box.getBoundingClientRect().right - box.clientLeft - parseFloat(getComputedStyle(box).paddingRight);
+									end = round(inner - last.getBoundingClientRect().right);
+								}
+								bar.scrollLeft = 0;
+								await frames(4);
+							}
+							return { pinned: m.pins.pinned.rows, fit, end };
 						};
 						const found = { baseline: [], minimal: [], own: [], short: [] };
 						try {
@@ -11500,7 +11517,7 @@
 						check('Header 27: under Baseline\'s table widths (100% pane width, Wide, Maximum), with the pane made wider, then narrower, and the note\'s text at its line width, Frozen table 2000 by 12 is fitted to its box each time, and its pinned header spans the table with each cell over its column, at rest, pinned and slid sideways', all(found.baseline, linedAt) && sameText, { sameText, found: found.baseline });
 						check('Header 28: the same under Minimal\'s table widths (Wide, Max, 100%, and its two that fit tables to the page)', all(found.minimal, linedAt), found.minimal);
 						check('Header 29: with its own table width in its properties (cssclasses: table-100), opened in a tab that last showed Table 50 by 8, Frozen table 2000 by 12 is fitted to its box and its header lines up, under Baseline and Minimal, and under Minimal the table fills the pane', found.own.length === LOOKS.length && found.own.every((o) => o.classed && linedAt(o) && (o.theme !== 'Minimal' || o.fit.slides || Math.abs(o.fit.table - o.fit.room) <= 1)), found.own);
-						check('Header 30: Plants, a short frozen table, under each of those widths with the pane made wider, then narrower: fitted to its box, the shadow under its pinned rows spans the table, and a table wider than its box slides, with its bar', all(found.short, (o) => o.pinned > 0 && fitted(o.fit) && o.fit.shade !== null), found.short);
+						check('Header 30: Plants, a short frozen table, under each of those widths with the pane made wider, then narrower: fitted to its box, the shadow under its pinned rows spans the table, and a table wider than its box slides, with its bar, as far as its last column, shown whole', all(found.short, (o) => o.pinned > 0 && fitted(o.fit) && o.fit.shade !== null && (!o.fit.slides || (o.end !== null && o.end >= -1 && o.end <= 24))), found.short);
 					}
 				}
 				// --- Freeze tables by default (BMT-140): the settings tab's Freeze tables, read and set through the tab's own

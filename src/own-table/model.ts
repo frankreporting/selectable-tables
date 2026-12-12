@@ -331,6 +331,25 @@ interface ShowRead {
 	stuck: boolean;
 }
 
+/**
+ * How wide a table's wrapper is with the table in it: the wrapper's own width, or, if the table runs past it, from the
+ * wrapper's start to the table's far edge, with the wrapper's padding and border there. A theme can cap the wrapper at
+ * the box, as Minimal's 100% table width and its setting that fits tables to the page do, or start the table in line
+ * with the note's text, as that setting's automatic choice does, so a table too wide to fit ran past its wrapper, which
+ * said there was little or nothing to move to, and its end was cut off (BMT-205). The wrapper's sideways move moves the
+ * table with it, so the two edges are read in the same frame.
+ */
+function wrappedWidth(wrapper: HTMLElement, table: HTMLElement): number {
+	const style = getComputedStyle(wrapper);
+	const outer = wrapper.getBoundingClientRect();
+	const inner = table.getBoundingClientRect();
+	const reach =
+		style.direction === 'rtl'
+			? outer.right - inner.left + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.borderLeftWidth) || 0)
+			: inner.right - outer.left + (parseFloat(style.paddingRight) || 0) + (parseFloat(style.borderRightWidth) || 0);
+	return Math.max(outer.width, reach);
+}
+
 export class Model implements Span, DrawnTable, DragTable {
 	readonly id = ++ids;
 	view: EditorView | null = null;
@@ -2642,13 +2661,14 @@ export class Model implements Span, DrawnTable, DragTable {
 		const none: BarRead = { bars, slide: 0, left: 0, width: 0, height: 0 };
 		if (!bars) return none;
 		const box = this.boxNow();
-		const table = this.blocks.find((block) => block?.dom.isConnected)?.table.parentElement;
-		if (!box || !table) return null;
+		const table = this.blocks.find((block) => block?.dom.isConnected)?.table;
+		const wrapper = table?.parentElement;
+		if (!box || !table || !wrapper) return null;
 		// Fractional widths, as the browser lays them out: a box's clientWidth is rounded, and its scroll range isn't.
 		const style = getComputedStyle(box);
 		const rect = box.getBoundingClientRect();
 		const width = rect.width - (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.borderRightWidth) || 0);
-		const slide = maxSlide(table.getBoundingClientRect().width, parseFloat(style.paddingLeft) || 0, parseFloat(style.paddingRight) || 0, width);
+		const slide = maxSlide(wrappedWidth(wrapper, table), parseFloat(style.paddingLeft) || 0, parseFloat(style.paddingRight) || 0, width);
 		if (slide <= 0) return none;
 		const scroller = view.scrollDOM;
 		const pane = scroller.getBoundingClientRect();

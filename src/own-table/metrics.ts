@@ -91,12 +91,6 @@ export function measureContent(view: EditorView, cell: HTMLTableCellElement, met
 	}
 }
 
-/** The width a probe's box gives a table: its own width less its padding. */
-function roomIn(probe: HTMLElement): number {
-	const box = getComputedStyle(probe);
-	return probe.clientWidth - px(box.paddingLeft) - px(box.paddingRight);
-}
-
 /**
  * Reads an editor's table metrics. Its editor has to be in the page. The probe sits where a table does, in a hidden
  * stand-in for the editor's content as wide as it, with its classes, so a theme's rules for a table in the note's
@@ -132,7 +126,7 @@ function read(view: EditorView): Metrics {
 		const mark = style(probe.querySelector('mark'));
 		const external = style(probe.querySelector('.external-link'));
 		const box = style(probe);
-		const available = roomIn(probe);
+		const available = probe.clientWidth - px(box.paddingLeft) - px(box.paddingRight);
 		const fonts = { body: fontOf(tdStyle), head: fontOf(thStyle), code: fontOf(code), tag: fontOf(tag), bold: fontOf(style(probe.querySelector('strong'))) };
 		const metrics: Metrics = {
 			fonts,
@@ -214,25 +208,6 @@ export function lookChanged(): void {
 /** Forgets an editor's metrics, after its width or the theme changed. */
 export function forgetMetrics(view: EditorView): void {
 	metricsOf.delete(view);
-}
-
-/**
- * Whether the width a table's box gets in an editor is no longer the one its metrics were read with, measured in the
- * same hidden table. The box can change width while the text keeps its own: a theme's table width that follows the
- * pane, as Baseline's wider widths do, with the text at its line width, or a class that sets it, a note's own
- * `cssclasses` say (BMT-205). False for an editor not measured since the last change of look, whose metrics are read
- * afresh anyway.
- */
-export function boxChanged(view: EditorView): boolean {
-	const known = current(view);
-	if (!known || !view.dom.isConnected || view.contentDOM.clientWidth === 0) return false;
-	const probe = probeTable();
-	const stand = standIn(view, probe);
-	try {
-		return Math.abs(roomIn(probe) - known.available) >= 0.5;
-	} finally {
-		stand.remove();
-	}
 }
 
 /** The width an editor's tables can take now, to tell whether its metrics are out of date. */

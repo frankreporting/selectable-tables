@@ -330,6 +330,16 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 
 	const editors = new Set<Editor>();
 
+	/** How long the room has to hold still before the tables are laid out again for it: longer than a frame, shorter than a glance. */
+	const SETTLE_MS = 150;
+
+	/** A table drawn in the editor: the room its box gives it, and the room its columns were fitted to, if they were. */
+	interface Drawn {
+		id: number;
+		room: number;
+		fit: number | null;
+	}
+
 	class Editor implements PluginValue {
 		private models: readonly Model[];
 		private width: number;
@@ -338,7 +348,11 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		/** Classes that can set a table's width: a note's own `cssclasses` on its view, and a theme's on the page. */
 		private readonly classes: MutationObserver;
 		/** The first table drawn in the editor and the room its box gave, at the last room check; undefined before the first. */
-		private drawnRoom: { id: number; room: number } | null | undefined = undefined;
+		private drawnRoom: Drawn | null | undefined = undefined;
+		/** The timer that lays the tables out again once the room has stopped changing, or 0. */
+		private settle = 0;
+		/** The tables' room may have changed while none was drawn: checked again when the note's drawn part moves. */
+		private unsure = false;
 		private redecorating = false;
 		private readonly swipes = new Swipes();
 
@@ -453,7 +467,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 					if (!model.view || model.view === update.view) model.setMatches(matches[index] ?? [], update.state.doc);
 				});
 			}
-			if (update.geometryChanged) this.checkRoom();
+			if (update.geometryChanged || (this.unsure && update.viewportChanged)) this.checkRoom();
 			if (update.viewportChanged || update.heightChanged || update.geometryChanged) this.onScroll();
 			// A row carried down with the note rides between scroll offsets that hold its place in the note: a change of
 			// height above it moves that place (STA-93).
@@ -462,11 +476,13 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 
 		/**
 		 * The room the tables have may have changed, with the pane or a class: they're laid out again if the text's width
-		 * changed, or the width a table's box gets, which can change alone (BMT-205). The hidden table that measures a box
-		 * costs a layout, up to 20 ms in a note with many rows drawn, so it's asked only when it may say something new: on
-		 * the first check, which includes the first measure after a note opens in the pane, whose editor kept the last
-		 * note's metrics; when a drawn table's box changed width since the last check; and while none is drawn. Asked
-		 * again before the measure, once.
+		 * changed, or the width a table's box gets, which can change alone (BMT-205). A drawn table's box is compared with
+		 * the room its columns were fitted to, a read with no layout of its own. Only the first check, the first measure
+		 * after a note opens in the pane, whose editor kept the last note's metrics, asks the hidden table when no table
+		 * is drawn, since it costs a layout, up to 15 ms in a note with many rows drawn; later, a table that comes into view
+		 * is checked then. The first check lays the tables out at once. Any other waits until the room has held still for
+		 * `SETTLE_MS`: while a sidebar slides open, or a window is resized, the room changes every frame, and laying every
+		 * table out again on each of them made the slide stutter.
 		 */
 		private checkRoom() {
 			this.view.requestMeasure({
@@ -477,23 +493,43 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 						const moved = this.width >= 0 && Math.abs(width - this.width) >= 1;
 						const drawn = this.drawnRoomIn(view);
 						const was = this.drawnRoom;
-						const ask = this.models.length > 0 && (was === undefined || !drawn || !was || drawn.id !== was.id || Math.abs(drawn.room - was.room) >= 0.5);
-						return { width, drawn, refit: moved || (ask && boxChanged(view)) };
+						const first = was === undefined;
+						let off = false;
+						if (drawn) {
+							const changed = first || !was || drawn.id !== was.id || Math.abs(drawn.room - was.room) >= 0.5;
+							off = changed && drawn.fit !== null && Math.abs(drawn.room - drawn.fit) >= 1;
+						} else if (first && this.models.length > 0) off = boxChanged(view);
+						return { width, drawn, first, refit: moved || off };
 					}),
-				write: ({ width, drawn, refit }, view) => {
+				write: ({ width, drawn, first, refit }, view) => {
 					this.drawnRoom = drawn;
-					if (refit) this.resize(view);
+					this.unsure = !drawn && this.models.length > 0;
 					this.width = width;
+					if (!refit) return;
+					if (first) this.resize(view);
+					else this.refitLater();
 				},
 			});
 		}
 
-		/** The first table drawn in the editor and the room its box gives it now. */
-		private drawnRoomIn(view: EditorView): { id: number; room: number } | null {
+		/** Lays the tables out again once the room has held still for `SETTLE_MS`: a change before then starts the wait again. */
+		private refitLater() {
+			window.clearTimeout(this.settle);
+			this.settle = window.setTimeout(() => {
+				this.settle = 0;
+				if (!this.view.dom.isConnected) return;
+				this.view.requestMeasure({ key: this.settleKey, read: () => null, write: (_, view) => this.resize(view) });
+			}, SETTLE_MS);
+		}
+
+		private readonly settleKey = {};
+
+		/** The first table drawn in the editor, the room its box gives it now, and the room its columns were fitted to. */
+		private drawnRoomIn(view: EditorView): Drawn | null {
 			for (const model of this.models) {
 				if (model.view !== view) continue;
 				const room = model.boxRoom();
-				if (room !== null) return { id: model.id, room };
+				if (room !== null) return { id: model.id, room, fit: model.fitRoom() };
 			}
 			return null;
 		}
@@ -532,6 +568,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			this.view.scrollDOM.removeEventListener('wheel', this.onWheelBeside);
 			this.boxes.disconnect();
 			this.classes.disconnect();
+			window.clearTimeout(this.settle);
 			removeAnnouncer(this.view);
 			editors.delete(this);
 			retire(this.models);

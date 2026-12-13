@@ -2585,13 +2585,18 @@ export class Model implements Span, DrawnTable, DragTable {
 	/** The box the table shows in: its one block, or the box around its blocks. Null while none is in the page. */
 	/**
 	 * The room the table's box gives it now, as the hidden table in `metrics.ts` measures it, or null while no block is
-	 * in the page: for the editor's room check, which asks the hidden table only once a drawn box changed (BMT-205).
+	 * in the page: for the editor's room check, which compares it with the room the columns were fitted to (BMT-205).
 	 */
 	boxRoom(): number | null {
 		const box = this.boxNow();
 		if (!box) return null;
 		const style = getComputedStyle(box);
 		return box.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+	}
+
+	/** The room the table's columns were fitted to, or null before they were. */
+	fitRoom(): number | null {
+		return this.metrics?.available ?? null;
 	}
 
 	private boxNow(): HTMLElement | null {

@@ -115,7 +115,7 @@ The plugin's table carries Obsidian's own classes for a table, so a theme's look
 
 A theme that centers tables, such as Baseline with **Table width** on **Auto (Center)**, still centers a table that fits. A wider one starts at the left edge, so you can scroll to every column.
 
-A theme's wider table widths, such as Baseline's **100% pane width** or Minimal's **Maximize table width**, and a width a note sets in its `cssclasses` property, are followed as you resize the pane or open the note: the columns fit the new width, and a table that still doesn't fit gets its scrollbar.
+A theme's wider table widths, such as Baseline's **100% pane width** or Minimal's **Maximize table width**, and a width a note sets in its `cssclasses` property, are followed as you resize the pane or open the note: the columns fit the new width, and a table that still doesn't fit gets its scrollbar. Whenever a table's columns fit a new width, the row at the top of the pane stays there, even in a long table whose rows grow or shrink as their text wraps anew.
 
 ## How the plugin changes Obsidian
 

@@ -1581,7 +1581,7 @@
 				// window.__checkEarlierOnly runs only the sections before the cells'.
 				if (window.__checkEarlierOnly) break ownSections;
 
-				if (!window.__checkFrozenCellsOnly && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly && !window.__checkLinksOnly && !window.__checkDefaultFreezeOnly && !window.__checkOneHeaderOnly) {
+				if (!window.__checkFrozenCellsOnly && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly && !window.__checkLinksOnly && !window.__checkDefaultFreezeOnly && !window.__checkOneHeaderOnly && !window.__checkLayoutsOnly) {
 					// --- Editing a cell of the plugin's table (STA-81): a press or Enter opens it in Obsidian's own editor,
 					// borrowed, and every change goes to the note as Obsidian's own cell writes it. Real keys and presses, through
 					// the window's debugger, since the cell's editor is Obsidian's. Run alone with window.__checkCellsOnly = true.
@@ -11519,6 +11519,209 @@
 						check('Header 29: with its own table width in its properties (cssclasses: table-100), opened in a tab that last showed Table 50 by 8, Frozen table 2000 by 12 is fitted to its box and its header lines up, under Baseline and Minimal, and under Minimal the table fills the pane', found.own.length === LOOKS.length && found.own.every((o) => o.classed && linedAt(o) && (o.theme !== 'Minimal' || o.fit.slides || Math.abs(o.fit.table - o.fit.room) <= 1)), found.own);
 						check('Header 30: Plants, a short frozen table, under each of those widths with the pane made wider, then narrower: fitted to its box, the shadow under its pinned rows spans the table, and a table wider than its box slides, with its bar, as far as its last column, shown whole', all(found.short, (o) => o.pinned > 0 && fitted(o.fit) && o.fit.shade !== null && (!o.fit.slides || (o.end !== null && o.end >= -1 && o.end <= 24))), found.short);
 					}
+				}
+				// --- A table whose cells wrap, laid out again for a new width in one step (BMT-213): every row's height changes at
+				// once, and the row at the pane's top stays there, as far into it as it was, with the rows in the pane drawn. In
+				// BMT-205 Wrapping table, 400 rows whose cells wrap, so a block of 100 rows is many panes tall, and a short copy of
+				// its first 80 rows. Each width is changed as a user changes it: a theme's class with Obsidian's css-change, a
+				// pane split and closed, readable line length, the left sidebar. Alone with window.__checkCellsOnly and
+				// __checkLayoutsOnly both true.
+				if (!window.__checkCellsOnly || window.__checkLayoutsOnly) {
+					preview.use(true);
+					await sleep(400);
+					const note = 'BMT-205 Wrapping table';
+					const shortNote = 'Layouts check short table';
+					const WIDTHS = ['table-100', 'table-wide', 'table-max'];
+					const themeWas = app.customCss.theme;
+					const widthsWere = WIDTHS.filter((cls) => document.body.classList.contains(cls));
+					const readableWas = app.vault.getConfig('readableLineLength');
+					const side = app.workspace.leftSplit;
+					const collapsedWas = side.collapsed;
+					const file = app.vault.getAbstractFileByPath(`${note}.md`);
+					const textWas = file ? await app.vault.read(file) : null;
+					const found = { theme: [], split: [], readable: [], open: null, short: [], sidebar: [], sidebarFit: [] };
+					let extra = null;
+					const settled = async (ms = 900) => {
+						await sleep(ms);
+						await frames(6);
+					};
+					const round = (n) => Math.round(n * 100) / 100;
+					// The same row at the pane's top, as far into it, as a share of its height, within 2 px, and rows drawn.
+					const held = (was, now) => was.row !== null && now.row === was.row && Math.abs(now.into - (was.into / was.height) * now.height) <= 2 && now.drawn > 0 && !now.gap && now.crashed === 0;
+					try {
+						if (!file) throw new Error(`no note ${note}`);
+						if (!side.collapsed) side.collapse();
+						let view = await open(note);
+						await settled(1500);
+						const modelOf = () => models(view)[0];
+						// The row at the pane's top, from the rows drawn in the page, how far into it, and how many rows are drawn in
+						// the pane, and whether the pane's top is in the space CodeMirror leaves for lines it hasn't drawn.
+						const atTop = () => {
+							const model = modelOf();
+							const sc = view.scrollDOM;
+							const pane = sc.getBoundingClientRect().top;
+							let top = null;
+							let drawn = 0;
+							for (const [row, tr] of model?.rendered ?? []) {
+								if (!tr.isConnected) continue;
+								const r = tr.getBoundingClientRect();
+								if (r.top <= pane && r.bottom > pane) top = { row, into: round(pane - r.top), height: round(r.height) };
+								if (r.height > 0 && r.bottom > pane && r.top < pane + sc.clientHeight) drawn++;
+							}
+							const gap = Array.from(view.contentDOM.querySelectorAll('.cm-gap')).some((g) => {
+								const r = g.getBoundingClientRect();
+								return r.height > 0 && r.top <= pane + 4 && r.bottom > pane + 4;
+							});
+							return { ...(top ?? { row: null }), drawn, gap, width: round(view.contentDOM.clientWidth), crashed: crashed(view) };
+						};
+						// Scrolled to a share of the note. A jump this far can leave CodeMirror's viewport undrawn, when one block fills
+						// it (a CodeMirror bug apart from this one): an empty transaction draws it.
+						const place = async (share) => {
+							const sc = view.scrollDOM;
+							sc.scrollTop = share * (sc.scrollHeight - sc.clientHeight);
+							await settled(600);
+							view.dispatch({});
+							await settled(400);
+							return atTop();
+						};
+						// A change to the width and back, from a place in the note: the row at the top each time.
+						// Each change has to lay the table out again: its shape's number moves on.
+						const both = async (share, to, back, label) => {
+							const was = await place(share);
+							const shape = modelOf()?.shapeId;
+							await to();
+							await settled();
+							const changed = atTop();
+							const shapeChanged = modelOf()?.shapeId;
+							await back();
+							await settled();
+							const after = atTop();
+							const laidOut = shapeChanged !== shape && modelOf()?.shapeId !== shapeChanged;
+							return { label, share, was, changed, after, laidOut, ok: laidOut && held(was, changed) && held(was, after) };
+						};
+						const widthIs = async (cls) => {
+							document.body.classList.remove(...WIDTHS);
+							if (cls) document.body.classList.add(cls);
+							app.workspace.trigger('css-change');
+						};
+						const themeIs = async (theme) => {
+							if (app.customCss.theme !== theme) app.customCss.setTheme(theme);
+							await widthIs(null);
+							await settled(1500);
+						};
+						const split = async () => {
+							extra = app.workspace.getLeaf('split', 'vertical');
+						};
+						const unsplit = async () => {
+							extra?.detach();
+							extra = null;
+						};
+						const readable = (on) => async () => {
+							app.vault.setConfig('readableLineLength', on);
+						};
+						progress('layouts: a theme\'s table width');
+						for (const theme of ['Baseline', 'Minimal']) {
+							await themeIs(theme);
+							for (const share of [0.45, 0.2, 0.8]) found.theme.push({ theme, ...(await both(share, () => widthIs('table-100'), () => widthIs(null), 'table-100')) });
+						}
+						await themeIs(themeWas || 'Baseline');
+						progress('layouts: a pane split, readable line length');
+						for (const share of [0.45, 0.7]) found.split.push(await both(share, split, unsplit, 'split'));
+						for (const share of [0.45, 0.3]) found.readable.push(await both(share, readable(!readableWas), readable(readableWas), 'readable line length'));
+						// A cell open near the pane's top stays open, and in view, through a split and back.
+						{
+							const was = await place(0.45);
+							const model = modelOf();
+							const row = was.row ?? 0;
+							model.openCell({ row: Math.min(model.count - 1, row + 1), column: 2 });
+							await settled(600);
+							const openNow = () => {
+								const cell = preview.openCell(view);
+								const r = cell?.view?.dom?.getBoundingClientRect();
+								const sc = view.scrollDOM.getBoundingClientRect();
+								return { open: !!cell, row: cell?.cell?.row, inView: !!r && r.bottom > sc.top && r.top < sc.bottom };
+							};
+							// Opening the cell scrolls it into view as it always has: the row held is the one at the top once it's open.
+							const opened = { ...openNow(), top: atTop() };
+							await split();
+							await settled();
+							const splitNow = { ...openNow(), top: atTop() };
+							await unsplit();
+							await settled();
+							const back = { ...openNow(), top: atTop() };
+							found.open = { was, opened, splitNow, back };
+							await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+							await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+							await settled(400);
+						}
+						progress('layouts: the left sidebar');
+						// The left sidebar opened and closed, with readable line length off: the text's width changes with the pane.
+						app.vault.setConfig('readableLineLength', false);
+						await settled();
+						for (const share of [0.45, 0.6]) found.sidebar.push(await both(share, async () => side.expand(), async () => side.collapse(), 'sidebar, readable line length off'));
+						app.vault.setConfig('readableLineLength', readableWas);
+						await settled();
+						// Under Baseline's 100% pane width with readable line length on, the box follows the pane and the text doesn't:
+						// the columns are fitted again once the room holds still (BMT-205), three times over.
+						if (app.customCss.theme === 'Baseline' && readableWas) {
+							await widthIs('table-100');
+							await settled(1500);
+							const was = await place(0.45);
+							const rounds = [];
+							for (let i = 0; i < 3; i++) {
+								side.expand();
+								await settled(1200);
+								const opened = atTop();
+								side.collapse();
+								await settled(1200);
+								rounds.push({ opened, closed: atTop() });
+							}
+							found.sidebarFit.push({ was, rounds, ok: rounds.every((r) => held(was, r.opened) && held(was, r.closed)) });
+							await widthIs(null);
+							await settled();
+						}
+						progress('layouts: a short table');
+						// A table of 80 rows whose cells wrap, one block: the same.
+						{
+							const lines = textWas.split('\n');
+							const head = lines.findIndex((line) => line.startsWith('|'));
+							const text = `# Short wrapping table\n\nAn invented copy of a wrapping table's first 80 rows, made and deleted by the check script.\n\n${lines.slice(head, head + 82).join('\n')}\n\nText after the table.\n\n${'A line after the table, so the table can be scrolled to the top of the pane.\n\n'.repeat(40)}`;
+							const old = app.vault.getAbstractFileByPath(`${shortNote}.md`);
+							if (old) await app.vault.modify(old, text);
+							else await app.vault.create(`${shortNote}.md`, text);
+							view = await open(shortNote);
+							await settled(1500);
+							for (const share of [0.15, 0.3]) {
+								found.short.push(await both(share, () => widthIs('table-100'), () => widthIs(null), 'table-100'));
+								found.short.push(await both(share, split, unsplit, 'split'));
+							}
+						}
+					} catch (error) {
+						check('Layouts: the section ran to its end', false, String(error && error.stack || error).slice(0, 600));
+					} finally {
+						extra?.detach();
+						extra = null;
+						document.body.classList.remove(...WIDTHS);
+						document.body.classList.add(...widthsWere);
+						if (app.customCss.theme !== themeWas) app.customCss.setTheme(themeWas);
+						app.workspace.trigger('css-change');
+						if (app.vault.getConfig('readableLineLength') !== readableWas) app.vault.setConfig('readableLineLength', readableWas);
+						if (collapsedWas) side.collapse();
+						else side.expand();
+						if (file && textWas !== null && (await app.vault.read(file)) !== textWas) await app.vault.modify(file, textWas);
+						await open(note).catch(() => {});
+						const temp = app.vault.getAbstractFileByPath(`${shortNote}.md`);
+						if (temp) await app.vault.delete(temp, true);
+						await settled(600);
+					}
+					const all = (list) => list.length > 0 && list.every((o) => o.ok);
+					check('Layout 1: in BMT-205 Wrapping table, scrolled to 20%, 45% and 80%, a theme\'s table width set and taken off (100% pane width, with css-change) keeps the row at the pane\'s top there, as far into it within 2 px, with rows drawn in the pane, under Baseline and Minimal', all(found.theme), found.theme);
+					check('Layout 2: the same with a pane split beside it and closed again', all(found.split), found.split);
+					check('Layout 3: the same with readable line length turned off and on, or on and off', all(found.readable), found.readable);
+					check('Layout 4: a cell open near the pane\'s top stays open and in view through a split and back, and the row at the top holds', !!found.open && found.open.opened.open && found.open.splitNow.open && found.open.splitNow.inView && found.open.back.open && found.open.back.inView && held(found.open.opened.top, found.open.splitNow.top) && held(found.open.opened.top, found.open.back.top), found.open);
+					check('Layout 5: a table of 80 rows whose cells wrap keeps the row at the pane\'s top through a theme\'s table width and a split', all(found.short), found.short);
+					check('Layout 6: with readable line length off, the left sidebar opened and closed keeps the row at the pane\'s top', all(found.sidebar), found.sidebar);
+					check('Layout 7: under Baseline\'s 100% pane width with readable line length on, the left sidebar opened and closed three times keeps the row at the pane\'s top, with rows drawn in the pane each time (BMT-205\'s blank)', found.sidebarFit.length === 1 && all(found.sidebarFit), found.sidebarFit.length ? found.sidebarFit : 'not run: needs Baseline with readable line length on');
 				}
 				// --- Freeze tables by default (BMT-140): the settings tab's Freeze tables, read and set through the tab's own
 				// definitions and controls, since Obsidian 1.15 opens Settings in a popout window. A table with no mark of its own

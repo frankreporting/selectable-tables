@@ -648,8 +648,13 @@ export class Model implements Span, DrawnTable, DragTable {
 
 	/**
 	 * CodeMirror is scrolling `at` into view: the held row's own scroll, which puts it back at the pane's top, as far into
-	 * it as it was, from where it's drawn now. It runs when CodeMirror has drawn and measured everything else, so nothing
-	 * after it moves the note again. Any other scroll wins, and the row is no longer held.
+	 * it as it was, from where it's drawn now. It runs when CodeMirror has drawn and measured everything else. Any other
+	 * scroll wins, and the row is no longer held.
+	 *
+	 * CodeMirror can still move the note in the same pass: a widget of Obsidian's that asks it for a place while it draws
+	 * (`coordsAtPos`) measures again inside the pass, and that measure moved the note by a correction worked out before
+	 * the new layout, about 12,000 px, the first time a long table was laid out again after it opened. So the row is put
+	 * back once more when all that has run, before the frame is painted.
 	 */
 	placeHeld(at: number): boolean {
 		const view = this.view;
@@ -657,18 +662,35 @@ export class Model implements Span, DrawnTable, DragTable {
 		const place = view ? this.heldPlace(view.state.doc) : null;
 		this.hold = null;
 		if (!view || !hold || place === null || at !== place) return false;
+		if (!this.scrollToHeld(view, hold, at)) return false;
+		queueMicrotask(() => {
+			if (this.view === view && !this.stale && view.dom.isConnected) this.scrollToHeld(view, hold, at);
+		});
+		return true;
+	}
+
+	/** Scrolls the note so the held row is at the pane's top, as far into it as it was: false if it can't be placed. */
+	private scrollToHeld(view: EditorView, hold: { row: number; share: number }, at: number): boolean {
+		if (hold.row >= this.count) return false;
 		const tr = this.rendered.get(hold.row);
 		let rect: { top: number; bottom: number } | null = tr?.isConnected ? tr.getBoundingClientRect() : null;
-		if (!rect) {
-			const index = blockOf(this.count, hold.row);
-			const start = index === 0 ? this.from : (blockSpans(view.state.doc, this)[index]?.from ?? this.from);
-			rect = this.coordsAt(index, at - start);
-		}
-		if (!rect) return false;
+		const index = blockOf(this.count, hold.row);
+		const span = blockSpans(view.state.doc, this)[index];
+		if (!rect) rect = this.coordsAt(index, at - (span?.from ?? this.from));
 		const scroller = view.scrollDOM;
+		this.scrollRest = 0;
+		if (!rect) {
+			// Its block isn't in the page: placed by CodeMirror's heights and the table's, as a row not drawn yet is. The rows
+			// around it are drawn on the measure after, and keep it still as they take their real heights.
+			if (!span) return false;
+			const docTop = view.documentTop - scroller.getBoundingClientRect().top - scroller.clientTop + scroller.scrollTop;
+			const top = docTop + view.lineBlockAt(span.from).top + (index === 0 ? (this.metrics?.padTop ?? 0) : 0) + topInBlock(this.heights, hold.row, this.headHeight);
+			const want = top + hold.share * this.heights.get(hold.row);
+			if (Math.abs(want - scroller.scrollTop) > 0.5) scroller.scrollTop = want;
+			return true;
+		}
 		const pane = scroller.getBoundingClientRect().top;
 		const delta = rect.top + hold.share * (rect.bottom - rect.top) - pane;
-		this.scrollRest = 0;
 		if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
 		return true;
 	}

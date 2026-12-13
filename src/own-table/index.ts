@@ -353,6 +353,8 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		private settle = 0;
 		/** The tables' room may have changed while none was drawn: checked again when the note's drawn part moves. */
 		private unsure = false;
+		/** Each table's box width when it was last checked while drawn: a width already seen never lays it out again. */
+		private readonly seen = new Map<number, number>();
 		private redecorating = false;
 		private readonly swipes = new Swipes();
 
@@ -496,13 +498,17 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 						const first = was === undefined;
 						let off = false;
 						if (drawn) {
-							const changed = first || !was || drawn.id !== was.id || Math.abs(drawn.room - was.room) >= 0.5;
+							// A theme can leave a box a pixel or two off the room the hidden table reads: laid out again for a width
+							// already seen, it would be laid out again after every redraw.
+							const seen = this.seen.get(drawn.id);
+							const changed = seen === undefined || Math.abs(drawn.room - seen) >= 0.5;
 							off = changed && drawn.fit !== null && Math.abs(drawn.room - drawn.fit) >= 1;
 						} else if (first && this.models.length > 0) off = boxChanged(view);
 						return { width, drawn, first, refit: moved || off };
 					}),
 				write: ({ width, drawn, first, refit }, view) => {
 					this.drawnRoom = drawn;
+					if (drawn) this.seen.set(drawn.id, drawn.room);
 					this.unsure = !drawn && this.models.length > 0;
 					this.width = width;
 					if (!refit) return;

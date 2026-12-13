@@ -11626,8 +11626,12 @@
 						}
 						await themeIs(themeWas || 'Baseline');
 						progress('layouts: a pane split, readable line length');
-						for (const share of [0.45, 0.7]) found.split.push(await both(share, split, unsplit, 'split'));
 						for (const share of [0.45, 0.3]) found.readable.push(await both(share, readable(!readableWas), readable(readableWas), 'readable line length'));
+						// With readable line length on, the note's text is narrower than this table's narrowest fit, so a split changes
+						// no row's height: the splits run with it off, the text as wide as the pane.
+						app.vault.setConfig('readableLineLength', false);
+						await settled();
+						for (const share of [0.45, 0.7]) found.split.push(await both(share, split, unsplit, 'split'));
 						// A cell open near the pane's top stays open, and in view, through a split and back.
 						{
 							const was = await place(0.45);
@@ -11654,6 +11658,8 @@
 							await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 							await settled(400);
 						}
+						app.vault.setConfig('readableLineLength', readableWas);
+						await settled();
 						progress('layouts: the left sidebar');
 						// The left sidebar opened and closed, with readable line length off: the text's width changes with the pane.
 						app.vault.setConfig('readableLineLength', false);
@@ -11691,10 +11697,12 @@
 							else await app.vault.create(`${shortNote}.md`, text);
 							view = await open(shortNote);
 							await settled(1500);
-							for (const share of [0.15, 0.3]) {
-								found.short.push(await both(share, () => widthIs('table-100'), () => widthIs(null), 'table-100'));
-								found.short.push(await both(share, split, unsplit, 'split'));
-							}
+							for (const share of [0.15, 0.3]) found.short.push(await both(share, () => widthIs('table-100'), () => widthIs(null), 'table-100'));
+							app.vault.setConfig('readableLineLength', false);
+							await settled();
+							for (const share of [0.15, 0.3]) found.short.push(await both(share, split, unsplit, 'split'));
+							app.vault.setConfig('readableLineLength', readableWas);
+							await settled();
 						}
 					} catch (error) {
 						check('Layouts: the section ran to its end', false, String(error && error.stack || error).slice(0, 600));
@@ -11716,7 +11724,7 @@
 					}
 					const all = (list) => list.length > 0 && list.every((o) => o.ok);
 					check('Layout 1: in BMT-205 Wrapping table, scrolled to 20%, 45% and 80%, a theme\'s table width set and taken off (100% pane width, with css-change) keeps the row at the pane\'s top there, as far into it within 2 px, with rows drawn in the pane, under Baseline and Minimal', all(found.theme), found.theme);
-					check('Layout 2: the same with a pane split beside it and closed again', all(found.split), found.split);
+					check('Layout 2: the same with a pane split beside it and closed again, with readable line length off', all(found.split), found.split);
 					check('Layout 3: the same with readable line length turned off and on, or on and off', all(found.readable), found.readable);
 					check('Layout 4: a cell open near the pane\'s top stays open and in view through a split and back, and the row at the top holds', !!found.open && found.open.opened.open && found.open.splitNow.open && found.open.splitNow.inView && found.open.back.open && found.open.back.inView && held(found.open.opened.top, found.open.splitNow.top) && held(found.open.opened.top, found.open.back.top), found.open);
 					check('Layout 5: a table of 80 rows whose cells wrap keeps the row at the pane\'s top through a theme\'s table width and a split', all(found.short), found.short);

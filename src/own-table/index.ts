@@ -524,8 +524,14 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			});
 		}
 
-		/** Lays the tables out again once the room has held still for `SETTLE_MS`: a change before then starts the wait again. */
+		/**
+		 * Lays the tables out again once the room has held still for `SETTLE_MS`: a change before then starts the wait again.
+		 * The row at the pane's top is noted now, at the first change: until then a theme can stretch the table to its new
+		 * box, and rows that wrap change height under the pane, so by the time the room holds still another row is there
+		 * (BMT-213).
+		 */
 		private refitLater() {
+			for (const model of this.models) if (model.view === this.view) model.holdLater();
 			window.clearTimeout(this.settle);
 			this.settle = window.setTimeout(() => {
 				this.settle = 0;

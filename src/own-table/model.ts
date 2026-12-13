@@ -374,6 +374,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	private atTop: { row: number; share: number } | null = null;
 	/** The row at the pane's top when the table was laid out again, held there until CodeMirror scrolls it back (BMT-213). */
 	private hold: { row: number; share: number } | null = null;
+	/** The row at the pane's top when the room first changed, for a new layout that waits for the room to hold still. */
+	private later: { row: number; share: number } | null | undefined = undefined;
 	private metrics: Metrics | null = null;
 	/** The shape is to be worked out again from the whole text. */
 	private stale = true;
@@ -629,6 +631,14 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (!hold || this.stale || hold.row >= this.count) return null;
 		const { header } = linesOf(doc, this);
 		return doc.line(header + 2 + hold.row).from;
+	}
+
+	/**
+	 * The room changed, and the table will be laid out again once it holds still: the row at the pane's top now is the
+	 * one held then. A later change before that keeps the first.
+	 */
+	holdLater(): void {
+		if (this.later === undefined) this.later = this.atTop && this.shown ? { ...this.atTop } : null;
 	}
 
 	/** The row held through a new layout is let go: another table's row is held, or the note isn't in the page. */
@@ -1651,7 +1661,9 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * to be scrolled back there once the table is decorated anew (`heldPlace`, `placeHeld`).
 	 */
 	resize(look = false): void {
-		this.hold = this.atTop && this.shown && this.atTop.row < this.count ? { ...this.atTop } : null;
+		const top = this.later === undefined ? this.atTop : this.later;
+		this.later = undefined;
+		this.hold = top && this.shown && top.row < this.count ? { ...top } : null;
 		this.pins.forget(look);
 		if (look) this.rowRead = null;
 		this.stale = true;

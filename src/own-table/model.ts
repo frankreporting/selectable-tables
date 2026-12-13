@@ -348,6 +348,13 @@ export class Model implements Span, DrawnTable, DragTable {
 	private headMeasured = false;
 	/** The part of the last move of the note, a fraction of a pixel, that its scroll couldn't take. */
 	private scrollRest = 0;
+	/**
+	 * The body row at the pane's top when rows were last drawn, and how far into it, as a share of its height: null when
+	 * the pane's top wasn't on the table's rows, or CodeMirror kept the note's bottom still.
+	 */
+	private atTop: { row: number; share: number } | null = null;
+	/** The row at the pane's top when the table was laid out again, held there until CodeMirror scrolls it back (BMT-213). */
+	private hold: { row: number; share: number } | null = null;
 	private metrics: Metrics | null = null;
 	/** The shape is to be worked out again from the whole text. */
 	private stale = true;
@@ -593,6 +600,49 @@ export class Model implements Span, DrawnTable, DragTable {
 	}
 
 	private readonly afterScrollKey = {};
+
+	/**
+	 * Where the row held through a new layout starts in the note's text, for the scroll that brings it back to the pane's
+	 * top, or null with none held.
+	 */
+	heldPlace(doc: Text): number | null {
+		const hold = this.hold;
+		if (!hold || this.stale || hold.row >= this.count) return null;
+		const { header } = linesOf(doc, this);
+		return doc.line(header + 2 + hold.row).from;
+	}
+
+	/** The row held through a new layout is let go: another table's row is held, or the note isn't in the page. */
+	dropHold(): void {
+		this.hold = null;
+	}
+
+	/**
+	 * CodeMirror is scrolling `at` into view: the held row's own scroll, which puts it back at the pane's top, as far into
+	 * it as it was, from where it's drawn now. It runs when CodeMirror has drawn and measured everything else, so nothing
+	 * after it moves the note again. Any other scroll wins, and the row is no longer held.
+	 */
+	placeHeld(at: number): boolean {
+		const view = this.view;
+		const hold = this.hold;
+		const place = view ? this.heldPlace(view.state.doc) : null;
+		this.hold = null;
+		if (!view || !hold || place === null || at !== place) return false;
+		const tr = this.rendered.get(hold.row);
+		let rect: { top: number; bottom: number } | null = tr?.isConnected ? tr.getBoundingClientRect() : null;
+		if (!rect) {
+			const index = blockOf(this.count, hold.row);
+			const start = index === 0 ? this.from : (blockSpans(view.state.doc, this)[index]?.from ?? this.from);
+			rect = this.coordsAt(index, at - start);
+		}
+		if (!rect) return false;
+		const scroller = view.scrollDOM;
+		const pane = scroller.getBoundingClientRect().top;
+		const delta = rect.top + hold.share * (rect.bottom - rect.top) - pane;
+		this.scrollRest = 0;
+		if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+		return true;
+	}
 
 	/** Opens a cell for editing, with the caret at the end of its text: Enter on the selected cell. */
 	openCell(cell: Cell): void {
@@ -1576,8 +1626,13 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.dirty.clear();
 	}
 
-	/** The sizes changed, the theme's (`look`) or the pane's: the shape is worked out again. */
+	/**
+	 * The sizes changed, the theme's (`look`) or the pane's: the shape is worked out again. Every row's height changes at
+	 * once, and CodeMirror keeps only the top of the block at the pane's top still, so the row at the pane's top is held,
+	 * to be scrolled back there once the table is decorated anew (`heldPlace`, `placeHeld`).
+	 */
 	resize(look = false): void {
+		this.hold = this.atTop && this.shown && this.atTop.row < this.count ? { ...this.atTop } : null;
 		this.pins.forget(look);
 		if (look) this.rowRead = null;
 		this.stale = true;
@@ -2292,6 +2347,13 @@ export class Model implements Span, DrawnTable, DragTable {
 			}
 		}
 		if (!block) return null;
+		// A row held through a new layout: the pane is where it will be once CodeMirror scrolls the row back to its top, so
+		// the rows around it are drawn and measured first, and the rows around where the pane is now aren't (BMT-213).
+		const hold = this.hold;
+		if (hold && hold.row < this.count) {
+			const top = this.heights.top(hold.row) + hold.share * this.heights.get(hold.row);
+			return { top, bottom: top + scroller.clientHeight, anchorBlock: blockOf(this.count, hold.row) };
+		}
 		// Where body row 0 starts on the page: a block's body starts at its first row. The first block's starts below the
 		// header, which an open cell may have grown or shrunk since its height was taken. It's counted at that height, as
 		// the rows are at theirs, so the row at the pane's top is the one there before the change, and `fixHeights` moves
@@ -2323,6 +2385,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.placeBox(null);
 		const whole = this.count <= WHOLE;
 		const coming = this.keptRow();
+		const atTop = visible.anchorBlock >= 0 && visible.top >= 0 && visible.top < this.heights.total() ? this.heights.rowAt(visible.top) : -1;
+		this.atTop = atTop < 0 ? null : { row: atTop, share: Math.min(1, (visible.top - this.heights.top(atTop)) / Math.max(1, this.heights.get(atTop))) };
 		const { reach, margin } = reaches(this.way.at(this.heights, visible.top));
 		if (!force && !this.dirty.size && (coming < 0 || this.rendered.has(coming)) && (whole ? this.drawn.first === 0 && this.drawn.end === this.count : covers(this.heights, this.drawn, visible, margin))) return;
 		let { first, end } = whole ? { first: 0, end: this.count } : wanted(this.heights, visible, reach);

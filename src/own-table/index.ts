@@ -303,11 +303,17 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 
 	/**
 	 * CodeMirror is about to scroll a range into view, as Undo and Redo do to the whole table: a selected cell waiting for
-	 * that is shown on the measure after it, when the scroll has run. The scroll itself goes ahead.
+	 * that is shown on the measure after it, when the scroll has run. The scroll itself goes ahead, unless it's the one
+	 * that puts a row held through a new layout back at the pane's top, which the table makes itself (BMT-213).
 	 */
-	const afterScrolls = EditorView.scrollHandler.of((view) => {
-		for (const model of view.state.field(tables, false)?.models ?? []) if (model.view === view) model.afterScroll();
-		return false;
+	const afterScrolls = EditorView.scrollHandler.of((view, range) => {
+		let placed = false;
+		for (const model of view.state.field(tables, false)?.models ?? []) {
+			if (model.view !== view) continue;
+			model.afterScroll();
+			if (model.placeHeld(range.head)) placed = true;
+		}
+		return placed;
 	});
 
 	const tableEvents = EditorView.domEventHandlers({
@@ -474,14 +480,29 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		/**
 		 * Tables shaped since they were decorated, before they had sizes or after the pane or the theme changed, are
 		 * decorated again, after this update: CodeMirror keeps a block's height until it's drawn, and takes a block's
-		 * estimated height only from a new decoration.
+		 * estimated height only from a new decoration. A table laid out again for a new width holds the row at the pane's
+		 * top: the same transaction scrolls it into view, so CodeMirror draws the part of the note around it, not the part
+		 * the old scroll offset falls in among the new heights, and the table makes that scroll itself (`placeHeld`).
 		 */
 		private redecorate() {
 			if (this.redecorating || !this.models.some((model) => model.shapeId !== model.decoratedShape)) return;
 			this.redecorating = true;
 			queueMicrotask(() => {
 				this.redecorating = false;
-				if (this.view.dom.isConnected) this.view.dispatch({ effects: reshaped.of(null) });
+				const doc = this.view.state.doc;
+				let held: number | null = null;
+				for (const model of this.models) {
+					if (model.view !== this.view) continue;
+					const at = model.heldPlace(doc);
+					if (at === null) continue;
+					if (held === null) held = at;
+					else model.dropHold();
+				}
+				if (!this.view.dom.isConnected) {
+					for (const model of this.models) model.dropHold();
+					return;
+				}
+				this.view.dispatch({ effects: held === null ? reshaped.of(null) : [reshaped.of(null), EditorView.scrollIntoView(held, { y: 'start' })] });
 			});
 		}
 

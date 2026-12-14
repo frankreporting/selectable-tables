@@ -401,7 +401,11 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 
 		private readonly onScroll = () => {
 			for (const model of this.models) {
-				if (model.view !== this.view || !model.shown) continue;
+				if (model.view !== this.view) continue;
+				if (!model.shown) {
+					model.leftPage();
+					continue;
+				}
 				model.schedule();
 				if (model.slides) model.placeBar();
 			}
@@ -531,10 +535,16 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		 * Lays the tables out again once the room has held still for `SETTLE_MS`: a change before then starts the wait again.
 		 * The row at the pane's top is noted now, at the first change: until then a theme can stretch the table to its new
 		 * box, and rows that wrap change height under the pane, so by the time the room holds still another row is there
-		 * (BMT-213).
+		 * (BMT-213). One table holds a row at a time: a layout moves the note, and a table that CodeMirror briefly put in the
+		 * page meanwhile held its own row and took the note there.
 		 */
 		private refitLater() {
-			for (const model of this.models) if (model.view === this.view) model.holdLater();
+			const mine = this.models.filter((model) => model.view === this.view);
+			const holder = mine.find((model) => model.holding);
+			for (const model of mine) {
+				if (holder && model !== holder) model.holdNoneLater();
+				else model.holdLater();
+			}
 			window.clearTimeout(this.settle);
 			this.settle = window.setTimeout(() => {
 				this.settle = 0;

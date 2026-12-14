@@ -375,7 +375,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	private scrollRest = 0;
 	/**
 	 * The body row at the pane's top when rows were last drawn, and how far into it, as a share of its height: null when
-	 * the pane's top wasn't on the table's rows, or CodeMirror kept the note's bottom still.
+	 * the pane's top wasn't on the table's rows, or CodeMirror kept the note's bottom still, and once the table left the
+	 * page (`leftPage`).
 	 */
 	private atTop: { row: number; share: number } | null = null;
 	/**
@@ -662,9 +663,29 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (this.later !== undefined) this.later = 'now';
 	}
 
+	/** The room changed while another table's row is held: this one holds none through the layout to come. */
+	holdNoneLater(): void {
+		if (this.later === undefined) this.later = null;
+	}
+
 	/** The table won't be laid out for the room's change after all, its note being out of the page: nothing is noted. */
 	dropLater(): void {
 		this.later = undefined;
+	}
+
+	/**
+	 * The table's blocks are all out of the page, so the pane's top isn't on its rows. A jump, such as Find's or a link's,
+	 * takes the blocks out with no draw to say so, and the row they last had at the pane's top would stay: a new layout,
+	 * in which CodeMirror briefly puts such a table back in the page, held it and scrolled the note back to it, from
+	 * whichever table was on screen (BMT-213).
+	 */
+	leftPage(): void {
+		this.atTop = null;
+	}
+
+	/** Whether a row of the table is held through a new layout. */
+	get holding(): boolean {
+		return this.held() !== null;
 	}
 
 	/** The row held through a new layout, if it's still held. */

@@ -12284,18 +12284,20 @@
 						const back = { inTasks: pillsIn(under(view, 'Tasks')), pills: pillsWrong(view) };
 						check('Selects 8: the select mark taken out of Tasks\' header draws its cells as plain text, and put back draws the pills again', plain.inTasks === 0 && plain.text === 'Done' && plain.pills.count === 0 && back.inTasks === 5 && back.pills.count === 0, { plain, back });
 
-						// The frozen columns' strip copies the rows' cells as drawn, pills and their colors included.
+						// A pill as the check reads it: its value, and gray when its column's list gives it no color.
+						const pillText = (cell) => Array.from(cell?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.style.getPropertyValue('--selectable-tables-pill-color') ? '' : ' gray'}`).join();
+						// Freeze columns up to here writes its mark beside the select mark, and the pills still draw. Recipes is too
+						// narrow to slide, so no frozen columns' copy is drawn: Selects 10 checks the copy in the long table.
 						let recipesNow = await show(view, 'Recipes');
 						const stripAt = await selectCell(view, recipesNow, 1, 1);
 						app.commands.executeCommandById('selectable-tables:freeze-columns');
 						await sleep(600);
 						await frames(4);
 						recipesNow = under(view, 'Recipes');
-						const copies = (recipesNow?.boxes ?? []).filter((box) => box.isConnected).flatMap((box) => Array.from(box.querySelectorAll('.selectable-tables-strip tbody > tr:not(.selectable-tables-spacer)')));
-						const copyPills = copies.map((tr) => Array.from(tr.cells[1]?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.style.getPropertyValue('--selectable-tables-pill-color') ? '' : ' gray'}`).join());
-						const realPills = Array.from({ length: recipesNow?.count ?? 0 }, (_, row) => Array.from(recipesNow.cellElement({ row: row + 1, column: 1 })?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.style.getPropertyValue('--selectable-tables-pill-color') ? '' : ' gray'}`).join());
-						const stripped = { at: stripAt, freeze: /%%freeze 0 2%%/.test(view.state.doc.lineAt(recipesNow.from).text), copies: copyPills, real: realPills, pills: pillsWrong(view) };
-						check('Selects 9: Freeze columns up to here on Recipes\' Tags column draws each row\'s pills in the frozen columns\' copy too, as in the row, the gray one gray', stripped.at && stripped.freeze && copyPills.length === realPills.length && copyPills.join('|') === realPills.join('|') && copyPills.includes('Dessert gray,Vegetarian') && stripped.pills.count === 0, stripped);
+						const recipesHead = view.state.doc.lineAt(recipesNow.from).text;
+						const realPills = Array.from({ length: recipesNow?.count ?? 0 }, (_, row) => pillText(recipesNow.cellElement({ row: row + 1, column: 1 })));
+						const stripped = { at: stripAt, freeze: /%%freeze 0 2%%/.test(recipesHead), select: /%%multiselect [^%]*%%/.test(recipesHead), real: realPills, pills: pillsWrong(view) };
+						check('Selects 9: Freeze columns up to here on Recipes\' Tags column writes its mark and keeps the select mark, and the pills still draw, matching their text, the gray one gray', stripped.at && stripped.freeze && stripped.select && realPills.includes('Dessert gray,Vegetarian') && stripped.pills.count === 0 && stripped.pills.pills > 0, stripped);
 						await leave(view);
 						await restore(view, textBefore[note]);
 
@@ -12310,7 +12312,28 @@
 						await drawTable(view, () => models(view)[0]);
 						let big = models(view)[0];
 						if (!big) throw new Error(`no table found in ${bigNote}`);
-						const top = { pills: pillsWrong(view), heights: heightsWrong(view) };
+						// The frozen columns' copy of each drawn row, its Status and Tags cells against the real row's: the table
+						// freezes its first three columns, and slides.
+						const stripWrong = (model) => {
+							const copies = (model?.boxes ?? []).filter((box) => box.isConnected).flatMap((box) => Array.from(box.querySelectorAll('.selectable-tables-strip tbody > tr:not(.selectable-tables-spacer)')));
+							const wrong = [];
+							let pills = 0;
+							let compared = 0;
+							for (const tr of copies) {
+								// The copy's real row, as a press on it finds it.
+								const real = model.pins.realRow(tr);
+								if (!real) continue;
+								compared++;
+								for (const column of [1, 2]) {
+									const copy = pillText(tr.cells[column]);
+									const drawn = pillText(real.cells[column]);
+									pills += tr.cells[column]?.querySelectorAll('.selectable-tables-pill').length ?? 0;
+									if (copy !== drawn && wrong.length < 5) wrong.push({ row: real.rowIndex, column, copy, real: drawn });
+								}
+							}
+							return { copies: compared, pills, wrong };
+						};
+						const top = { pills: pillsWrong(view), heights: heightsWrong(view), strip: stripWrong(big) };
 						const bigAt = await selectCell(view, big, 3, 1);
 						await key('ArrowDown', { meta: true });
 						await sleep(800);
@@ -12318,8 +12341,9 @@
 						big = models(view)[0];
 						const pinned = big.pins.source?.rows ?? [];
 						const pinnedPills = (column) => pinned[1]?.cells[column]?.querySelectorAll('.selectable-tables-pill').length ?? 0;
-						const end = { at: where(view), pinnedRows: pinned.length, status: pinnedPills(1), tags: pinnedPills(2), pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5), crashed: crashed(view) };
-						check('Selects 10: in Select table 2000 by 12, the rows at its top and, after Cmd+↓, its pinned rows and the rows at its end show their pills, matching their text, each select cell as many lines tall as estimated', bigAt && end.at === `${big.count},1` && end.pinnedRows === 2 && end.status === 1 && end.tags > 0 && top.pills.count === 0 && top.pills.pills > 0 && end.pills.count === 0 && end.pills.pills > 0 && top.heights.count === 0 && end.heights.count === 0 && end.rows.length === 0 && end.crashed === 0, { bigAt, top, end });
+						const end = { at: where(view), pinnedRows: pinned.length, status: pinnedPills(1), tags: pinnedPills(2), pills: pillsWrong(view), heights: heightsWrong(view), strip: stripWrong(big), rows: rowsRight(view).slice(0, 5), crashed: crashed(view) };
+						const stripRight = (strip) => strip.copies > 0 && strip.pills > 0 && strip.wrong.length === 0;
+						check('Selects 10: in Select table 2000 by 12, the rows at its top and, after Cmd+↓, its pinned rows, the rows at its end and the frozen columns\' copy show their pills, matching their text and the real rows, each select cell as many lines tall as estimated', bigAt && end.at === `${big.count},1` && end.pinnedRows === 2 && end.status === 1 && end.tags > 0 && top.pills.count === 0 && top.pills.pills > 0 && end.pills.count === 0 && end.pills.pills > 0 && stripRight(top.strip) && stripRight(end.strip) && top.heights.count === 0 && end.heights.count === 0 && end.rows.length === 0 && end.crashed === 0, { bigAt, top, end });
 						await leave(view);
 						const bigText = await app.vault.read(app.vault.getAbstractFileByPath(`${bigNote}.md`));
 						check('Selects 11: nothing crashed, and both notes are as they were', crashed(view) === 0 && view.state.doc.toString() === textBefore[bigNote] && bigText === textBefore[bigNote], { crashed: crashed(view) });

@@ -57,5 +57,6 @@ const note = (name, rows, cols, first, mark, columns) => {
 const missing = (name) => !args.includes('--if-missing') || !existsSync(`${vault}/${name}.md`);
 if (missing('Table 2000 by 12')) note('Table 2000 by 12', 2000, 12, 81);
 if (missing('Frozen table 2000 by 12')) note('Frozen table 2000 by 12', 2000, 12, 81, '%%freeze 2 1%% ');
-if (missing('Select table 2000 by 12')) note('Select table 2000 by 12', 2000, 12, 81, '%%freeze 2 1%% ', selects);
+// Its first three columns freeze, so the frozen columns' copy holds pills too.
+if (missing('Select table 2000 by 12')) note('Select table 2000 by 12', 2000, 12, 81, '%%freeze 2 3%% ', selects);
 if (!args.includes('--if-missing')) note('Table 50 by 8', 50, 8, 1);

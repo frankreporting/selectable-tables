@@ -11535,6 +11535,8 @@
 					const themeWas = app.customCss.theme;
 					const widthsWere = WIDTHS.filter((cls) => document.body.classList.contains(cls));
 					const readableWas = app.vault.getConfig('readableLineLength');
+					// Whether the vault's app.json names readable line length, so a run that set it and put it back leaves the file as it was.
+					const readableSaved = Object.prototype.hasOwnProperty.call(app.vault.config ?? {}, 'readableLineLength');
 					const side = app.workspace.leftSplit;
 					const collapsedWas = side.collapsed;
 					const file = app.vault.getAbstractFileByPath(`${note}.md`);
@@ -11771,6 +11773,10 @@
 						if (app.customCss.theme !== themeWas) app.customCss.setTheme(themeWas);
 						app.workspace.trigger('css-change');
 						if (app.vault.getConfig('readableLineLength') !== readableWas) app.vault.setConfig('readableLineLength', readableWas);
+						if (!readableSaved && app.vault.config && 'readableLineLength' in app.vault.config) {
+							delete app.vault.config.readableLineLength;
+							await app.vault.saveConfig();
+						}
 						if (collapsedWas) side.collapse();
 						else side.expand();
 						if (file && textWas !== null && (await app.vault.read(file)) !== textWas) await app.vault.modify(file, textWas);

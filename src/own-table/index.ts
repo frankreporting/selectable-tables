@@ -588,8 +588,10 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 					if (model.view !== this.view) continue;
 					const at = model.heldPlace(doc);
 					if (at === null) continue;
-					if (held === null) held = at;
-					else model.dropHold();
+					if (held === null) {
+						held = at;
+						model.sendingHold();
+					} else model.dropHold();
 				}
 				if (!this.view.dom.isConnected) {
 					for (const model of this.models) model.dropHold();

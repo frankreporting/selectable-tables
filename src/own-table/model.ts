@@ -72,8 +72,8 @@ const BEFORE = { reach: { above: 1500, below: 1500 }, margin: { above: 1300, bel
 let before = false;
 
 /**
- * How long a row held through a new layout waits for its scroll, in ms: CodeMirror makes it on the measure after the
- * layout's transaction, a frame later.
+ * How long a row held through a new layout waits for its scroll once the scroll is sent, in ms: CodeMirror makes it on
+ * the measure after the layout's transaction, a frame later.
  */
 const HOLD_MS = 400;
 /** For comparing by hand and timing runs: rows drawn as before BMT-176, or as now. Each model draws again on its next draw. */
@@ -671,6 +671,15 @@ export class Model implements Span, DrawnTable, DragTable {
 	private held(): { row: number; share: number; until: number } | null {
 		if (this.hold && performance.now() > this.hold.until) this.hold = null;
 		return this.hold;
+	}
+
+	/**
+	 * The scroll that brings the held row back is on its way, in the table's new decoration: the row is held until it
+	 * comes, or for `HOLD_MS`. A hold waits for its scroll as long as it takes the table to be shaped and decorated, as in
+	 * a tab behind another after a theme change.
+	 */
+	sendingHold(): void {
+		if (this.hold) this.hold.until = performance.now() + HOLD_MS;
 	}
 
 	/** The row held through a new layout is let go: another table's row is held, or the note isn't in the page. */
@@ -1730,7 +1739,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	resize(look = false): void {
 		const top = this.later === undefined || this.later === 'now' ? this.atTop : this.later;
 		this.later = undefined;
-		this.hold = top && this.shown && top.row < this.count ? { ...top, until: performance.now() + HOLD_MS } : null;
+		this.hold = top && this.shown && top.row < this.count ? { ...top, until: Infinity } : null;
 		this.pins.forget(look);
 		if (look) this.rowRead = null;
 		this.stale = true;

@@ -70,6 +70,12 @@ const KEEP_OPEN = 1500;
 /** Before BMT-176: rows drawn to 1,500 px past the pane both ways, and drawn again once they reach less than 1,300 past it. */
 const BEFORE = { reach: { above: 1500, below: 1500 }, margin: { above: 1300, below: 1300 } };
 let before = false;
+
+/**
+ * How long a row held through a new layout waits for its scroll once the scroll is sent, in ms: CodeMirror makes it on
+ * the measure after the layout's transaction, a frame later.
+ */
+const HOLD_MS = 400;
 /** For comparing by hand and timing runs: rows drawn as before BMT-176, or as now. Each model draws again on its next draw. */
 export function drawAsBefore(on: boolean): void {
 	before = on;
@@ -331,6 +337,25 @@ interface ShowRead {
 	stuck: boolean;
 }
 
+/**
+ * How wide a table's wrapper is with the table in it: the wrapper's own width, or, if the table runs past it, from the
+ * wrapper's start to the table's far edge, with the wrapper's padding and border there. A theme can cap the wrapper at
+ * the box, as Minimal's 100% table width and its setting that fits tables to the page do, or start the table in line
+ * with the note's text, as that setting's automatic choice does, so a table too wide to fit ran past its wrapper, which
+ * said there was little or nothing to move to, and its end was cut off (BMT-205). The wrapper's sideways move moves the
+ * table with it, so the two edges are read in the same frame.
+ */
+function wrappedWidth(wrapper: HTMLElement, table: HTMLElement): number {
+	const style = getComputedStyle(wrapper);
+	const outer = wrapper.getBoundingClientRect();
+	const inner = table.getBoundingClientRect();
+	const reach =
+		style.direction === 'rtl'
+			? outer.right - inner.left + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.borderLeftWidth) || 0)
+			: inner.right - outer.left + (parseFloat(style.paddingRight) || 0) + (parseFloat(style.borderRightWidth) || 0);
+	return Math.max(outer.width, reach);
+}
+
 export class Model implements Span, DrawnTable, DragTable {
 	readonly id = ++ids;
 	view: EditorView | null = null;
@@ -348,6 +373,23 @@ export class Model implements Span, DrawnTable, DragTable {
 	private headMeasured = false;
 	/** The part of the last move of the note, a fraction of a pixel, that its scroll couldn't take. */
 	private scrollRest = 0;
+	/**
+	 * The body row at the pane's top when rows were last drawn, and how far into it, as a share of its height: null when
+	 * the pane's top wasn't on the table's rows, or CodeMirror kept the note's bottom still, and once the table left the
+	 * page (`leftPage`).
+	 */
+	private atTop: { row: number; share: number } | null = null;
+	/**
+	 * The row at the pane's top when the table was laid out again, held there until CodeMirror scrolls it back (BMT-213),
+	 * or until `until`: a scroll of Obsidian's own, such as a return to a saved place, can take the place of the held row's,
+	 * and a hold kept past it would keep the rows drawn around the row, not the pane.
+	 */
+	private hold: { row: number; share: number; until: number } | null = null;
+	/**
+	 * The row at the pane's top when the room first changed, for a new layout that waits for the room to hold still;
+	 * `now` once the note scrolled some other way meanwhile, for the row at the pane's top when the layout comes.
+	 */
+	private later: { row: number; share: number } | null | 'now' | undefined = undefined;
 	private metrics: Metrics | null = null;
 	/** The shape is to be worked out again from the whole text. */
 	private stale = true;
@@ -593,6 +635,143 @@ export class Model implements Span, DrawnTable, DragTable {
 	}
 
 	private readonly afterScrollKey = {};
+
+	/**
+	 * Where the row held through a new layout starts in the note's text, for the scroll that brings it back to the pane's
+	 * top, or null with none held.
+	 */
+	heldPlace(doc: Text): number | null {
+		const hold = this.held();
+		if (!hold || this.stale || hold.row >= this.count) return null;
+		const { header } = linesOf(doc, this);
+		return doc.line(header + 2 + hold.row).from;
+	}
+
+	/**
+	 * The room changed, and the table will be laid out again once it holds still: the row at the pane's top now is the
+	 * one held then. A later change before that keeps the first.
+	 */
+	holdLater(): void {
+		if (this.later === undefined) this.later = this.atTop && this.shown ? { ...this.atTop } : null;
+	}
+
+	/**
+	 * The note scrolled some other way while the table waited to be laid out again: the row at the pane's top when it's
+	 * laid out is held, not the one noted, and the room changing again, as a sidebar still sliding does, notes none.
+	 */
+	forgetLater(): void {
+		if (this.later !== undefined) this.later = 'now';
+	}
+
+	/** The room changed while another table's row is held: this one holds none through the layout to come. */
+	holdNoneLater(): void {
+		if (this.later === undefined) this.later = null;
+	}
+
+	/** The table won't be laid out for the room's change after all, its note being out of the page: nothing is noted. */
+	dropLater(): void {
+		this.later = undefined;
+	}
+
+	/**
+	 * The table's blocks are all out of the page, so the pane's top isn't on its rows. A jump, such as Find's or a link's,
+	 * takes the blocks out with no draw to say so, and the row they last had at the pane's top would stay: a new layout,
+	 * in which CodeMirror briefly puts such a table back in the page, held it and scrolled the note back to it, from
+	 * whichever table was on screen (BMT-213). What it draws in the note's scroller, outside its blocks, is put away too,
+	 * its scrollbar (`Bar.park`) and its one header (`Header.hide`), since their places, read only while a block is in the
+	 * page, would go stale as the note changes around them; a draw places them again.
+	 */
+	leftPage(): void {
+		this.atTop = null;
+		this.bar?.park(this.slide);
+		this.pins.hideHead();
+	}
+
+	/** Whether a row of the table is held through a new layout. */
+	get holding(): boolean {
+		return this.held() !== null;
+	}
+
+	/** The row held through a new layout, if it's still held. */
+	private held(): { row: number; share: number; until: number } | null {
+		if (this.hold && performance.now() > this.hold.until) this.hold = null;
+		return this.hold;
+	}
+
+	/**
+	 * The scroll that brings the held row back is on its way, in the table's new decoration: the row is held until it
+	 * comes, or for `HOLD_MS`. A hold waits for its scroll as long as it takes the table to be shaped and decorated, as in
+	 * a tab behind another after a theme change.
+	 */
+	sendingHold(): void {
+		if (this.hold) this.hold.until = performance.now() + HOLD_MS;
+	}
+
+	/** The row held through a new layout is let go: another table's row is held, or the note isn't in the page. */
+	dropHold(): void {
+		this.hold = null;
+	}
+
+	/**
+	 * CodeMirror is scrolling `at` into view: the held row's own scroll, which puts it back at the pane's top, as far into
+	 * it as it was, from where it's drawn now. It runs when CodeMirror has drawn and measured everything else. Any other
+	 * scroll wins, and the row is no longer held.
+	 *
+	 * CodeMirror can still move the note in the same pass: a widget of Obsidian's that asks it for a place while it draws
+	 * (`coordsAtPos`) measures again inside the pass, and that measure moved the note by a correction worked out before
+	 * the new layout, about 12,000 px, the first time a long table was laid out again after it opened. So the row is put
+	 * back once more when all that has run, before the frame is painted.
+	 */
+	placeHeld(at: number): boolean {
+		const view = this.view;
+		const hold = this.held();
+		const place = view ? this.heldPlace(view.state.doc) : null;
+		this.hold = null;
+		if (!view || !hold || place === null || at !== place) {
+			// Another scroll, Find's, Undo's or a key's, wins over a row noted to be held later too.
+			this.forgetLater();
+			return false;
+		}
+		if (!this.scrollToHeld(view, hold, at)) return false;
+		queueMicrotask(() => {
+			if (this.view === view && !this.stale && view.dom.isConnected) this.scrollToHeld(view, hold, at);
+		});
+		return true;
+	}
+
+	/** Scrolls the note so the held row is at the pane's top, as far into it as it was: false if it can't be placed. */
+	private scrollToHeld(view: EditorView, hold: { row: number; share: number }, at: number): boolean {
+		if (hold.row >= this.count) return false;
+		const tr = this.rendered.get(hold.row);
+		const index = blockOf(this.count, hold.row);
+		const span = blockSpans(view.state.doc, this)[index];
+		// A frozen row is drawn where it pins, or carried with the note: its place in the table is read from its block's
+		// rows instead.
+		const pinned = hold.row < this.pins.room.rows;
+		const block = this.blocks[index];
+		let rect: { top: number; bottom: number } | null = null;
+		if (!pinned && tr?.isConnected) rect = tr.getBoundingClientRect();
+		else if (block?.tbody.isConnected) {
+			const top = block.tbody.getBoundingClientRect().top + this.heights.top(hold.row) - this.heights.top(blockRows(this.count, index).first);
+			rect = { top, bottom: top + this.heights.get(hold.row) };
+		}
+		const scroller = view.scrollDOM;
+		this.scrollRest = 0;
+		if (!rect) {
+			// Its block isn't in the page: placed by CodeMirror's heights and the table's, as a row not drawn yet is. The rows
+			// around it are drawn on the measure after, and keep it still as they take their real heights.
+			if (!span) return false;
+			const docTop = view.documentTop - scroller.getBoundingClientRect().top - scroller.clientTop + scroller.scrollTop;
+			const top = docTop + view.lineBlockAt(span.from).top + (index === 0 ? (this.metrics?.padTop ?? 0) : 0) + topInBlock(this.heights, hold.row, this.headHeight);
+			const want = top + hold.share * this.heights.get(hold.row);
+			if (Math.abs(want - scroller.scrollTop) > 0.5) scroller.scrollTop = want;
+			return true;
+		}
+		const pane = scroller.getBoundingClientRect().top;
+		const delta = rect.top + hold.share * (rect.bottom - rect.top) - pane;
+		if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+		return true;
+	}
 
 	/** Opens a cell for editing, with the caret at the end of its text: Enter on the selected cell. */
 	openCell(cell: Cell): void {
@@ -1035,6 +1214,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	showCell(cell: Cell, toward?: 'up' | 'left'): void {
 		const view = this.view;
 		if (!view) return;
+		this.forgetLater();
 		this.showing = cell;
 		this.toward = toward ?? null;
 		this.showReal = false;
@@ -1576,8 +1756,15 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.dirty.clear();
 	}
 
-	/** The sizes changed, the theme's (`look`) or the pane's: the shape is worked out again. */
+	/**
+	 * The sizes changed, the theme's (`look`) or the pane's: the shape is worked out again. Every row's height changes at
+	 * once, and CodeMirror keeps only the top of the block at the pane's top still, so the row at the pane's top is held,
+	 * to be scrolled back there once the table is decorated anew (`heldPlace`, `placeHeld`).
+	 */
 	resize(look = false): void {
+		const top = this.later === undefined || this.later === 'now' ? this.atTop : this.later;
+		this.later = undefined;
+		this.hold = top && this.shown && top.row < this.count ? { ...top, until: Infinity } : null;
 		this.pins.forget(look);
 		if (look) this.rowRead = null;
 		this.stale = true;
@@ -2292,6 +2479,13 @@ export class Model implements Span, DrawnTable, DragTable {
 			}
 		}
 		if (!block) return null;
+		// A row held through a new layout: the pane is where it will be once CodeMirror scrolls the row back to its top, so
+		// the rows around it are drawn and measured first, and the rows around where the pane is now aren't (BMT-213).
+		const hold = this.held();
+		if (hold && hold.row < this.count) {
+			const top = this.heights.top(hold.row) + hold.share * this.heights.get(hold.row);
+			return { top, bottom: top + scroller.clientHeight, anchorBlock: blockOf(this.count, hold.row) };
+		}
 		// Where body row 0 starts on the page: a block's body starts at its first row. The first block's starts below the
 		// header, which an open cell may have grown or shrunk since its height was taken. It's counted at that height, as
 		// the rows are at theirs, so the row at the pane's top is the one there before the change, and `fixHeights` moves
@@ -2323,6 +2517,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.placeBox(null);
 		const whole = this.count <= WHOLE;
 		const coming = this.keptRow();
+		const atTop = visible.anchorBlock >= 0 && visible.top >= 0 && visible.top < this.heights.total() ? this.heights.rowAt(visible.top) : -1;
+		this.atTop = atTop < 0 ? null : { row: atTop, share: Math.min(1, (visible.top - this.heights.top(atTop)) / Math.max(1, this.heights.get(atTop))) };
 		const { reach, margin } = reaches(this.way.at(this.heights, visible.top));
 		if (!force && !this.dirty.size && (coming < 0 || this.rendered.has(coming)) && (whole ? this.drawn.first === 0 && this.drawn.end === this.count : covers(this.heights, this.drawn, visible, margin))) return;
 		let { first, end } = whole ? { first: 0, end: this.count } : wanted(this.heights, visible, reach);
@@ -2564,6 +2760,22 @@ export class Model implements Span, DrawnTable, DragTable {
 	// Sideways, on a computer ----------------------------------------------------------------------------------------
 
 	/** The box the table shows in: its one block, or the box around its blocks. Null while none is in the page. */
+	/**
+	 * The room the table's box gives it now, as the hidden table in `metrics.ts` measures it, or null while no block is
+	 * in the page: for the editor's room check, which compares it with the room the columns were fitted to (BMT-205).
+	 */
+	boxRoom(): number | null {
+		const box = this.boxNow();
+		if (!box) return null;
+		const style = getComputedStyle(box);
+		return box.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+	}
+
+	/** The room the table's columns were fitted to, or null before they were. */
+	fitRoom(): number | null {
+		return this.metrics?.available ?? null;
+	}
+
 	private boxNow(): HTMLElement | null {
 		const block = this.blocks.find((each) => each?.dom.isConnected);
 		if (!block) return null;
@@ -2631,13 +2843,14 @@ export class Model implements Span, DrawnTable, DragTable {
 		const none: BarRead = { bars, slide: 0, left: 0, width: 0, height: 0 };
 		if (!bars) return none;
 		const box = this.boxNow();
-		const table = this.blocks.find((block) => block?.dom.isConnected)?.table.parentElement;
-		if (!box || !table) return null;
+		const table = this.blocks.find((block) => block?.dom.isConnected)?.table;
+		const wrapper = table?.parentElement;
+		if (!box || !table || !wrapper) return null;
 		// Fractional widths, as the browser lays them out: a box's clientWidth is rounded, and its scroll range isn't.
 		const style = getComputedStyle(box);
 		const rect = box.getBoundingClientRect();
 		const width = rect.width - (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.borderRightWidth) || 0);
-		const slide = maxSlide(table.getBoundingClientRect().width, parseFloat(style.paddingLeft) || 0, parseFloat(style.paddingRight) || 0, width);
+		const slide = maxSlide(wrappedWidth(wrapper, table), parseFloat(style.paddingLeft) || 0, parseFloat(style.paddingRight) || 0, width);
 		if (slide <= 0) return none;
 		const scroller = view.scrollDOM;
 		const pane = scroller.getBoundingClientRect();
@@ -2656,7 +2869,10 @@ export class Model implements Span, DrawnTable, DragTable {
 		const height = BAR_HEIGHT;
 		const place = barPlace(start, end, height, scroller.clientHeight, statusInset(scroller, pane, rect));
 		// The bar's scroll range is the slide exactly: it's a whole number of pixels wide, and its content that much wider.
-		return { bars, slide, place, left: rect.left + (parseFloat(style.borderLeftWidth) || 0) - left, width: box.clientWidth, height };
+		// It never reaches past the pane's edge, which would let the whole note scroll sideways (`Bar.park`).
+		const barLeft = rect.left + (parseFloat(style.borderLeftWidth) || 0) - left;
+		const barWidth = Math.max(0, Math.min(box.clientWidth, Math.floor(scroller.clientWidth - barLeft)));
+		return { bars, slide, place, left: barLeft, width: barWidth, height };
 	}
 
 	private writeBar(read: BarRead | null): void {

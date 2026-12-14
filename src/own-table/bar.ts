@@ -13,6 +13,8 @@ import type { BarPlace } from './sideways';
 export const BAR_CLASS = 'selectable-tables-bar';
 /** On the editor while its wide tables move by a scrollbar, not in a box that scrolls: styles.css has the boxes clip. */
 export const BARS_CLASS = 'selectable-tables-bars';
+/** On a bar put away while its table is out of the page (`park`). */
+const PARKED_CLASS = 'selectable-tables-bar-parked';
 /** On a block whose table follows its scrollbar. */
 export const SLIDES_CLASS = 'selectable-tables-slides';
 /** On a block: the name of its table's scrollbar's timeline, and how far the table moves at the bar's end. */
@@ -54,6 +56,7 @@ export class Bar {
 	private readonly fill: HTMLDivElement;
 	private readonly scroller: HTMLElement;
 	private written = '';
+	private parked = false;
 
 	constructor(
 		view: EditorView,
@@ -93,6 +96,10 @@ export class Bar {
 		const key = [place.top, place.from, place.to, place.rise, left, width, height, slide].map(px).join(' ') + dir;
 		if (key === this.written) return;
 		this.written = key;
+		if (this.parked) {
+			this.parked = false;
+			this.dom.removeClass(PARKED_CLASS);
+		}
 		const style = this.dom.style;
 		style.top = px(place.top);
 		style.left = px(left);
@@ -103,6 +110,27 @@ export class Bar {
 		style.setProperty('--selectable-tables-bar-rise', px(place.rise));
 		this.fill.style.width = px(width + slide);
 		if ((this.dom.getAttribute('dir') ?? '') !== dir) this.dom.setAttr('dir', dir || null);
+	}
+
+	/**
+	 * Its table left the page. The bar's place is read only while a block is in the page, so it stays where it was while
+	 * the note changes around it, and the note can change size: after the pane narrowed, a bar wider than the pane let
+	 * the whole note scroll sideways, and one whose table moved could ride the pane's bottom over the note's text
+	 * (BMT-213). So it's put away until it's placed again: out of sight, at the content's top left, no wide, its content
+	 * kept `slide` wider than it, so its scroll, the table's place sideways, holds, and so does the timeline the blocks
+	 * follow, so a block coming back into the page is drawn where the table is from its first frame.
+	 */
+	park(slide: number): void {
+		if (this.parked) return;
+		this.parked = true;
+		this.written = '';
+		this.dom.addClass(PARKED_CLASS);
+		const style = this.dom.style;
+		style.top = px(0);
+		style.left = px(0);
+		style.width = px(0);
+		style.setProperty('--selectable-tables-bar-rise', px(0));
+		this.fill.style.width = px(slide);
 	}
 
 	destroy(): void {

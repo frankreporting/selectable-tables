@@ -353,6 +353,11 @@ body {
 	height: 1px;
 }
 
+/* Put away while its table is out of the page (bar.ts): still laid out, so its scroll and timeline hold. */
+.markdown-source-view.mod-cm6 .cm-scroller > .selectable-tables-bar.selectable-tables-bar-parked {
+	visibility: hidden;
+}
+
 @keyframes selectable-tables-bar {
 	from {
 		transform: translateY(var(--selectable-tables-bar-rise));
@@ -934,6 +939,11 @@ body {
 	overflow-y: visible;
 	pointer-events: none;
 	user-select: none;
+}
+
+/* Out of the page, the track's place goes stale as the note's heights change around it (header.ts). */
+.markdown-source-view.mod-cm6 .cm-scroller > .selectable-tables-header.selectable-tables-header-hidden {
+	display: none;
 }
 
 /*

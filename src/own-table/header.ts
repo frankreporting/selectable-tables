@@ -17,6 +17,8 @@ import { BOX_CLASS } from './boxes';
 
 /** On the track, in the note's scroller. */
 export const HEADER_CLASS = 'selectable-tables-header';
+/** On the track while its table is out of the page (`hide`). */
+const HIDDEN_CLASS = 'selectable-tables-header-hidden';
 /** On the stand-ins for the note's text and the table's box, and on the stand-in for a block. */
 const CONTENT_CLASS = 'selectable-tables-header-content';
 const BOX_STAND_CLASS = 'selectable-tables-header-box';
@@ -47,6 +49,7 @@ export class Header {
 	private readonly content: HTMLDivElement;
 	private contentClass = '';
 	private written = '';
+	private hidden = false;
 
 	constructor(private readonly view: EditorView) {
 		this.track = view.scrollDOM.createDiv(HEADER_CLASS);
@@ -72,6 +75,10 @@ export class Header {
 		if (key === this.written) return;
 		this.written = key;
 		const track = this.track.style;
+		if (this.hidden) {
+			this.hidden = false;
+			this.track.removeClass(HIDDEN_CLASS);
+		}
 		track.top = px(place.top);
 		track.height = px(Math.max(0, place.height));
 		track.left = px(place.left);
@@ -83,6 +90,19 @@ export class Header {
 	/** Whether the track has been placed. */
 	get placed(): boolean {
 		return this.written !== '';
+	}
+
+	/**
+	 * Takes the track out of the note while its table is out of the page, until it's placed again. Its place is read only
+	 * while a block is in the page, so it stays where it was while the note's heights change around it: after the pane
+	 * changed width and the tables were laid out again, a table's header stood over the note's text, and a track wider
+	 * than the narrower pane let the whole note scroll sideways (BMT-213).
+	 */
+	hide(): void {
+		if (this.hidden) return;
+		this.hidden = true;
+		this.written = '';
+		this.track.addClass(HIDDEN_CLASS);
 	}
 
 	destroy(): void {

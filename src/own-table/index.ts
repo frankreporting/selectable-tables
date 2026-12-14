@@ -17,7 +17,7 @@ import { BARS_CLASS, useBoxes, usesBars } from './bar';
 import { CLICKS_CLASS, clickSelectsCells } from './cell-drag';
 import { blockSpans } from './blocks';
 import { BOX_CLASS, BOX_ID, type BoxRange, boxes, turned } from './boxes';
-import { availableWidth, forgetMetrics, knownMetrics, lookChanged, metricsFor } from './metrics';
+import { availableWidth, boxChanged, forgetMetrics, knownMetrics, lookChanged, metricsFor } from './metrics';
 import { type Click, drawAhead, drawAsBefore, Model, skewEstimates } from './model';
 import { profile, timed } from './profile';
 import { Swipes, wheelStep } from './sideways';
@@ -303,11 +303,17 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 
 	/**
 	 * CodeMirror is about to scroll a range into view, as Undo and Redo do to the whole table: a selected cell waiting for
-	 * that is shown on the measure after it, when the scroll has run. The scroll itself goes ahead.
+	 * that is shown on the measure after it, when the scroll has run. The scroll itself goes ahead, unless it's the one
+	 * that puts a row held through a new layout back at the pane's top, which the table makes itself (BMT-213).
 	 */
-	const afterScrolls = EditorView.scrollHandler.of((view) => {
-		for (const model of view.state.field(tables, false)?.models ?? []) if (model.view === view) model.afterScroll();
-		return false;
+	const afterScrolls = EditorView.scrollHandler.of((view, range) => {
+		let placed = false;
+		for (const model of view.state.field(tables, false)?.models ?? []) {
+			if (model.view !== view) continue;
+			model.afterScroll();
+			if (model.placeHeld(range.head)) placed = true;
+		}
+		return placed;
 	});
 
 	const tableEvents = EditorView.domEventHandlers({
@@ -330,11 +336,31 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 
 	const editors = new Set<Editor>();
 
+	/** How long the room has to hold still before the tables are laid out again for it: longer than a frame, shorter than a glance. */
+	const SETTLE_MS = 150;
+
+	/** A table drawn in the editor: the room its box gives it, and the room its columns were fitted to, if they were. */
+	interface Drawn {
+		id: number;
+		room: number;
+		fit: number | null;
+	}
+
 	class Editor implements PluginValue {
 		private models: readonly Model[];
 		private width: number;
 		/** Boxes CodeMirror puts around a table's blocks, as it puts them in the page. */
 		private readonly boxes: MutationObserver;
+		/** Classes that can set a table's width: a note's own `cssclasses` on its view, and a theme's on the page. */
+		private readonly classes: MutationObserver;
+		/** The first table drawn in the editor and the room its box gave, at the last room check; undefined before the first. */
+		private drawnRoom: Drawn | null | undefined = undefined;
+		/** The timer that lays the tables out again once the room has stopped changing, or 0. */
+		private settle = 0;
+		/** The tables' room may have changed while none was drawn: checked again when the note's drawn part moves. */
+		private unsure = false;
+		/** Each table's box width when it was last checked while drawn: a width already seen never lays it out again. */
+		private readonly seen = new Map<number, number>();
 		private redecorating = false;
 		private readonly swipes = new Swipes();
 
@@ -364,12 +390,22 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 				}
 			});
 			this.boxes.observe(view.contentDOM, { childList: true });
+			this.classes = new MutationObserver(() => this.checkRoom());
+			if (!this.inert) {
+				const note = view.dom.closest('.markdown-source-view');
+				if (note) this.classes.observe(note, { attributes: true, attributeFilter: ['class'] });
+				this.classes.observe(view.dom.ownerDocument.body, { attributes: true, attributeFilter: ['class'] });
+			}
 			editors.add(this);
 		}
 
 		private readonly onScroll = () => {
 			for (const model of this.models) {
-				if (model.view !== this.view || !model.shown) continue;
+				if (model.view !== this.view) continue;
+				if (!model.shown) {
+					model.leftPage();
+					continue;
+				}
 				model.schedule();
 				if (model.slides) model.placeBar();
 			}
@@ -381,6 +417,9 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		 * leaves the table where it is, as in Obsidian's box, where the browser keeps a swipe to where it began.
 		 */
 		private readonly onWheel = (event: WheelEvent) => {
+			// A scroll by the wheel or the trackpad while a new layout waits for the room to hold still: the row at the pane's
+			// top then is held, not the one noted before (BMT-213).
+			if (event.deltaY) for (const model of this.models) model.forgetLater();
 			const step = wheelStep(event, this.view.scrollDOM.clientWidth);
 			if (!step) return;
 			const at = (event.target as Element | null)?.closest?.(`[${BOX_ID}]`);
@@ -443,20 +482,90 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 					if (!model.view || model.view === update.view) model.setMatches(matches[index] ?? [], update.state.doc);
 				});
 			}
-			if (update.geometryChanged) {
-				update.view.requestMeasure({
-					key: this,
-					read: (view) => availableWidth(view),
-					write: (width, view) => {
-						if (this.width >= 0 && Math.abs(width - this.width) >= 1) this.resize(view);
-						this.width = width;
-					},
-				});
-			}
+			if (update.geometryChanged || (this.unsure && update.viewportChanged)) this.checkRoom();
 			if (update.viewportChanged || update.heightChanged || update.geometryChanged) this.onScroll();
 			// A row carried down with the note rides between scroll offsets that hold its place in the note: a change of
 			// height above it moves that place (STA-93).
 			if (update.heightChanged || update.docChanged || update.geometryChanged) for (const model of this.models) if (model.view === update.view) model.keepCarried();
+		}
+
+		/**
+		 * The room the tables have may have changed, with the pane or a class: they're laid out again if the text's width
+		 * changed, or the width a table's box gets, which can change alone (BMT-205). A drawn table's box is compared with
+		 * the room its columns were fitted to, a read with no layout of its own. Only the first check, the first measure
+		 * after a note opens in the pane, whose editor kept the last note's metrics, asks the hidden table when no table
+		 * is drawn, since it costs a layout, up to 15 ms in a note with many rows drawn; later, a table that comes into view
+		 * is checked then. The first check lays the tables out at once. Any other waits until the room has held still for
+		 * `SETTLE_MS`: while a sidebar slides open, or a window is resized, the room changes every frame, and laying every
+		 * table out again on each of them made the slide stutter.
+		 */
+		private checkRoom() {
+			this.view.requestMeasure({
+				key: this,
+				read: (view) =>
+					timed('room', () => {
+						const width = availableWidth(view);
+						const moved = this.width >= 0 && Math.abs(width - this.width) >= 1;
+						const drawn = this.drawnRoomIn(view);
+						const was = this.drawnRoom;
+						const first = was === undefined;
+						let off = false;
+						if (drawn) {
+							// A theme can leave a box a pixel or two off the room the hidden table reads: laid out again for a width
+							// already seen, it would be laid out again after every redraw.
+							const seen = this.seen.get(drawn.id);
+							const changed = seen === undefined || Math.abs(drawn.room - seen) >= 0.5;
+							off = changed && drawn.fit !== null && Math.abs(drawn.room - drawn.fit) >= 1;
+						} else if (first && this.models.length > 0) off = boxChanged(view);
+						return { width, drawn, first, refit: moved || off };
+					}),
+				write: ({ width, drawn, first, refit }, view) => {
+					this.drawnRoom = drawn;
+					if (drawn) this.seen.set(drawn.id, drawn.room);
+					this.unsure = !drawn && this.models.length > 0;
+					this.width = width;
+					if (!refit) return;
+					if (first) this.resize(view);
+					else this.refitLater();
+				},
+			});
+		}
+
+		/**
+		 * Lays the tables out again once the room has held still for `SETTLE_MS`: a change before then starts the wait again.
+		 * The row at the pane's top is noted now, at the first change: until then a theme can stretch the table to its new
+		 * box, and rows that wrap change height under the pane, so by the time the room holds still another row is there
+		 * (BMT-213). One table holds a row at a time: a layout moves the note, and a table that CodeMirror briefly put in the
+		 * page meanwhile held its own row and took the note there.
+		 */
+		private refitLater() {
+			const mine = this.models.filter((model) => model.view === this.view);
+			const holder = mine.find((model) => model.holding);
+			for (const model of mine) {
+				if (holder && model !== holder) model.holdNoneLater();
+				else model.holdLater();
+			}
+			window.clearTimeout(this.settle);
+			this.settle = window.setTimeout(() => {
+				this.settle = 0;
+				if (!this.view.dom.isConnected) {
+					for (const model of this.models) model.dropLater();
+					return;
+				}
+				this.view.requestMeasure({ key: this.settleKey, read: () => null, write: (_, view) => this.resize(view) });
+			}, SETTLE_MS);
+		}
+
+		private readonly settleKey = {};
+
+		/** The first table drawn in the editor, the room its box gives it now, and the room its columns were fitted to. */
+		private drawnRoomIn(view: EditorView): Drawn | null {
+			for (const model of this.models) {
+				if (model.view !== view) continue;
+				const room = model.boxRoom();
+				if (room !== null) return { id: model.id, room, fit: model.fitRoom() };
+			}
+			return null;
 		}
 
 		/** The pane's width or the theme changed: every table is laid out again, once its editor can be measured. */
@@ -474,14 +583,31 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		/**
 		 * Tables shaped since they were decorated, before they had sizes or after the pane or the theme changed, are
 		 * decorated again, after this update: CodeMirror keeps a block's height until it's drawn, and takes a block's
-		 * estimated height only from a new decoration.
+		 * estimated height only from a new decoration. A table laid out again for a new width holds the row at the pane's
+		 * top: the same transaction scrolls it into view, so CodeMirror draws the part of the note around it, not the part
+		 * the old scroll offset falls in among the new heights, and the table makes that scroll itself (`placeHeld`).
 		 */
 		private redecorate() {
 			if (this.redecorating || !this.models.some((model) => model.shapeId !== model.decoratedShape)) return;
 			this.redecorating = true;
 			queueMicrotask(() => {
 				this.redecorating = false;
-				if (this.view.dom.isConnected) this.view.dispatch({ effects: reshaped.of(null) });
+				const doc = this.view.state.doc;
+				let held: number | null = null;
+				for (const model of this.models) {
+					if (model.view !== this.view) continue;
+					const at = model.heldPlace(doc);
+					if (at === null) continue;
+					if (held === null) {
+						held = at;
+						model.sendingHold();
+					} else model.dropHold();
+				}
+				if (!this.view.dom.isConnected) {
+					for (const model of this.models) model.dropHold();
+					return;
+				}
+				this.view.dispatch({ effects: held === null ? reshaped.of(null) : [reshaped.of(null), EditorView.scrollIntoView(held, { y: 'start' })] });
 			});
 		}
 
@@ -492,6 +618,8 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			this.view.contentDOM.removeEventListener('wheel', this.onWheel);
 			this.view.scrollDOM.removeEventListener('wheel', this.onWheelBeside);
 			this.boxes.disconnect();
+			this.classes.disconnect();
+			window.clearTimeout(this.settle);
 			removeAnnouncer(this.view);
 			editors.delete(this);
 			retire(this.models);

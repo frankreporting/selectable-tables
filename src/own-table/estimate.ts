@@ -18,6 +18,8 @@ export interface Metrics {
 	extra: { code: number; tag: number; link: number; mark: number; pill: number };
 	/** The room between two pills in a select cell, beside each other. */
 	pillGap: number;
+	/** The room between two lines of pills in a select cell, beyond the line height. */
+	pillLineGap: number;
 	/** Room a cell takes beside its text, by where its column sits: its padding, and half its side borders. */
 	side: { first: number; middle: number; last: number; only: number };
 	/** Padding above and below a cell's text. */
@@ -63,6 +65,10 @@ export interface Words {
 	/** Its widest word, and its widest line kept on one line. */
 	min: number;
 	max: number;
+	/** Room between its lines beyond the line height, as lines of pills have. */
+	gap?: number;
+	/** It wraps as soon as a line is wider than its room, as pills in a flex box do, without the half pixel text gets. */
+	exact?: boolean;
 }
 
 /** Markdown that changes how a cell's text measures: code, embeds, links, bold, highlights, strikethrough, tags. */
@@ -159,7 +165,7 @@ export function measureCell(text: string, metrics: Metrics, header: boolean, mea
 /**
  * Measures a select cell's values, each drawn as a pill (BMT-207): its text in the pill's font plus the pill's padding
  * and borders, with the gap between pills. A pill wraps whole, never inside, so the cell's narrowest width is its
- * widest pill. Each pill is a line tall, so the lines count as text's do.
+ * widest pill. Each line of pills takes a line's height, and the room between two lines of pills more (styles.css).
  */
 export function measurePills(values: readonly string[], metrics: Metrics, measure: Measure): Words {
 	const runs: number[] = [];
@@ -172,7 +178,7 @@ export function measurePills(values: readonly string[], metrics: Metrics, measur
 		runs.push(width, metrics.pillGap);
 	});
 	runs.push(NaN);
-	return { runs, keep: false, embed: false, min, max };
+	return { runs, keep: false, embed: false, min, max, gap: metrics.pillLineGap, exact: true };
 }
 
 /** Room taken by something that loads later, until it does. */
@@ -187,6 +193,7 @@ export function linesAt(words: Words, width: number): number {
 	let wrapped = 1;
 	let space = 0;
 	const { runs, keep } = words;
+	const slack = words.exact ? 0 : 0.5;
 	for (let i = 0; i < runs.length; i += 2) {
 		const w = runs[i]!;
 		if (Number.isNaN(w)) {
@@ -198,7 +205,7 @@ export function linesAt(words: Words, width: number): number {
 		}
 		// Where spaces take room, a word that isn't last on its line breaks only after its spaces.
 		const need = w + (keep && !Number.isNaN(runs[i + 2]!) ? runs[i + 1]! : 0);
-		if (used && used + space + need > width + 0.5) {
+		if (used && used + space + need > width + slack) {
 			wrapped++;
 			used = w;
 		} else used += (used ? space : 0) + w;
@@ -272,9 +279,10 @@ function shareAsWebKit(least: readonly number[], most: readonly number[], room: 
 /** A row's height, from its cells at the columns' widths. */
 export function rowHeight(cells: readonly Words[], widths: readonly number[], metrics: Metrics, header: boolean): number {
 	const lineHeight = header ? metrics.headLineHeight : metrics.lineHeight;
-	let lines = 1;
+	let content = lineHeight;
 	cells.forEach((words, c) => {
-		lines = Math.max(lines, linesAt(words, (widths[c] ?? 0) - sideOf(c, widths.length, metrics)));
+		const lines = linesAt(words, (widths[c] ?? 0) - sideOf(c, widths.length, metrics));
+		content = Math.max(content, lines * lineHeight + (lines - 1) * (words.gap ?? 0));
 	});
-	return lines * lineHeight + metrics.padY + metrics.border;
+	return content + metrics.padY + metrics.border;
 }

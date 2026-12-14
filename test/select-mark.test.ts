@@ -5,7 +5,7 @@ import { boundsOf } from '../src/editor/decide';
 import { keptMarks, markedCells, readFreeze, withFreeze, withKeptMarks, withoutMark } from '../src/editor/freeze-mark';
 import { freezeChanges } from '../src/editor/freeze-write';
 import { colorOf, hasSelectMark, pillsOf, readSelect, selectMarkText, selectsOf, splitValues } from '../src/editor/select-mark';
-import { linesAt, measurePills, type Metrics } from '../src/own-table/estimate';
+import { linesAt, measurePills, type Metrics, rowHeight, type Words } from '../src/own-table/estimate';
 import { markdownOf } from '../src/own-table/shape';
 import { editCells } from '../src/own-table/table-edits';
 
@@ -162,8 +162,20 @@ test('a color is one of Obsidian\'s eight, a name CSS knows, or a hex value', ()
 	assert.equal(colorOf('old'), null);
 });
 
-/** Invented sizes: every character 10 px wide, a pill 16 px wider than its text, and 6 px between pills. */
-const metrics = { fonts: { pill: 'pill' }, extra: { pill: 16 }, pillGap: 6 } as Metrics;
+/**
+ * Invented sizes: every character 10 px wide, a pill 16 px wider than its text, 6 px between pills and 8 between lines of
+ * them, lines 20 px tall, and cells 20 px wider than their text.
+ */
+const metrics = {
+	fonts: { pill: 'pill' },
+	extra: { pill: 16 },
+	pillGap: 6,
+	pillLineGap: 8,
+	lineHeight: 20,
+	padY: 10,
+	border: 1,
+	side: { first: 20, middle: 20, last: 20, only: 20 },
+} as Metrics;
 const measure = (_font: string, text: string) => text.length * 10;
 
 test('a select cell measures each value as a pill, which never breaks inside, with the gap between pills', () => {
@@ -173,7 +185,19 @@ test('a select cell measures each value as a pill, which never breaks inside, wi
 	assert.equal(linesAt(words, words.max), 1);
 	assert.equal(linesAt(words, 56 + 6 + 66), 2);
 	assert.equal(linesAt(words, 66), 3);
-	assert.deepEqual(measurePills([], metrics, measure), { runs: [NaN], keep: false, embed: false, min: 0, max: 0 });
+	assert.deepEqual(measurePills([], metrics, measure), { runs: [NaN], keep: false, embed: false, min: 0, max: 0, gap: 8, exact: true });
+	// Pills wrap the moment they're wider than the room, as a flex box does; text gets half a pixel.
+	assert.equal(linesAt(words, words.max - 0.25), 2);
+	assert.equal(linesAt({ ...words, exact: false }, words.max - 0.25), 1);
+});
+
+test('a row holding lines of pills is as tall as the lines with the room between them, and text lines take none', () => {
+	const pills = measurePills(['Meal', 'Snack', 'Vegan'], metrics, measure);
+	const text: Words = { runs: [40, 0, NaN], keep: false, embed: false, min: 40, max: 40 };
+	assert.equal(rowHeight([text, pills], [100, 66 + 20], metrics, false), 3 * 20 + 2 * 8 + 10 + 1);
+	assert.equal(rowHeight([text, pills], [100, 1000], metrics, false), 20 + 10 + 1);
+	const tall: Words = { runs: [40, 0, NaN, 40, 0, NaN, 40, 0, NaN, 40, 0, NaN], keep: false, embed: false, min: 40, max: 40 };
+	assert.equal(rowHeight([tall, pills], [100, 66 + 20], metrics, false), 4 * 20 + 10 + 1);
 });
 
 test('the renderer gets a select column\'s body cells empty, and its header as it is', () => {

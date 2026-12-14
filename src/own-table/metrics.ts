@@ -140,6 +140,7 @@ function read(view: EditorView): Metrics {
 		const available = roomIn(probe);
 		const pill = probe.querySelector(`.${PILL_CLASS}`);
 		const pillStyle = style(pill);
+		const pillsStyle = style(probe.querySelector(`.${PILLS_CLASS}`));
 		const fonts = {
 			body: fontOf(tdStyle),
 			head: fontOf(thStyle),
@@ -157,7 +158,8 @@ function read(view: EditorView): Metrics {
 				mark: across(mark) + px(mark.marginLeft) + px(mark.marginRight),
 				pill: across(pillStyle),
 			},
-			pillGap: px(style(probe.querySelector(`.${PILLS_CLASS}`)).columnGap),
+			pillGap: px(pillsStyle.columnGap),
+			pillLineGap: px(pillsStyle.rowGap),
 			side: { first: sideOf(tds[0]), middle: sideOf(tds[1]), last: sideOf(tds[2]), only: sideOf(tds[3]) },
 			padY: px(wrapStyle.paddingTop) + px(wrapStyle.paddingBottom) + px(tdStyle.paddingTop) + px(tdStyle.paddingBottom),
 			border: px(tdStyle.borderLeftWidth) || 1,

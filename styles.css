@@ -83,15 +83,29 @@
 
 /*
  * A select column's cells draw their values as pills (BMT-207), in Obsidian's pill style, which themes style, tinted
- * with each value's color, and gray for a value that isn't on the column's list. Each pill is a line tall with its
- * margins, so a cell of pills is as tall as a cell of as many lines of text, and the plugin's estimates hold
- * (estimate.ts). Pills wrap between pills, never inside one. Text stays the theme's normal color, which reads on
- * the tint in light and dark, and keeps the pills apart from tags, which take the accent color.
+ * with each value's color, and gray for a value that isn't on the column's list. A pill's text is a tag's size, and
+ * the pill reaches a little above and below its line, as a tag does, while its margin box stays a line tall. Lines of
+ * pills have room between them, which the plugin's estimates add (estimate.ts). Pills wrap between pills, never inside
+ * one. Text stays the theme's normal color, which reads on the tint in light and dark, and keeps the pills apart from
+ * tags, which take the accent color.
+ *
+ * The select cell's line is kept as a length where it's set, so pills in their smaller font still take the cell's line.
  */
+@property --selectable-tables-pill-line {
+	syntax: "<length>";
+	inherits: true;
+	initial-value: 0;
+}
+
 .markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pills {
+	--selectable-tables-pill-line: 1lh;
+
+	/* How far a pill reaches above and below its line, as a tag does. Lines of pills get the room between them (estimate.ts). */
+	--selectable-tables-pill-reach: var(--size-2-1);
+
 	display: inline-flex;
 	flex-wrap: wrap;
-	gap: 0 var(--size-2-3);
+	gap: calc(2 * var(--selectable-tables-pill-reach) + var(--size-2-2)) var(--size-2-3);
 	max-width: 100%;
 	vertical-align: top;
 }
@@ -110,10 +124,13 @@
 	box-sizing: border-box;
 	flex: none;
 	max-width: none;
-	height: calc(1lh - 2px);
-	margin-block: 1px;
+	height: calc(var(--selectable-tables-pill-line) + 2 * var(--selectable-tables-pill-reach));
+	margin-block: calc(-1 * var(--selectable-tables-pill-reach));
 	padding: 0 var(--pill-padding-x);
-	line-height: inherit;
+	font-size: var(--tag-size);
+
+	/* The pill's text is a tag's size, centered on the cell's line. */
+	line-height: var(--selectable-tables-pill-line);
 
 	/* Find's mark splits a pill's text, and each piece is a flex item, which would drop a space at its end. */
 	white-space: pre;

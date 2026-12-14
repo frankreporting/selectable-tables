@@ -12113,7 +12113,7 @@
 							.filter(Boolean);
 					const px = (value) => parseFloat(value) || 0;
 					// Every drawn select cell's pills are its values, in order, gray exactly where a value isn't on the list, each one
-					// line and inside its cell; no other cell, and no header cell, holds a pill.
+					// line tall by its margin box and inside its cell; no other cell, and no header cell, holds a pill.
 					const pillsWrong = (view) => {
 						const wrong = [];
 						let pills = 0;
@@ -12143,7 +12143,7 @@
 									for (const el of drawn) {
 										const r = el.getBoundingClientRect();
 										const content = el.firstElementChild;
-										if (r.right > right + 1 || r.height > lineHeight || (content && content.scrollWidth > content.clientWidth + 1)) wrong.push({ table: model.from, row, column, cut: el.textContent, right: r.right, room: right, height: r.height, lineHeight });
+										if (r.right > right + 1 || r.height + px(getComputedStyle(el).marginTop) + px(getComputedStyle(el).marginBottom) > lineHeight + 0.5 || (content && content.scrollWidth > content.clientWidth + 1)) wrong.push({ table: model.from, row, column, cut: el.textContent, right: r.right, room: right, height: r.height, lineHeight });
 									}
 								});
 							}
@@ -12169,8 +12169,8 @@
 									const tops = new Set(pills.map((el) => Math.round(el.getBoundingClientRect().top)));
 									const lines = model.estimatedLines(row, column);
 									cells++;
-									if (pills.length && tops.size !== lines) wrong.push({ table: model.from, row, column, drawnLines: tops.size, lines });
-									const ownHeight = lines * metrics.lineHeight + metrics.padY + metrics.border;
+									if (pills.length && tops.size !== lines) wrong.push({ table: model.from, row, column, drawnLines: tops.size, lines, columnWidth: model.widths?.[column], room: pills[0].parentElement.parentElement.getBoundingClientRect().width, pills: pills.map((el) => el.getBoundingClientRect().width) });
+									const ownHeight = lines * metrics.lineHeight + (lines - 1) * metrics.pillLineGap + metrics.padY + metrics.border;
 									if (pills.length && Math.abs(ownHeight - estimate) < 0.01 && Math.abs(height - estimate) > 1) wrong.push({ table: model.from, row, column, height, estimate });
 								});
 							}

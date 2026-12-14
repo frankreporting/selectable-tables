@@ -1,3 +1,4 @@
+import { hasSelectMark, selectMarkText } from './select-mark';
 import { rowCells } from './table-text';
 
 /** How many of a table's first rows and columns stay in view as it scrolls. */
@@ -73,12 +74,32 @@ export function freezeOf(header: string): Freeze {
 	return hasMark(header) ? readFreeze(header) : (tableDefault ?? NOTHING_FROZEN);
 }
 
+/** Whether a header cell holds a mark of either kind: the freeze mark, or a select column's (`select-mark.ts`). */
+export function hasAnyMark(cell: string): boolean {
+	return hasMark(cell) || hasSelectMark(cell);
+}
+
 /**
- * The header cells holding a mark, by column. A mark draws nothing, but the space typed beside it stays in
- * its cell, and Obsidian's cells keep every space, so styles.css has these cells drop it.
+ * The header cells holding a mark, the freeze mark or a select mark, by column. A mark draws nothing, but the space
+ * typed beside it stays in its cell, and Obsidian's cells keep every space, so styles.css has these cells drop it.
  */
 export function markedCells(header: string): number[] {
-	return rowCells(header).flatMap((cell, column) => (hasMark(cell) ? [column] : []));
+	return rowCells(header).flatMap((cell, column) => (hasAnyMark(cell) ? [column] : []));
+}
+
+/**
+ * A header cell's marks to keep when its text is replaced, by typing over it, a paste or a clear: its freeze mark,
+ * which goes before the new text, and its select mark (BMT-207), which goes after it, where a column's list is
+ * written, after its name. New text holding a select mark of its own brings its list in place of the old one.
+ */
+export function keptMarks(old: string, text = ''): { before: string; after: string } {
+	return { before: hasMark(old) ? markText(readFreeze(old)) : '', after: (!hasSelectMark(text) && selectMarkText(old)) || '' };
+}
+
+/** New text for a header cell, with the marks its old text keeps (`keptMarks`), each set apart by a space. */
+export function withKeptMarks(old: string, text: string): string {
+	const { before, after } = keptMarks(old, text);
+	return [before, text, after].filter((part) => part !== '').join(' ');
 }
 
 /** The mark as the commands write it. */

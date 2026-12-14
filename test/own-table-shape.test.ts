@@ -7,8 +7,9 @@ import { alignOf, cellsOf, columnAt, markdownOf, narrowedRows, rowSplices } from
 
 /** Invented sizes: every character 10 px wide, a space 5, and simple padding. */
 const metrics: Metrics = {
-	fonts: { body: 'body', head: 'head', code: 'code', tag: 'tag', bold: 'bold' },
-	extra: { code: 4, tag: 6, link: 12, mark: 2 },
+	fonts: { body: 'body', head: 'head', code: 'code', tag: 'tag', bold: 'bold', pill: 'pill' },
+	extra: { code: 4, tag: 6, link: 12, mark: 2, pill: 16 },
+	pillGap: 6,
 	side: { first: 20, middle: 20, last: 20, only: 20 },
 	padY: 8,
 	border: 1,

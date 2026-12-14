@@ -82,6 +82,52 @@
 }
 
 /*
+ * A select column's cells draw their values as pills (BMT-207), in Obsidian's pill style, which themes style, tinted
+ * with each value's color, and gray for a value that isn't on the column's list. Each pill is a line tall with its
+ * margins, so a cell of pills is as tall as a cell of as many lines of text, and the plugin's estimates hold
+ * (estimate.ts). Pills wrap between pills, never inside one. Text stays the theme's normal color, which reads on
+ * the tint in light and dark, and keeps the pills apart from tags, which take the accent color.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pills {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 0 var(--size-2-3);
+	max-width: 100%;
+	vertical-align: top;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .multi-select-pill.selectable-tables-pill {
+	--selectable-tables-pill-color: var(--color-base-50);
+	--selectable-tables-pill-tint: 18%;
+	--pill-background: color-mix(in srgb, var(--selectable-tables-pill-color) var(--selectable-tables-pill-tint), transparent);
+	--pill-background-hover: var(--pill-background);
+	--pill-border-color: color-mix(in srgb, var(--selectable-tables-pill-color) 50%, transparent);
+	--pill-border-color-hover: var(--pill-border-color);
+	--pill-color: var(--text-normal);
+	--pill-color-hover: var(--text-normal);
+	--pill-decoration-hover: none;
+
+	box-sizing: border-box;
+	flex: none;
+	max-width: none;
+	height: calc(1lh - 2px);
+	margin-block: 1px;
+	padding: 0 var(--pill-padding-x);
+	line-height: inherit;
+	white-space: nowrap;
+	cursor: inherit;
+}
+
+.theme-dark .markdown-source-view.mod-cm6 .cm-table-widget .multi-select-pill.selectable-tables-pill {
+	--selectable-tables-pill-tint: 28%;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill .multi-select-pill-content {
+	margin-inline-start: 0;
+	overflow: visible;
+}
+
+/*
  * Collapsed borders repaint the whole table for every row it adds, and they belong to the table, so they'd stay
  * behind when pinned cells move. So when a theme collapses them, the table's box is marked and its cells draw their
  * own, with Obsidian's variables, to look the same. A theme with separate borders already has its cells draw them,

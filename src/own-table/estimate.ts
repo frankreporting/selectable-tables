@@ -4,15 +4,20 @@
  * sizes are read once per editor (metrics.ts); text is measured by `Measure`, a canvas in Obsidian.
  */
 
-import { hasMark } from '../editor/freeze-mark';
+import { hasAnyMark } from '../editor/freeze-mark';
 
 /** The width of some text in a CSS font. */
 export type Measure = (font: string, text: string) => number;
 
 export interface Metrics {
-	fonts: { body: string; head: string; code: string; tag: string; bold: string };
-	/** Room a styled span takes beside its text: code's, a tag's and a highlight's padding and borders, a link's icon. */
-	extra: { code: number; tag: number; link: number; mark: number };
+	fonts: { body: string; head: string; code: string; tag: string; bold: string; pill: string };
+	/**
+	 * Room a styled span takes beside its text: code's, a tag's and a highlight's padding and borders, a link's icon, and
+	 * a select column's pill's (BMT-207).
+	 */
+	extra: { code: number; tag: number; link: number; mark: number; pill: number };
+	/** The room between two pills in a select cell, beside each other. */
+	pillGap: number;
 	/** Room a cell takes beside its text, by where its column sits: its padding, and half its side borders. */
 	side: { first: number; middle: number; last: number; only: number };
 	/** Padding above and below a cell's text. */
@@ -69,12 +74,12 @@ const PLAYER = /<(audio|video|img|iframe)\b/i;
  * Measures a cell's Markdown, a header cell's in the header's font. A word runs on across styled spans until a
  * space: `**bold**,` is one word. Where the theme keeps every space (`break-spaces`, as the default theme does), each
  * space takes room and a line breaks only after its spaces, so a word not last on its line takes its spaces with it,
- * which is what sets a column's narrowest width there. A header cell holding a freeze mark drops its spaces
+ * which is what sets a column's narrowest width there. A header cell holding a mark drops its spaces
  * (styles.css), as a theme with `normal` does for every cell: a run of spaces is one, and none ends a line.
  */
 export function measureCell(text: string, metrics: Metrics, header: boolean, measure: Measure): Words {
 	const base = header ? metrics.fonts.head : metrics.fonts.body;
-	const keep = metrics.keepSpaces && !(header && hasMark(text));
+	const keep = metrics.keepSpaces && !(header && hasAnyMark(text));
 	const runs: number[] = [];
 	let embed = PLAYER.test(text);
 	let min = 0;
@@ -149,6 +154,25 @@ export function measureCell(text: string, metrics: Metrics, header: boolean, mea
 		max = Math.max(max, EMBED_WIDTH);
 	}
 	return { runs, keep, embed, min, max };
+}
+
+/**
+ * Measures a select cell's values, each drawn as a pill (BMT-207): its text in the pill's font plus the pill's padding
+ * and borders, with the gap between pills. A pill wraps whole, never inside, so the cell's narrowest width is its
+ * widest pill. Each pill is a line tall, so the lines count as text's do.
+ */
+export function measurePills(values: readonly string[], metrics: Metrics, measure: Measure): Words {
+	const runs: number[] = [];
+	let min = 0;
+	let max = 0;
+	values.forEach((value, i) => {
+		const width = measure(metrics.fonts.pill, value) + metrics.extra.pill;
+		min = Math.max(min, width);
+		max += width + (i ? metrics.pillGap : 0);
+		runs.push(width, metrics.pillGap);
+	});
+	runs.push(NaN);
+	return { runs, keep: false, embed: false, min, max };
 }
 
 /** Room taken by something that loads later, until it does. */

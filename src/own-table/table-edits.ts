@@ -1,6 +1,7 @@
 import type { Text } from '@codemirror/state';
 import type { Bounds } from '../editor/decide';
 import { hasMark, markText, readFreeze, withoutMark } from '../editor/freeze-mark';
+import { hasSelectMark, selectMarkText } from '../editor/select-mark';
 import { type Alignment, alignmentOf, CELL_PADDING, type Cell, delimiter, MIN_COLUMN_WIDTH, padded, segmentsIn, type Span, toCellSource } from '../editor/table-text';
 
 /**
@@ -357,10 +358,16 @@ export function editCells(lines: readonly string[], edit: CellsEdit): Edited | n
 	const { rows, alignments, widths } = grid;
 	const header = lines[0] ?? '';
 	const mark = hasMark(header) ? markText(readFreeze(header)) : null;
-	// The header cell holding the mark: written over, it keeps the mark, before what's written.
+	// The header cell holding the mark: written over, it keeps the mark, before what's written. A header cell keeps its
+	// select mark too, after what's written, unless that brings one of its own (BMT-207).
 	const markColumn = mark === null ? -1 : rows[0]!.findIndex(hasMark);
 	const set = (row: number, column: number, text: string) => {
-		rows[row]![column] = row === 0 && column === markColumn ? (text ? `${mark} ${text}` : mark!) : text;
+		if (row !== 0) {
+			rows[row]![column] = text;
+			return;
+		}
+		const select = hasSelectMark(text) ? null : selectMarkText(rows[0]![column] ?? '');
+		rows[0]![column] = [column === markColumn ? mark : null, text, select].filter((part) => part).join(' ');
 	};
 	const origins = rows.map((_, index) => index);
 	// A row as the plugin draws it, among the rows Obsidian reads: a row of dashes, which Obsidian drops, is the row before.

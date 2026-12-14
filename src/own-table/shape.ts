@@ -34,11 +34,12 @@ function rowOf(cells: readonly string[]): string {
 /**
  * The Markdown to render for a header and some rows, written again so every row has the same cells and the table
  * starts at the line's start. A table under a list item is indented, which Markdown's renderer would take for code,
- * and a row Obsidian draws wider than the header would be cut short.
+ * and a row Obsidian draws wider than the header would be cut short. Body cells in the columns `blank` marks are left
+ * empty, for the table to fill itself: a select column's pills (BMT-207), which the renderer then needn't draw.
  */
-export function markdownOf(header: string, rows: readonly string[], columns: number, aligns: readonly Align[]): string {
+export function markdownOf(header: string, rows: readonly string[], columns: number, aligns: readonly Align[], blank?: readonly boolean[]): string {
 	const lines = [rowOf(cellsOf(header, columns)), rowOf(Array.from({ length: columns }, (_, c) => delimiterCell(aligns[c] ?? null)))];
-	for (const row of rows) lines.push(rowOf(cellsOf(row, columns)));
+	for (const row of rows) lines.push(rowOf(blank ? cellsOf(row, columns).map((cell, c) => (blank[c] ? '' : cell)) : cellsOf(row, columns)));
 	return lines.join('\n');
 }
 

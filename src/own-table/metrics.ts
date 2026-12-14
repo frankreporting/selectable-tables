@@ -1,6 +1,7 @@
 import type { EditorView } from '@codemirror/view';
 import { Platform } from 'obsidian';
 import type { Measure, Metrics } from './estimate';
+import { PILL_CLASS, PILLS_CLASS } from './pills';
 
 /**
  * The theme's fonts and sizes for a table, read once per editor from a hidden table built as Obsidian builds its
@@ -45,7 +46,11 @@ function probeTable(): HTMLElement {
 		wrap.appendText(' ');
 		wrap.createEl('mark', { text: 'm' });
 	});
-	cell(row, 'td');
+	// A select cell's pills (BMT-207), as the table draws them, for their font, their padding and borders, and the gap between.
+	cell(row, 'td', (wrap) => {
+		const pills = wrap.createDiv(PILLS_CLASS);
+		for (const text of ['Hg', 'x']) pills.createSpan({ cls: ['multi-select-pill', PILL_CLASS] }).createSpan({ cls: 'multi-select-pill-content', text });
+	});
 	cell(row, 'td');
 	const single = wrapper.createEl('table', { cls: 'table-editor' });
 	cell(single.createEl('thead').createEl('tr'), 'th');
@@ -133,10 +138,27 @@ function read(view: EditorView): Metrics {
 		const external = style(probe.querySelector('.external-link'));
 		const box = style(probe);
 		const available = roomIn(probe);
-		const fonts = { body: fontOf(tdStyle), head: fontOf(thStyle), code: fontOf(code), tag: fontOf(tag), bold: fontOf(style(probe.querySelector('strong'))) };
+		const pill = probe.querySelector(`.${PILL_CLASS}`);
+		const pillText = pill?.firstElementChild ?? null;
+		const pillWidth = (pill?.getBoundingClientRect().width ?? 0) - (pillText?.getBoundingClientRect().width ?? 0);
+		const fonts = {
+			body: fontOf(tdStyle),
+			head: fontOf(thStyle),
+			code: fontOf(code),
+			tag: fontOf(tag),
+			bold: fontOf(style(probe.querySelector('strong'))),
+			pill: fontOf(style(pillText)),
+		};
 		const metrics: Metrics = {
 			fonts,
-			extra: { code: across(code), tag: across(tag), link: px(external.paddingLeft) + px(external.paddingRight), mark: across(mark) + px(mark.marginLeft) + px(mark.marginRight) },
+			extra: {
+				code: across(code),
+				tag: across(tag),
+				link: px(external.paddingLeft) + px(external.paddingRight),
+				mark: across(mark) + px(mark.marginLeft) + px(mark.marginRight),
+				pill: Math.max(0, pillWidth),
+			},
+			pillGap: px(style(probe.querySelector(`.${PILLS_CLASS}`)).columnGap),
 			side: { first: sideOf(tds[0]), middle: sideOf(tds[1]), last: sideOf(tds[2]), only: sideOf(tds[3]) },
 			padY: px(wrapStyle.paddingTop) + px(wrapStyle.paddingBottom) + px(tdStyle.paddingTop) + px(tdStyle.paddingBottom),
 			border: px(tdStyle.borderLeftWidth) || 1,
@@ -165,6 +187,7 @@ function read(view: EditorView): Metrics {
 			[fonts.code, probe.querySelector('code')],
 			[fonts.tag, probe.querySelector('.tag')],
 			[fonts.bold, probe.querySelector('strong')],
+			[fonts.pill, pillText],
 		]);
 		return metrics;
 	} finally {

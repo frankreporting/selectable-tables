@@ -31,6 +31,7 @@ test-vault/*/.obsidian/*
 
 # The test vault's large tables, written by scripts/make-table-notes.mjs (npm run test-vault)
 test-vault/*/Table 2000 by 12.md
+test-vault/*/Select table 2000 by 12.md
 test-vault/*/Frozen table 2000 by 12.md
 
 # In-Obsidian check results (scripts/obsidian-check.js)

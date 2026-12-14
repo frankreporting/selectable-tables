@@ -12204,11 +12204,15 @@
 						const status = tasks ? Array.from({ length: tasks.count }, (_, row) => tasks.cellElement({ row: row + 1, column: 1 })) : [];
 						const colors = status.map((td) => {
 							const pill = td?.querySelector('.selectable-tables-pill');
-							return pill ? { text: pill.textContent, color: pill.style.getPropertyValue('--selectable-tables-pill-color'), background: getComputedStyle(pill).backgroundColor } : null;
+							if (!pill) return null;
+							// The pill's color as drawn: which of Obsidian's eight its color variable comes to.
+							const drawn = getComputedStyle(pill);
+							const color = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'].find((name) => drawn.getPropertyValue('--selectable-tables-pill-color').trim() === drawn.getPropertyValue(`--color-${name}`).trim()) ?? drawn.getPropertyValue('--selectable-tables-pill-color').trim();
+							return { text: pill.textContent, color, background: drawn.backgroundColor };
 						});
 						const tag = tasks?.cellElement({ row: 1, column: 2 });
 						const tasksDrawn = { colors, tag: !!tag?.querySelector('a.tag') && !tag.querySelector('.selectable-tables-pill'), pills: pillsWrong(view) };
-						const colorFor = { 'To Do': 'var(--color-red)', 'In Progress': 'var(--color-orange)', Done: 'var(--color-green)' };
+						const colorFor = { 'To Do': 'red', 'In Progress': 'orange', Done: 'green' };
 						check('Selects 1: in Tasks, each Status cell shows its value as one pill, Done in the green its mark gives it and the others in Obsidian\'s colors in list order, tinted; the tag in Notes keeps Obsidian\'s look', colors.length === 5 && colors.every((c) => c && c.color === colorFor[c.text] && c.background !== 'rgba(0, 0, 0, 0)') && tasksDrawn.tag && tasksDrawn.pills.count === 0, tasksDrawn);
 						const recipes = await show(view, 'Recipes');
 						const recipeCells = recipes ? Array.from({ length: recipes.count }, (_, row) => recipes.cellElement({ row: row + 1, column: 1 })) : [];
@@ -12285,7 +12289,7 @@
 						check('Selects 8: the select mark taken out of Tasks\' header draws its cells as plain text, and put back draws the pills again', plain.inTasks === 0 && plain.text === 'Done' && plain.pills.count === 0 && back.inTasks === 5 && back.pills.count === 0, { plain, back });
 
 						// A pill as the check reads it: its value, and gray when its column's list gives it no color.
-						const pillText = (cell) => Array.from(cell?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.style.getPropertyValue('--selectable-tables-pill-color') ? '' : ' gray'}`).join();
+						const pillText = (cell) => Array.from(cell?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.classList.contains('is-unlisted') ? ' gray' : ''}`).join();
 						// Freeze columns up to here writes its mark beside the select mark, and the pills still draw. Recipes is too
 						// narrow to slide, so no frozen columns' copy is drawn: Selects 10 checks the copy in the long table.
 						let recipesNow = await show(view, 'Recipes');

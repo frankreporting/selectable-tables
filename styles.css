@@ -122,9 +122,37 @@
 	--selectable-tables-pill-tint: 28%;
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill .multi-select-pill-content {
-	margin-inline-start: 0;
-	overflow: visible;
+/* Obsidian's eight colors, by class, so pills of a color share their styles (pills.ts). */
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-red {
+	--selectable-tables-pill-color: var(--color-red);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-orange {
+	--selectable-tables-pill-color: var(--color-orange);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-yellow {
+	--selectable-tables-pill-color: var(--color-yellow);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-green {
+	--selectable-tables-pill-color: var(--color-green);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-cyan {
+	--selectable-tables-pill-color: var(--color-cyan);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-blue {
+	--selectable-tables-pill-color: var(--color-blue);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-purple {
+	--selectable-tables-pill-color: var(--color-purple);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-pink {
+	--selectable-tables-pill-color: var(--color-pink);
 }
 
 /*

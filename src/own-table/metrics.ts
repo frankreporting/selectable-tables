@@ -49,7 +49,7 @@ function probeTable(): HTMLElement {
 	// A select cell's pills (BMT-207), as the table draws them, for their font, their padding and borders, and the gap between.
 	cell(row, 'td', (wrap) => {
 		const pills = wrap.createDiv(PILLS_CLASS);
-		for (const text of ['Hg', 'x']) pills.createSpan({ cls: ['multi-select-pill', PILL_CLASS] }).createSpan({ cls: 'multi-select-pill-content', text });
+		for (const text of ['Hg', 'x']) pills.createSpan({ cls: ['multi-select-pill', PILL_CLASS], text });
 	});
 	cell(row, 'td');
 	const single = wrapper.createEl('table', { cls: 'table-editor' });
@@ -139,15 +139,14 @@ function read(view: EditorView): Metrics {
 		const box = style(probe);
 		const available = roomIn(probe);
 		const pill = probe.querySelector(`.${PILL_CLASS}`);
-		const pillText = pill?.firstElementChild ?? null;
-		const pillWidth = (pill?.getBoundingClientRect().width ?? 0) - (pillText?.getBoundingClientRect().width ?? 0);
+		const pillStyle = style(pill);
 		const fonts = {
 			body: fontOf(tdStyle),
 			head: fontOf(thStyle),
 			code: fontOf(code),
 			tag: fontOf(tag),
 			bold: fontOf(style(probe.querySelector('strong'))),
-			pill: fontOf(style(pillText)),
+			pill: fontOf(pillStyle),
 		};
 		const metrics: Metrics = {
 			fonts,
@@ -156,7 +155,7 @@ function read(view: EditorView): Metrics {
 				tag: across(tag),
 				link: px(external.paddingLeft) + px(external.paddingRight),
 				mark: across(mark) + px(mark.marginLeft) + px(mark.marginRight),
-				pill: Math.max(0, pillWidth),
+				pill: across(pillStyle),
 			},
 			pillGap: px(style(probe.querySelector(`.${PILLS_CLASS}`)).columnGap),
 			side: { first: sideOf(tds[0]), middle: sideOf(tds[1]), last: sideOf(tds[2]), only: sideOf(tds[3]) },
@@ -189,7 +188,7 @@ function read(view: EditorView): Metrics {
 			[fonts.tag, probe.querySelector('.tag')],
 			[fonts.bold, probe.querySelector('strong')],
 		];
-		if (!sampled.some(([font]) => font === fonts.pill)) sampled.push([fonts.pill, pillText]);
+		if (!sampled.some(([font]) => font === fonts.pill)) sampled.push([fonts.pill, pill]);
 		readScales(sampled);
 		return metrics;
 	} finally {

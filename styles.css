@@ -114,7 +114,9 @@
 	margin-block: 1px;
 	padding: 0 var(--pill-padding-x);
 	line-height: inherit;
-	white-space: nowrap;
+
+	/* Find's mark splits a pill's text, and each piece is a flex item, which would drop a space at its end. */
+	white-space: pre;
 	cursor: inherit;
 }
 

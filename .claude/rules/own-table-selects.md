@@ -29,4 +29,4 @@ A column can be a list of values, one per cell (single-select) or several (multi
 
 ## How the check script notices
 
-*Selects 1* to *Selects 10*, in the `selects` section (`--only selects`), on *Select columns* and *Select table 2000 by 12*: pills against the text after edits, Undo, a moved column, a freeze command and the mark taken out and put back; each select cell as many lines as estimated; pinned rows deep in the long table; typing over the header cell.
+*Selects 1* to *Selects 11*, in the `selects` section (`--only selects`), on *Select columns* and *Select table 2000 by 12*: pills against the text after edits, Undo, a moved column, a freeze command and the mark taken out and put back; each select cell as many lines as estimated; the frozen columns' copies; pinned rows deep in the long table; typing over the header cell.

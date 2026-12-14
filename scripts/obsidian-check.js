@@ -12284,6 +12284,21 @@
 						const back = { inTasks: pillsIn(under(view, 'Tasks')), pills: pillsWrong(view) };
 						check('Selects 8: the select mark taken out of Tasks\' header draws its cells as plain text, and put back draws the pills again', plain.inTasks === 0 && plain.text === 'Done' && plain.pills.count === 0 && back.inTasks === 5 && back.pills.count === 0, { plain, back });
 
+						// The frozen columns' strip copies the rows' cells as drawn, pills and their colors included.
+						let recipesNow = await show(view, 'Recipes');
+						const stripAt = await selectCell(view, recipesNow, 1, 1);
+						app.commands.executeCommandById('selectable-tables:freeze-columns');
+						await sleep(600);
+						await frames(4);
+						recipesNow = under(view, 'Recipes');
+						const copies = (recipesNow?.boxes ?? []).filter((box) => box.isConnected).flatMap((box) => Array.from(box.querySelectorAll('.selectable-tables-strip tbody > tr:not(.selectable-tables-spacer)')));
+						const copyPills = copies.map((tr) => Array.from(tr.cells[1]?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.style.getPropertyValue('--selectable-tables-pill-color') ? '' : ' gray'}`).join());
+						const realPills = Array.from({ length: recipesNow?.count ?? 0 }, (_, row) => Array.from(recipesNow.cellElement({ row: row + 1, column: 1 })?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.style.getPropertyValue('--selectable-tables-pill-color') ? '' : ' gray'}`).join());
+						const stripped = { at: stripAt, freeze: /%%freeze 0 2%%/.test(view.state.doc.lineAt(recipesNow.from).text), copies: copyPills, real: realPills, pills: pillsWrong(view) };
+						check('Selects 9: Freeze columns up to here on Recipes\' Tags column draws each row\'s pills in the frozen columns\' copy too, as in the row, the gray one gray', stripped.at && stripped.freeze && copyPills.length === realPills.length && copyPills.join('|') === realPills.join('|') && copyPills.includes('Dessert gray,Vegetarian') && stripped.pills.count === 0, stripped);
+						await leave(view);
+						await restore(view, textBefore[note]);
+
 						progress('selects: Select table 2000 by 12');
 						view = await open(bigNote);
 						// The table starts below 40 lines of text, past what the parser reads when the note opens: it's scrolled to first.
@@ -12304,10 +12319,10 @@
 						const pinned = big.pins.source?.rows ?? [];
 						const pinnedPills = (column) => pinned[1]?.cells[column]?.querySelectorAll('.selectable-tables-pill').length ?? 0;
 						const end = { at: where(view), pinnedRows: pinned.length, status: pinnedPills(1), tags: pinnedPills(2), pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5), crashed: crashed(view) };
-						check('Selects 9: in Select table 2000 by 12, the rows at its top and, after Cmd+↓, its pinned rows and the rows at its end show their pills, matching their text, each select cell as many lines tall as estimated', bigAt && end.at === `${big.count},1` && end.pinnedRows === 2 && end.status === 1 && end.tags > 0 && top.pills.count === 0 && top.pills.pills > 0 && end.pills.count === 0 && end.pills.pills > 0 && top.heights.count === 0 && end.heights.count === 0 && end.rows.length === 0 && end.crashed === 0, { bigAt, top, end });
+						check('Selects 10: in Select table 2000 by 12, the rows at its top and, after Cmd+↓, its pinned rows and the rows at its end show their pills, matching their text, each select cell as many lines tall as estimated', bigAt && end.at === `${big.count},1` && end.pinnedRows === 2 && end.status === 1 && end.tags > 0 && top.pills.count === 0 && top.pills.pills > 0 && end.pills.count === 0 && end.pills.pills > 0 && top.heights.count === 0 && end.heights.count === 0 && end.rows.length === 0 && end.crashed === 0, { bigAt, top, end });
 						await leave(view);
 						const bigText = await app.vault.read(app.vault.getAbstractFileByPath(`${bigNote}.md`));
-						check('Selects 10: nothing crashed, and both notes are as they were', crashed(view) === 0 && view.state.doc.toString() === textBefore[bigNote] && bigText === textBefore[bigNote], { crashed: crashed(view) });
+						check('Selects 11: nothing crashed, and both notes are as they were', crashed(view) === 0 && view.state.doc.toString() === textBefore[bigNote] && bigText === textBefore[bigNote], { crashed: crashed(view) });
 					} catch (error) {
 						check('Selects: the section ran to its end', false, String(error?.stack ?? error));
 					} finally {

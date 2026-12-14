@@ -180,15 +180,17 @@ function read(view: EditorView): Metrics {
 			// Obsidian runs in WebKit only on an iPhone or iPad.
 			webkit: Platform.isIosApp,
 		};
-		// Read last, as the samples go in the probe's cells.
-		readScales([
+		// Read last, as the samples go in the probe's cells. Scales are kept by font, so a pill's font, most often the
+		// body's, is sampled only when it's a font of its own: a theme's pill styles would otherwise set every cell's scale.
+		const sampled: [string, Element | null][] = [
 			[fonts.body, wrap],
 			[fonts.head, th?.firstElementChild ?? null],
 			[fonts.code, probe.querySelector('code')],
 			[fonts.tag, probe.querySelector('.tag')],
 			[fonts.bold, probe.querySelector('strong')],
-			[fonts.pill, pillText],
-		]);
+		];
+		if (!sampled.some(([font]) => font === fonts.pill)) sampled.push([fonts.pill, pillText]);
+		readScales(sampled);
 		return metrics;
 	} finally {
 		stand.remove();

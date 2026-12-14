@@ -4,15 +4,22 @@
  * sizes are read once per editor (metrics.ts); text is measured by `Measure`, a canvas in Obsidian.
  */
 
-import { hasMark } from '../editor/freeze-mark';
+import { hasAnyMark } from '../editor/freeze-mark';
 
 /** The width of some text in a CSS font. */
 export type Measure = (font: string, text: string) => number;
 
 export interface Metrics {
-	fonts: { body: string; head: string; code: string; tag: string; bold: string };
-	/** Room a styled span takes beside its text: code's, a tag's and a highlight's padding and borders, a link's icon. */
-	extra: { code: number; tag: number; link: number; mark: number };
+	fonts: { body: string; head: string; code: string; tag: string; bold: string; pill: string };
+	/**
+	 * Room a styled span takes beside its text: code's, a tag's and a highlight's padding and borders, a link's icon, and
+	 * a select column's pill's (BMT-207).
+	 */
+	extra: { code: number; tag: number; link: number; mark: number; pill: number };
+	/** The room between two pills in a select cell, beside each other. */
+	pillGap: number;
+	/** The room between two lines of pills in a select cell, beyond the line height. */
+	pillLineGap: number;
 	/** Room a cell takes beside its text, by where its column sits: its padding, and half its side borders. */
 	side: { first: number; middle: number; last: number; only: number };
 	/** Padding above and below a cell's text. */
@@ -58,6 +65,10 @@ export interface Words {
 	/** Its widest word, and its widest line kept on one line. */
 	min: number;
 	max: number;
+	/** Room between its lines beyond the line height, as lines of pills have. */
+	gap?: number;
+	/** It wraps as soon as a line is wider than its room, as pills in a flex box do, without the half pixel text gets. */
+	exact?: boolean;
 }
 
 /** Markdown that changes how a cell's text measures: code, embeds, links, bold, highlights, strikethrough, tags. */
@@ -69,12 +80,12 @@ const PLAYER = /<(audio|video|img|iframe)\b/i;
  * Measures a cell's Markdown, a header cell's in the header's font. A word runs on across styled spans until a
  * space: `**bold**,` is one word. Where the theme keeps every space (`break-spaces`, as the default theme does), each
  * space takes room and a line breaks only after its spaces, so a word not last on its line takes its spaces with it,
- * which is what sets a column's narrowest width there. A header cell holding a freeze mark drops its spaces
+ * which is what sets a column's narrowest width there. A header cell holding a mark drops its spaces
  * (styles.css), as a theme with `normal` does for every cell: a run of spaces is one, and none ends a line.
  */
 export function measureCell(text: string, metrics: Metrics, header: boolean, measure: Measure): Words {
 	const base = header ? metrics.fonts.head : metrics.fonts.body;
-	const keep = metrics.keepSpaces && !(header && hasMark(text));
+	const keep = metrics.keepSpaces && !(header && hasAnyMark(text));
 	const runs: number[] = [];
 	let embed = PLAYER.test(text);
 	let min = 0;
@@ -151,6 +162,25 @@ export function measureCell(text: string, metrics: Metrics, header: boolean, mea
 	return { runs, keep, embed, min, max };
 }
 
+/**
+ * Measures a select cell's values, each drawn as a pill (BMT-207): its text in the pill's font plus the pill's padding
+ * and borders, with the gap between pills. A pill wraps whole, never inside, so the cell's narrowest width is its
+ * widest pill. Each line of pills takes a line's height, and the room between two lines of pills more (styles.css).
+ */
+export function measurePills(values: readonly string[], metrics: Metrics, measure: Measure): Words {
+	const runs: number[] = [];
+	let min = 0;
+	let max = 0;
+	values.forEach((value, i) => {
+		const width = measure(metrics.fonts.pill, value) + metrics.extra.pill;
+		min = Math.max(min, width);
+		max += width + (i ? metrics.pillGap : 0);
+		runs.push(width, metrics.pillGap);
+	});
+	runs.push(NaN);
+	return { runs, keep: false, embed: false, min, max, gap: metrics.pillLineGap, exact: true };
+}
+
 /** Room taken by something that loads later, until it does. */
 const EMBED_WIDTH = 40;
 /** Lines added for something that loads later. */
@@ -163,6 +193,7 @@ export function linesAt(words: Words, width: number): number {
 	let wrapped = 1;
 	let space = 0;
 	const { runs, keep } = words;
+	const slack = words.exact ? 0 : 0.5;
 	for (let i = 0; i < runs.length; i += 2) {
 		const w = runs[i]!;
 		if (Number.isNaN(w)) {
@@ -174,7 +205,7 @@ export function linesAt(words: Words, width: number): number {
 		}
 		// Where spaces take room, a word that isn't last on its line breaks only after its spaces.
 		const need = w + (keep && !Number.isNaN(runs[i + 2]!) ? runs[i + 1]! : 0);
-		if (used && used + space + need > width + 0.5) {
+		if (used && used + space + need > width + slack) {
 			wrapped++;
 			used = w;
 		} else used += (used ? space : 0) + w;
@@ -248,9 +279,10 @@ function shareAsWebKit(least: readonly number[], most: readonly number[], room: 
 /** A row's height, from its cells at the columns' widths. */
 export function rowHeight(cells: readonly Words[], widths: readonly number[], metrics: Metrics, header: boolean): number {
 	const lineHeight = header ? metrics.headLineHeight : metrics.lineHeight;
-	let lines = 1;
+	let content = lineHeight;
 	cells.forEach((words, c) => {
-		lines = Math.max(lines, linesAt(words, (widths[c] ?? 0) - sideOf(c, widths.length, metrics)));
+		const lines = linesAt(words, (widths[c] ?? 0) - sideOf(c, widths.length, metrics));
+		content = Math.max(content, lines * lineHeight + (lines - 1) * (words.gap ?? 0));
 	});
-	return lines * lineHeight + metrics.padY + metrics.border;
+	return content + metrics.padY + metrics.border;
 }

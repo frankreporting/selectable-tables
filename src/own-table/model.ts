@@ -5,11 +5,13 @@ import { CELL_CLASS, HOLDS_CELL_CLASS } from '../editor/cells';
 import { type Bounds, boundsOf, type Grid, sameCell, writesCell } from '../editor/decide';
 import { OWN_BORDERS_CLASS } from '../editor/freeze';
 import { markedCells } from '../editor/freeze-mark';
+import { hasSelects, selectsOf, type SelectList, splitValues } from '../editor/select-mark';
+import { fillPills } from './pills';
 import { readRowLook, type RowRead } from '../editor/theme-paint';
 import { type DrawnTable, openCells } from '../editor/layout';
 import { type Cell, cellSource, rowCells, type Span } from '../editor/table-text';
 import { announce, cellMessage, letGo, spokenText } from './announce';
-import { fitColumns, measureCell, type Metrics, rowHeight, type Words } from './estimate';
+import { fitColumns, linesAt, measureCell, measurePills, type Metrics, rowHeight, sideOf, type Words } from './estimate';
 import { Bar, SLIDE_VARIABLE, SLIDES_CLASS, TIMELINE_VARIABLE, usesBars } from './bar';
 import type { HeadPlace } from './header';
 import { blockCount, blockHeight, blockOf, blockRows, blockSpans, bodyLayout, topInBlock } from './blocks';
@@ -364,6 +366,9 @@ export class Model implements Span, DrawnTable, DragTable {
 	// The shape, from the text.
 	private columns = 0;
 	private aligns: Align[] = [];
+	/** Each column's select list from the header, null for an ordinary column (BMT-207), and them as compared. */
+	private selects: (SelectList | null)[] = [];
+	private selectsKey = '';
 	private widths: number[] = [];
 	private headWords: Words[] = [];
 	private rowWords: Words[][] = [];
@@ -1452,6 +1457,18 @@ export class Model implements Span, DrawnTable, DragTable {
 		return this.shaped ? this.generation : 0;
 	}
 
+	/** For the check script: a row's height as estimated from its text at the columns' widths, -1 for the header. */
+	estimatedHeight(row: number): number | null {
+		const words = row < 0 ? this.headWords : this.rowWords[row];
+		return words && this.metrics ? rowHeight(words, this.widths, this.metrics, row < 0) : null;
+	}
+
+	/** For the check script: how many lines a cell is estimated to take at its column's width, -1 for the header's row. */
+	estimatedLines(row: number, column: number): number | null {
+		const words = (row < 0 ? this.headWords : this.rowWords[row])?.[column];
+		return words && this.metrics ? linesAt(words, (this.widths[column] ?? 0) - sideOf(column, this.widths.length, this.metrics)) : null;
+	}
+
 	/**
 	 * A block's height, with the box's padding above the first and below the last, as estimated: below a table that
 	 * slides, with room for its bar.
@@ -1480,6 +1497,12 @@ export class Model implements Span, DrawnTable, DragTable {
 		const realigned = aligns.some((align, c) => align !== this.aligns[c]);
 		this.aligns = aligns;
 		this.metrics = metrics;
+		// A select list made, changed or taken away changes how its column's cells draw and measure: every row is drawn anew.
+		const selects = selectsOf(headLine, columns);
+		const selectsKey = JSON.stringify(selects);
+		const reselected = selectsKey !== this.selectsKey;
+		this.selects = selects;
+		this.selectsKey = selectsKey;
 		this.headWords = cellsOf(headLine, columns).map((text) => this.withMedia(text, true, measureCell(text, metrics, true, measure)));
 		this.rowWords = lines.map((line) => this.measureRow(line));
 		this.widths = this.fit();
@@ -1492,7 +1515,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.stale = false;
 		this.generation++;
 		this.text = doc;
-		if (changedColumns) this.redrawAll();
+		if (changedColumns || reselected) this.redrawAll();
 		else if (realigned) {
 			// Only the delimiter row changed, as Align does: a row's text is the same, so each drawn row, the header and the
 			// open cell's row included, is drawn again, in place, with its column's new alignment.
@@ -1505,7 +1528,9 @@ export class Model implements Span, DrawnTable, DragTable {
 	}
 
 	private measureRow(line: string): Words[] {
-		return cellsOf(line, this.columns).map((text) => this.withMedia(text, false, measureCell(text, this.metrics!, false, measure)));
+		return cellsOf(line, this.columns).map((text, column) =>
+			this.selects[column] ? measurePills(splitValues(text), this.metrics!, measure) : this.withMedia(text, false, measureCell(text, this.metrics!, false, measure)),
+		);
 	}
 
 	/** A cell's words, as wide as its picture or player measured, once it has been. */
@@ -1679,8 +1704,11 @@ export class Model implements Span, DrawnTable, DragTable {
 		}
 		// The table may have a column fewer: its columns are counted again from every row, as `shape` does.
 		if (headWidth < this.columns && is.length < this.columns && (narrower || rowCells(oldHead).length >= this.columns)) return false;
+		const headChanged = !sameCells(oldHead, head, this.columns, -1);
+		// A select list made, changed or taken away changes how its column's cells measure and draw: the shape is worked out again.
+		if (headChanged && JSON.stringify(selectsOf(head, this.columns)) !== this.selectsKey) return false;
 		let taller = false;
-		if (!sameCells(oldHead, head, this.columns, -1)) {
+		if (headChanged) {
 			this.headWords = cellsOf(head, this.columns).map((text) => this.withMedia(text, true, measureCell(text, this.metrics!, true, measure)));
 			const was = this.headHeight;
 			this.estimateHead();
@@ -2271,7 +2299,10 @@ export class Model implements Span, DrawnTable, DragTable {
 		// The rows' embeds and post-processors' children, kept until the last of these rows leaves.
 		const batch: Batch = { component: new Component(), rows: 0 };
 		this.component.addChild(batch.component);
-		void MarkdownRenderer.render(this.app, markdownOf(header, rows, this.columns, this.aligns), holder, path, batch.component);
+		// A select column's body cells are left empty for the renderer, and filled with their pills below (BMT-207).
+		const selects = selectsOf(header, this.columns);
+		const blank = hasSelects(selects) ? selects.map((list) => list !== null) : undefined;
+		void MarkdownRenderer.render(this.app, markdownOf(header, rows, this.columns, this.aligns, blank), holder, path, batch.component);
 		const page = view.dom.ownerDocument;
 		const out: HTMLTableRowElement[] = [];
 		for (const rendered of Array.from(holder.querySelector('table')?.rows ?? [])) {
@@ -2288,6 +2319,14 @@ export class Model implements Span, DrawnTable, DragTable {
 				}
 			}
 			while (tr.cells.length < this.columns) tr.insertCell().append(cellBox(page));
+			const source = blank && out.length ? rows[out.length - 1] : undefined;
+			if (source !== undefined) {
+				const cells = cellsOf(source, this.columns);
+				selects.forEach((list, column) => {
+					const box = tr.cells[column]?.firstElementChild;
+					if (list && box?.instanceOf(HTMLElement)) fillPills(box, list, cells[column] ?? '');
+				});
+			}
 			// The handles for dragging a row or a column, as Obsidian's table puts them: the header comes first.
 			addGrips(tr, !out.length);
 			this.batchOf.set(tr, batch);

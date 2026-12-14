@@ -206,7 +206,7 @@
 		// window.__checkTypingOnly instead, only the section on typing over a selected cell, with window.__checkLinksOnly instead,
 		// only the section on following links from a cell, with window.__checkDefaultFreezeOnly instead, only the section on
 		// freezing tables by default, with window.__checkOneHeaderOnly instead, only the section on a long table's one
-		// header. With window.__checkEarlierOnly
+		// header, with window.__checkSelectsOnly instead, only the section on select columns' pills. With window.__checkEarlierOnly
 		// instead of __checkCellsOnly, only the sections before the cells'. With
 		// window.__checkFallbackOnly instead, only the last section: Obsidian's own tables where the plugin's doesn't draw.
 		// The note texts are put back as they were, and so is the plugin's table.
@@ -1581,7 +1581,7 @@
 				// window.__checkEarlierOnly runs only the sections before the cells'.
 				if (window.__checkEarlierOnly) break ownSections;
 
-				if (!window.__checkFrozenCellsOnly && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly && !window.__checkLinksOnly && !window.__checkDefaultFreezeOnly && !window.__checkOneHeaderOnly && !window.__checkLayoutsOnly) {
+				if (!window.__checkFrozenCellsOnly && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly && !window.__checkLinksOnly && !window.__checkDefaultFreezeOnly && !window.__checkOneHeaderOnly && !window.__checkLayoutsOnly && !window.__checkSelectsOnly) {
 					// --- Editing a cell of the plugin's table (STA-81): a press or Enter opens it in Obsidian's own editor,
 					// borrowed, and every change goes to the note as Obsidian's own cell writes it. Real keys and presses, through
 					// the window's debugger, since the cell's editor is Obsidian's. Run alone with window.__checkCellsOnly = true.
@@ -12036,6 +12036,328 @@
 							if (file && textBefore[key] !== undefined && (await app.vault.read(file)) !== textBefore[key]) await app.vault.modify(file, textBefore[key]);
 						}
 						preview.setClickSelects(false);
+						preview.use(false);
+						await sleep(300);
+					}
+				}
+				// --- Select columns (BMT-207): a mark after a column's header name, %%select …%% or %%multiselect …%%, makes its
+				// body cells draw their values, split on commas, as colored pills, and a value not on the list as a gray pill. In
+				// Select columns and Select table 2000 by 12: the pills match each cell's text after edits, Undo, a moved column and
+				// a freeze command, rows of pills are as tall as estimated, pinned rows deep in the long table draw them, and typing
+				// over the header cell keeps the mark. Alone with window.__checkCellsOnly and __checkSelectsOnly both true.
+				if (!window.__checkCellsOnly || window.__checkSelectsOnly) {
+					preview.use(true);
+					await sleep(400);
+					const codes = { Escape: 27, Enter: 13, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
+					const key = async (name, { alt, ctrl, meta, shift } = {}) => {
+						const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (shift ? 8 : 0);
+						const code = codes[name] ?? name.toUpperCase().charCodeAt(0);
+						const text = name.length === 1 && !(modifiers & 6) ? name : '';
+						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: code, modifiers, unmodifiedText: macChar(name), text };
+						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown' });
+						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await settle();
+					};
+					const pointAt = async ({ x, y }) => {
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+						await sleep(350);
+					};
+					const where = (view) => {
+						const selected = preview.cells(view)?.selected;
+						return selected ? `${selected.row},${selected.column}` : '-';
+					};
+					// Selects a cell as a hand would: a press opens it, and Escape selects it.
+					const selectCell = async (view, model, row, column) => {
+						const td = model.cellElement({ row, column });
+						if (!td) return false;
+						const r = td.getBoundingClientRect();
+						await pointAt({ x: r.left + 6, y: r.top + r.height / 2 });
+						await key('Escape');
+						return where(view) === `${row},${column}`;
+					};
+					const leave = async (view) => {
+						for (let i = 0; i < 3; i++) await key('Escape');
+						view.dispatch({ selection: { anchor: 0 } });
+						await sleep(150);
+					};
+					// A table's cells and a header cell's list, read here on their own, not with the plugin's code.
+					const cellsOfLine = (line) =>
+						line
+							.trim()
+							.replace(/^\|/, '')
+							.replace(/(?<!\\)\|$/, '')
+							.split(/(?<!\\)\|/)
+							.map((cell) => cell.trim());
+					const COLORS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'];
+					const isColor = (text) => COLORS.includes(text.toLowerCase()) || /^#[0-9a-f]{3,8}$/i.test(text) || (/^[a-z]+$/i.test(text) && CSS.supports('color', text));
+					const listOf = (cell) => {
+						const match = /%%\s*(multiselect|select)(?=\s|%%)(.*?)%%/.exec(cell.replace(/(`+)[^`]+\1/g, ''));
+						if (!match) return null;
+						return match[2]
+							.split(',')
+							.map((part) => part.trim())
+							.filter(Boolean)
+							.map((part) => {
+								const colored = /^(.*?)\s*\(([^()]*)\)$/.exec(part);
+								return colored && colored[1] && isColor(colored[2].trim()) ? colored[1] : part;
+							});
+					};
+					const valuesOf = (text) =>
+						text
+							.replace(/%%.*?%%/g, '')
+							.replace(/\\\|/g, '|')
+							.split(',')
+							.map((part) => part.trim())
+							.filter(Boolean);
+					const px = (value) => parseFloat(value) || 0;
+					// Every drawn select cell's pills are its values, in order, gray exactly where a value isn't on the list, each one
+					// line tall by its margin box and inside its cell; no other cell, and no header cell, holds a pill.
+					const pillsWrong = (view) => {
+						const wrong = [];
+						let pills = 0;
+						for (const model of models(view)) {
+							if (!model.shown) continue;
+							const header = view.state.doc.lineAt(model.from);
+							const lists = cellsOfLine(header.text).map(listOf);
+							if (model.boxes[0]?.querySelector('thead .selectable-tables-pill')) wrong.push({ table: model.from, header: 'holds a pill' });
+							for (const { row, tr } of model.drawnRows()) {
+								if (!tr.isConnected || row >= model.count) continue;
+								const cells = cellsOfLine(view.state.doc.line(header.number + 2 + row).text);
+								Array.from(tr.cells).forEach((td, column) => {
+									const list = lists[column];
+									const drawn = Array.from(td.querySelectorAll('.selectable-tables-pill'));
+									pills += drawn.length;
+									const texts = drawn.map((el) => el.textContent);
+									const want = list ? valuesOf(cells[column] ?? '') : [];
+									const gray = drawn.map((el) => el.classList.contains('is-unlisted')).join();
+									const wantGray = want.map((value) => !list.includes(value)).join();
+									if (texts.join('\u0001') !== want.join('\u0001') || gray !== wantGray) wrong.push({ table: model.from, row, column, texts, want, gray, wantGray });
+									if (!drawn.length) return;
+									const wrapper = td.querySelector(':scope > .table-cell-wrapper');
+									const tdStyle = getComputedStyle(td);
+									const box = td.getBoundingClientRect();
+									const right = box.right - px(tdStyle.paddingRight) - px(tdStyle.borderRightWidth) - (wrapper ? px(getComputedStyle(wrapper).paddingRight) : 0);
+									const lineHeight = px(getComputedStyle(wrapper ?? td).lineHeight);
+									for (const el of drawn) {
+										const r = el.getBoundingClientRect();
+										const content = el.firstElementChild;
+										if (r.right > right + 1 || r.height + px(getComputedStyle(el).marginTop) + px(getComputedStyle(el).marginBottom) > lineHeight + 0.5 || (content && content.scrollWidth > content.clientWidth + 1)) wrong.push({ table: model.from, row, column, cut: el.textContent, right: r.right, room: right, height: r.height, lineHeight });
+									}
+								});
+							}
+						}
+						return { wrong: wrong.slice(0, 6), count: wrong.length, pills };
+					};
+					// Each drawn select cell takes as many lines as estimated, a pill's line each, and a row its select cells set the
+					// height of is as tall as estimated, within a pixel.
+					const heightsWrong = (view) => {
+						const wrong = [];
+						let cells = 0;
+						for (const model of models(view)) {
+							if (!model.shown) continue;
+							const lists = cellsOfLine(view.state.doc.lineAt(model.from).text).map(listOf);
+							const metrics = model.metrics;
+							for (const { row, tr } of model.drawnRows()) {
+								if (!tr.isConnected || row >= model.count || !metrics) continue;
+								const height = tr.getBoundingClientRect().height;
+								const estimate = model.estimatedHeight(row);
+								lists.forEach((list, column) => {
+									if (!list) return;
+									const pills = Array.from(tr.cells[column]?.querySelectorAll('.selectable-tables-pill') ?? []);
+									const tops = new Set(pills.map((el) => Math.round(el.getBoundingClientRect().top)));
+									const lines = model.estimatedLines(row, column);
+									cells++;
+									if (pills.length && tops.size !== lines) wrong.push({ table: model.from, row, column, drawnLines: tops.size, lines, columnWidth: model.widths?.[column], room: pills[0].parentElement.parentElement.getBoundingClientRect().width, pills: pills.map((el) => el.getBoundingClientRect().width) });
+									const ownHeight = lines * metrics.lineHeight + (lines - 1) * metrics.pillLineGap + metrics.padY + metrics.border;
+									if (pills.length && Math.abs(ownHeight - estimate) < 0.01 && Math.abs(height - estimate) > 1) wrong.push({ table: model.from, row, column, height, estimate });
+								});
+							}
+						}
+						return { wrong: wrong.slice(0, 6), count: wrong.length, cells };
+					};
+					const note = 'Select columns';
+					const bigNote = 'Select table 2000 by 12';
+					const textBefore = {};
+					for (const name of [note, bigNote]) {
+						const file = app.vault.getAbstractFileByPath(`${name}.md`);
+						if (file) textBefore[name] = await app.vault.read(file);
+					}
+					const under = (view, heading) => {
+						const at = view.state.doc.toString().indexOf(`## ${heading}`);
+						return models(view).find((model) => model.from > at) ?? null;
+					};
+					const show = async (view, heading) => {
+						const at = view.state.doc.toString().indexOf(`## ${heading}`);
+						view.dispatch({ effects: view.constructor.scrollIntoView(Math.max(0, at), { y: 'start' }) });
+						await sleep(400);
+						await frames(3);
+						return under(view, heading);
+					};
+					const headerCell = (view, model, column) => cellsOfLine(view.state.doc.lineAt(model.from).text)[column] ?? '';
+					try {
+						if (!textBefore[note] || !textBefore[bigNote]) throw new Error(`missing ${!textBefore[note] ? note : bigNote}: npm run test-vault writes the long one`);
+						let view = await open(note);
+						progress('selects: the sample tables');
+						let tasks = await show(view, 'Tasks');
+						const status = tasks ? Array.from({ length: tasks.count }, (_, row) => tasks.cellElement({ row: row + 1, column: 1 })) : [];
+						const colors = status.map((td) => {
+							const pill = td?.querySelector('.selectable-tables-pill');
+							if (!pill) return null;
+							// The pill's color as drawn: which of Obsidian's eight its color variable comes to.
+							const drawn = getComputedStyle(pill);
+							const color = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'].find((name) => drawn.getPropertyValue('--selectable-tables-pill-color').trim() === drawn.getPropertyValue(`--color-${name}`).trim()) ?? drawn.getPropertyValue('--selectable-tables-pill-color').trim();
+							return { text: pill.textContent, color, background: drawn.backgroundColor };
+						});
+						const tag = tasks?.cellElement({ row: 1, column: 2 });
+						const tasksDrawn = { colors, tag: !!tag?.querySelector('a.tag') && !tag.querySelector('.selectable-tables-pill'), pills: pillsWrong(view) };
+						const colorFor = { 'To Do': 'red', 'In Progress': 'orange', Done: 'green' };
+						check('Selects 1: in Tasks, each Status cell shows its value as one pill, Done in the green its mark gives it and the others in Obsidian\'s colors in list order, tinted; the tag in Notes keeps Obsidian\'s look', colors.length === 5 && colors.every((c) => c && c.color === colorFor[c.text] && c.background !== 'rgba(0, 0, 0, 0)') && tasksDrawn.tag && tasksDrawn.pills.count === 0, tasksDrawn);
+						const recipes = await show(view, 'Recipes');
+						const recipeCells = recipes ? Array.from({ length: recipes.count }, (_, row) => recipes.cellElement({ row: row + 1, column: 1 })) : [];
+						const salad = recipeCells[5];
+						const saladTops = new Set(Array.from(salad?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => Math.round(el.getBoundingClientRect().top)));
+						const cake = Array.from(recipeCells[4]?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => ({ text: el.textContent, gray: el.classList.contains('is-unlisted'), color: getComputedStyle(el).borderColor }));
+						const recipesDrawn = { pills: pillsWrong(view), heights: heightsWrong(view), saladPills: salad?.querySelectorAll('.selectable-tables-pill').length, saladLines: saladTops.size, cake };
+						check('Selects 2: in Recipes, a Tags cell shows a pill for each value, the pills wrap between each other in the four-tag cell, none is cut off or broken inside, and each cell takes the lines estimated for it', recipesDrawn.saladPills === 4 && recipesDrawn.saladLines > 1 && recipesDrawn.pills.count === 0 && recipesDrawn.heights.count === 0 && recipesDrawn.heights.cells > 0, recipesDrawn);
+						check('Selects 3: in Recipes, Dessert, which isn\'t on the list, shows as a gray pill beside Vegetarian\'s colored one', cake.length === 2 && cake[0].text === 'Dessert' && cake[0].gray && !cake[1].gray && cake[0].color !== cake[1].color, cake);
+
+						progress('selects: typing over the header cell');
+						tasks = await show(view, 'Tasks');
+						const markWas = headerCell(view, tasks, 1);
+						const picked = await selectCell(view, tasks, 0, 1);
+						await realType('State');
+						await key('Escape');
+						await sleep(300);
+						tasks = under(view, 'Tasks');
+						const typed = { picked, header: headerCell(view, tasks, 1), pills: pillsWrong(view), shown: tasks?.cellElement({ row: 1, column: 1 })?.querySelectorAll('.selectable-tables-pill').length };
+						check('Selects 4: typing State over Tasks\' selected Status header cell, then Escape, makes it read State with its select mark kept after it, and the pills still draw', picked && typed.header === `State ${markWas.slice(markWas.indexOf('%%'))}` && typed.shown === 1 && typed.pills.count === 0 && typed.pills.pills > 0, { ...typed, markWas });
+						await leave(view);
+						await restore(view, textBefore[note]);
+
+						progress('selects: a freeze command, a moved column, an edit and Undo');
+						tasks = await show(view, 'Tasks');
+						const frozeAt = await selectCell(view, tasks, 1, 0);
+						app.commands.executeCommandById('selectable-tables:freeze-rows');
+						await sleep(500);
+						tasks = under(view, 'Tasks');
+						const frozen = { at: frozeAt, freeze: /%%freeze 2 0%%/.test(view.state.doc.lineAt(tasks.from).text), list: listOf(headerCell(view, tasks, 1)), pills: pillsWrong(view) };
+						check('Selects 5: Freeze rows up to here on Tasks\' first row writes the freeze mark, leaves the select mark as it was, and the pills still draw', frozen.at && frozen.freeze && frozen.list?.join() === 'To Do,In Progress,Done' && frozen.pills.count === 0 && frozen.pills.pills > 0, frozen);
+						await leave(view);
+						await restore(view, textBefore[note]);
+						tasks = await show(view, 'Tasks');
+						const movedAt = await selectCell(view, tasks, 1, 1);
+						app.commands.executeCommandById('selectable-tables:table-col-left');
+						await sleep(500);
+						tasks = under(view, 'Tasks');
+						const moved = { at: movedAt, first: listOf(headerCell(view, tasks, 0))?.length ?? 0, second: listOf(headerCell(view, tasks, 1)), pills: pillsWrong(view), inFirst: tasks.cellElement({ row: 2, column: 0 })?.querySelectorAll('.selectable-tables-pill').length };
+						check('Selects 6: Move column left on Status takes its mark with it, and its pills draw in its new place, none in the column now beside it', moved.at && moved.first === 3 && moved.second === null && moved.inFirst === 1 && moved.pills.count === 0, moved);
+						await leave(view);
+						await restore(view, textBefore[note]);
+						tasks = await show(view, 'Tasks');
+						const line = view.state.doc.line(view.state.doc.lineAt(tasks.from).number + 3);
+						const at = line.from + line.text.indexOf('In Progress') + 'In Progress'.length;
+						view.dispatch({ changes: { from: at, insert: ', Later' } });
+						await sleep(400);
+						await frames(3);
+						const edited = { pills: pillsWrong(view), later: Array.from(under(view, 'Tasks')?.cellElement({ row: 2, column: 1 })?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.classList.contains('is-unlisted') ? ' gray' : ''}`) };
+						const head = view.state.doc.lineAt(under(view, 'Tasks').from);
+						const markEnd = head.from + head.text.indexOf('Done (green)') + 'Done (green)'.length;
+						view.dispatch({ changes: { from: markEnd, insert: ', Later' } });
+						await sleep(400);
+						await frames(3);
+						const listed = { pills: pillsWrong(view), later: Array.from(under(view, 'Tasks')?.cellElement({ row: 2, column: 1 })?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.classList.contains('is-unlisted') ? ' gray' : ''}`) };
+						await key('z', { meta: true });
+						await sleep(300);
+						await key('z', { meta: true });
+						await sleep(400);
+						await frames(3);
+						const undone = { same: view.state.doc.toString() === textBefore[note], pills: pillsWrong(view) };
+						check('Selects 7: a value added to a Status cell\'s text draws as a gray pill, added to the list it takes a color, and Undo puts both back, the pills matching the text each time', edited.later.join() === 'In Progress,Later gray' && listed.later.join() === 'In Progress,Later' && edited.pills.count === 0 && listed.pills.count === 0 && undone.same && undone.pills.count === 0, { edited, listed, undone });
+						const noMark = view.state.doc.lineAt(under(view, 'Tasks').from);
+						const markFrom = noMark.from + noMark.text.indexOf(' %%select');
+						view.dispatch({ changes: { from: markFrom, to: noMark.from + noMark.text.indexOf('%%', noMark.text.indexOf('%%select') + 2) + 2 } });
+						await sleep(400);
+						await frames(3);
+						const pillsIn = (model) => (model?.boxes ?? []).reduce((sum, box) => sum + box.querySelectorAll('.selectable-tables-pill').length, 0);
+						const plain = { inTasks: pillsIn(under(view, 'Tasks')), pills: pillsWrong(view), text: under(view, 'Tasks')?.cellElement({ row: 1, column: 1 })?.textContent.trim() };
+						await restore(view, textBefore[note]);
+						await sleep(300);
+						await frames(3);
+						const back = { inTasks: pillsIn(under(view, 'Tasks')), pills: pillsWrong(view) };
+						check('Selects 8: the select mark taken out of Tasks\' header draws its cells as plain text, and put back draws the pills again', plain.inTasks === 0 && plain.text === 'Done' && plain.pills.count === 0 && back.inTasks === 5 && back.pills.count === 0, { plain, back });
+
+						// A pill as the check reads it: its value, and gray when its column's list gives it no color.
+						const pillText = (cell) => Array.from(cell?.querySelectorAll('.selectable-tables-pill') ?? []).map((el) => `${el.textContent}${el.classList.contains('is-unlisted') ? ' gray' : ''}`).join();
+						// Freeze columns up to here writes its mark beside the select mark, and the pills still draw. Recipes is too
+						// narrow to slide, so no frozen columns' copy is drawn: Selects 10 checks the copy in the long table.
+						let recipesNow = await show(view, 'Recipes');
+						const stripAt = await selectCell(view, recipesNow, 1, 1);
+						app.commands.executeCommandById('selectable-tables:freeze-columns');
+						await sleep(600);
+						await frames(4);
+						recipesNow = under(view, 'Recipes');
+						const recipesHead = view.state.doc.lineAt(recipesNow.from).text;
+						const realPills = Array.from({ length: recipesNow?.count ?? 0 }, (_, row) => pillText(recipesNow.cellElement({ row: row + 1, column: 1 })));
+						const stripped = { at: stripAt, freeze: /%%freeze 0 2%%/.test(recipesHead), select: /%%multiselect [^%]*%%/.test(recipesHead), real: realPills, pills: pillsWrong(view) };
+						check('Selects 9: Freeze columns up to here on Recipes\' Tags column writes its mark and keeps the select mark, and the pills still draw, matching their text, the gray one gray', stripped.at && stripped.freeze && stripped.select && realPills.includes('Dessert gray,Vegetarian') && stripped.pills.count === 0 && stripped.pills.pills > 0, stripped);
+						await leave(view);
+						await restore(view, textBefore[note]);
+
+						progress('selects: Select table 2000 by 12');
+						view = await open(bigNote);
+						// The table starts below 40 lines of text, past what the parser reads when the note opens: it's scrolled to first.
+						const firstRow = view.state.doc.toString().indexOf('\n|') + 1;
+						for (let i = 0; i < 30 && !models(view)[0]; i++) {
+							view.dispatch({ effects: view.constructor.scrollIntoView(firstRow, { y: 'start' }) });
+							await sleep(150);
+						}
+						await drawTable(view, () => models(view)[0]);
+						let big = models(view)[0];
+						if (!big) throw new Error(`no table found in ${bigNote}`);
+						// The frozen columns' copy of each drawn row, its Status and Tags cells against the real row's: the table
+						// freezes its first three columns, and slides.
+						const stripWrong = (model) => {
+							const copies = (model?.boxes ?? []).filter((box) => box.isConnected).flatMap((box) => Array.from(box.querySelectorAll('.selectable-tables-strip tbody > tr:not(.selectable-tables-spacer)')));
+							const wrong = [];
+							let pills = 0;
+							let compared = 0;
+							for (const tr of copies) {
+								// The copy's real row, as a press on it finds it.
+								const real = model.pins.realRow(tr);
+								if (!real) continue;
+								compared++;
+								for (const column of [1, 2]) {
+									const copy = pillText(tr.cells[column]);
+									const drawn = pillText(real.cells[column]);
+									pills += tr.cells[column]?.querySelectorAll('.selectable-tables-pill').length ?? 0;
+									if (copy !== drawn && wrong.length < 5) wrong.push({ row: real.rowIndex, column, copy, real: drawn });
+								}
+							}
+							return { copies: compared, pills, wrong };
+						};
+						const top = { pills: pillsWrong(view), heights: heightsWrong(view), strip: stripWrong(big) };
+						const bigAt = await selectCell(view, big, 3, 1);
+						await key('ArrowDown', { meta: true });
+						await sleep(800);
+						await frames(6);
+						big = models(view)[0];
+						const pinned = big.pins.source?.rows ?? [];
+						const pinnedPills = (column) => pinned[1]?.cells[column]?.querySelectorAll('.selectable-tables-pill').length ?? 0;
+						const end = { at: where(view), pinnedRows: pinned.length, status: pinnedPills(1), tags: pinnedPills(2), pills: pillsWrong(view), heights: heightsWrong(view), strip: stripWrong(big), rows: rowsRight(view).slice(0, 5), crashed: crashed(view) };
+						const stripRight = (strip) => strip.copies > 0 && strip.pills > 0 && strip.wrong.length === 0;
+						check('Selects 10: in Select table 2000 by 12, the rows at its top and, after Cmd+↓, its pinned rows, the rows at its end and the frozen columns\' copy show their pills, matching their text and the real rows, each select cell as many lines tall as estimated', bigAt && end.at === `${big.count},1` && end.pinnedRows === 2 && end.status === 1 && end.tags > 0 && top.pills.count === 0 && top.pills.pills > 0 && end.pills.count === 0 && end.pills.pills > 0 && stripRight(top.strip) && stripRight(end.strip) && top.heights.count === 0 && end.heights.count === 0 && end.rows.length === 0 && end.crashed === 0, { bigAt, top, end });
+						await leave(view);
+						const bigText = await app.vault.read(app.vault.getAbstractFileByPath(`${bigNote}.md`));
+						check('Selects 11: nothing crashed, and both notes are as they were', crashed(view) === 0 && view.state.doc.toString() === textBefore[bigNote] && bigText === textBefore[bigNote], { crashed: crashed(view) });
+					} catch (error) {
+						check('Selects: the section ran to its end', false, String(error?.stack ?? error));
+					} finally {
+						for (const [name, text] of Object.entries(textBefore)) {
+							const file = app.vault.getAbstractFileByPath(`${name}.md`);
+							if (file && (await app.vault.read(file)) !== text) await app.vault.modify(file, text);
+						}
 						preview.use(false);
 						await sleep(300);
 					}

@@ -109,6 +109,21 @@ The comment doesn't show, and it stays with the table's text, so it copies, sync
 - A dragged row or column drops among the frozen ones only at the table's top or start, as in Obsidian's table. Hold it on the pinned rows, or on the frozen columns while the table is scrolled sideways, and the note scrolls back up, or the table slides back, until they're in their own place. Let go before then, and nothing moves.
 - A cell you select, open or type in comes back into view if a frozen row or column covers it.
 
+## Select columns
+
+A column can hold values from a list, such as a status or a recipe's tags, and show each value as a colored pill. Put the list in a comment after the column's name in the header row:
+
+```markdown
+| Task           | Status %%select To Do, In Progress, Done (green)%% |
+| -------------- | -------------------------------------------------- |
+| Repot the fern | Done                                               |
+```
+
+- `%%select …%%` is for one value per cell, and `%%multiselect …%%` for several, written in the cell with commas between them: `Meal, Vegan`.
+- A color goes in parentheses after a value: one of Obsidian's colors (red, orange, yellow, green, cyan, blue, purple, pink), any color name your browser knows, or a hex value such as `#3b82f6`. Values without one take Obsidian's colors in list order.
+- A value that isn't on the list shows as a gray pill, so nothing in the cell is hidden.
+- The cells keep their plain words, so the note reads fine without the plugin, in Reading view and in Source mode. Typing over the header cell keeps the list, and so do the freeze commands.
+
 ## Themes
 
 The plugin's table carries Obsidian's own classes for a table, so a theme's look lands on it as on Obsidian's. It's checked against the 20 most downloaded themes and Baseline. A theme's own table settings, such as row numbers, aren't followed yet.
@@ -179,6 +194,8 @@ Open the folder as a vault in Obsidian (**Open another vault → Open folder as 
 `scripts/make-long-note.mjs` regenerates the vault's **Long note**, which is used only for timing.
 
 `scripts/make-frozen-note.mjs` regenerates **Frozen tables**, for frozen rows and columns.
+
+**Select columns** has invented tables with select columns. `npm run test-vault` also writes **Select table 2000 by 12**, a long frozen table with select columns, if it's missing.
 
 ## License
 

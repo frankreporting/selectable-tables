@@ -3,7 +3,7 @@ import { Annotation, EditorSelection, type EditorState, type Extension, Transact
 import { EditorView, type KeyBinding, type ViewUpdate } from '@codemirror/view';
 import { type App, editorInfoField, MarkdownView, Notice, Scope } from 'obsidian';
 import { writesCell, writesTable } from '../editor/decide';
-import { hasMark, markText, readFreeze } from '../editor/freeze-mark';
+import { keptMarks } from '../editor/freeze-mark';
 import { type OwnCell, openCells } from '../editor/layout';
 import { type Cell, type Span, toCellEditor, toCellSource } from '../editor/table-text';
 import { type CellEditor, type CellHooks, makeCellEditor, suggesting } from './cell-editor';
@@ -351,17 +351,24 @@ export class OpenCell implements OwnCell {
 
 	/**
 	 * Empties the cell for typing over, as a spreadsheet's selected cell takes a key: a header cell keeps its freeze mark,
-	 * with a space after it, and the caret goes at the end. The caret goes to the old text's end first, which puts the note's
-	 * selection there before anything changes, so Undo puts it back in the cell. The emptying starts a step of the note's
-	 * history of its own, and the key's typing, right after it and touching it, joins that step, so one Undo takes both back.
+	 * with a space after it, and the caret goes at the end; and its select mark (BMT-207), with a space before it, after
+	 * the caret, so what's typed is the column's name before its list. The caret goes to the old text's end first, which
+	 * puts the note's selection there before anything changes, so Undo puts it back in the cell. The emptying starts a step
+	 * of the note's history of its own, and the key's typing, right after it and touching it, joins that step, so one Undo
+	 * takes both back.
 	 */
 	private typeOver(): void {
 		const view = this.editor.view;
 		const text = view.state.doc.toString();
 		view.dispatch({ selection: EditorSelection.single(text.length), scrollIntoView: true });
-		const kept = this.cell.row === 0 && hasMark(text) ? `${markText(readFreeze(text))} ` : '';
-		if (text === kept) return;
-		view.dispatch({ changes: { from: 0, to: text.length, insert: kept }, selection: EditorSelection.single(kept.length), userEvent: 'delete.selection', annotations: isolateHistory.of('before'), scrollIntoView: true });
+		const marks = this.cell.row === 0 ? keptMarks(text) : { before: '', after: '' };
+		const before = marks.before ? `${marks.before} ` : '';
+		const kept = before + (marks.after ? ` ${marks.after}` : '');
+		if (text === kept) {
+			if (kept.length !== before.length) view.dispatch({ selection: EditorSelection.single(before.length) });
+			return;
+		}
+		view.dispatch({ changes: { from: 0, to: text.length, insert: kept }, selection: EditorSelection.single(before.length), userEvent: 'delete.selection', annotations: isolateHistory.of('before'), scrollIntoView: true });
 	}
 
 	/** Where a selection in the note's text falls in the cell's, or null when it isn't in the cell. */

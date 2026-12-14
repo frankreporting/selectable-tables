@@ -7,7 +7,7 @@ import { selectedTable } from '../editor/decide';
 import { type Bounds, boundsOf, type Grid, sameCell, wholeEnd, writesTable } from '../editor/decide';
 import { escapeCell, noteView } from '../editor/extension';
 import { type Place, selectAt, targetIn } from '../editor/freeze-commands';
-import { hasMark, markText, readFreeze, withoutMark } from '../editor/freeze-mark';
+import { withKeptMarks, withoutMark } from '../editor/freeze-mark';
 import { type DrawnTable, openCells, type OwnCell, ownTables, viewLayout } from '../editor/layout';
 import { byCell, cellsBack, type Picked, selectedRecord, sideOf, wholeTable } from '../editor/selected';
 import { alignmentOf, type Cell, caretAt, rowCells, type Span, toCellSource } from '../editor/table-text';
@@ -229,12 +229,10 @@ function writeOne(view: EditorView, table: Span, own: DrawnTable, cell: Cell, te
 	const { doc } = view.state;
 	const place = cellPlace(doc, table, cell);
 	if (!place) return;
-	// A freeze mark belongs to its table: one in the text is left out, and the header cell's own stays before it.
+	// A freeze mark belongs to its table: one in the text is left out, and the header cell's own stays before it. Its
+	// select mark stays after it, unless the text brings one of its own (BMT-207).
 	let source = toCellSource(cell.row === 0 ? withoutMark(text) : text).text;
-	if (cell.row === 0 && hasMark(place.source)) {
-		const mark = markText(readFreeze(place.source));
-		source = source ? `${mark} ${source}` : mark;
-	}
+	if (cell.row === 0) source = withKeptMarks(place.source, source);
 	const written = writeCell(doc, table, cell, source, paddingFor(doc, table, cell));
 	if (!written) return;
 	const to = ChangeSet.of(written.changes, doc.length).mapPos(table.to, 1);

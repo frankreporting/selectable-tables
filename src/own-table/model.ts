@@ -70,6 +70,12 @@ const KEEP_OPEN = 1500;
 /** Before BMT-176: rows drawn to 1,500 px past the pane both ways, and drawn again once they reach less than 1,300 past it. */
 const BEFORE = { reach: { above: 1500, below: 1500 }, margin: { above: 1300, below: 1300 } };
 let before = false;
+
+/**
+ * How long a row held through a new layout waits for its scroll, in ms: CodeMirror makes it on the measure after the
+ * layout's transaction, a frame later.
+ */
+const HOLD_MS = 400;
 /** For comparing by hand and timing runs: rows drawn as before BMT-176, or as now. Each model draws again on its next draw. */
 export function drawAsBefore(on: boolean): void {
 	before = on;
@@ -372,10 +378,17 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * the pane's top wasn't on the table's rows, or CodeMirror kept the note's bottom still.
 	 */
 	private atTop: { row: number; share: number } | null = null;
-	/** The row at the pane's top when the table was laid out again, held there until CodeMirror scrolls it back (BMT-213). */
-	private hold: { row: number; share: number } | null = null;
-	/** The row at the pane's top when the room first changed, for a new layout that waits for the room to hold still. */
-	private later: { row: number; share: number } | null | undefined = undefined;
+	/**
+	 * The row at the pane's top when the table was laid out again, held there until CodeMirror scrolls it back (BMT-213),
+	 * or until `until`: a scroll of Obsidian's own, such as a return to a saved place, can take the place of the held row's,
+	 * and a hold kept past it would keep the rows drawn around the row, not the pane.
+	 */
+	private hold: { row: number; share: number; until: number } | null = null;
+	/**
+	 * The row at the pane's top when the room first changed, for a new layout that waits for the room to hold still;
+	 * `now` once the note scrolled some other way meanwhile, for the row at the pane's top when the layout comes.
+	 */
+	private later: { row: number; share: number } | null | 'now' | undefined = undefined;
 	private metrics: Metrics | null = null;
 	/** The shape is to be worked out again from the whole text. */
 	private stale = true;
@@ -627,7 +640,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * top, or null with none held.
 	 */
 	heldPlace(doc: Text): number | null {
-		const hold = this.hold;
+		const hold = this.held();
 		if (!hold || this.stale || hold.row >= this.count) return null;
 		const { header } = linesOf(doc, this);
 		return doc.line(header + 2 + hold.row).from;
@@ -639,6 +652,25 @@ export class Model implements Span, DrawnTable, DragTable {
 	 */
 	holdLater(): void {
 		if (this.later === undefined) this.later = this.atTop && this.shown ? { ...this.atTop } : null;
+	}
+
+	/**
+	 * The note scrolled some other way while the table waited to be laid out again: the row at the pane's top when it's
+	 * laid out is held, not the one noted, and the room changing again, as a sidebar still sliding does, notes none.
+	 */
+	forgetLater(): void {
+		if (this.later !== undefined) this.later = 'now';
+	}
+
+	/** The table won't be laid out for the room's change after all, its note being out of the page: nothing is noted. */
+	dropLater(): void {
+		this.later = undefined;
+	}
+
+	/** The row held through a new layout, if it's still held. */
+	private held(): { row: number; share: number; until: number } | null {
+		if (this.hold && performance.now() > this.hold.until) this.hold = null;
+		return this.hold;
 	}
 
 	/** The row held through a new layout is let go: another table's row is held, or the note isn't in the page. */
@@ -658,10 +690,14 @@ export class Model implements Span, DrawnTable, DragTable {
 	 */
 	placeHeld(at: number): boolean {
 		const view = this.view;
-		const hold = this.hold;
+		const hold = this.held();
 		const place = view ? this.heldPlace(view.state.doc) : null;
 		this.hold = null;
-		if (!view || !hold || place === null || at !== place) return false;
+		if (!view || !hold || place === null || at !== place) {
+			// Another scroll, Find's, Undo's or a key's, wins over a row noted to be held later too.
+			this.forgetLater();
+			return false;
+		}
 		if (!this.scrollToHeld(view, hold, at)) return false;
 		queueMicrotask(() => {
 			if (this.view === view && !this.stale && view.dom.isConnected) this.scrollToHeld(view, hold, at);
@@ -673,10 +709,18 @@ export class Model implements Span, DrawnTable, DragTable {
 	private scrollToHeld(view: EditorView, hold: { row: number; share: number }, at: number): boolean {
 		if (hold.row >= this.count) return false;
 		const tr = this.rendered.get(hold.row);
-		let rect: { top: number; bottom: number } | null = tr?.isConnected ? tr.getBoundingClientRect() : null;
 		const index = blockOf(this.count, hold.row);
 		const span = blockSpans(view.state.doc, this)[index];
-		if (!rect) rect = this.coordsAt(index, at - (span?.from ?? this.from));
+		// A frozen row is drawn where it pins, or carried with the note: its place in the table is read from its block's
+		// rows instead.
+		const pinned = hold.row < this.pins.room.rows;
+		const block = this.blocks[index];
+		let rect: { top: number; bottom: number } | null = null;
+		if (!pinned && tr?.isConnected) rect = tr.getBoundingClientRect();
+		else if (block?.tbody.isConnected) {
+			const top = block.tbody.getBoundingClientRect().top + this.heights.top(hold.row) - this.heights.top(blockRows(this.count, index).first);
+			rect = { top, bottom: top + this.heights.get(hold.row) };
+		}
 		const scroller = view.scrollDOM;
 		this.scrollRest = 0;
 		if (!rect) {
@@ -1136,6 +1180,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	showCell(cell: Cell, toward?: 'up' | 'left'): void {
 		const view = this.view;
 		if (!view) return;
+		this.forgetLater();
 		this.showing = cell;
 		this.toward = toward ?? null;
 		this.showReal = false;
@@ -1683,9 +1728,9 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * to be scrolled back there once the table is decorated anew (`heldPlace`, `placeHeld`).
 	 */
 	resize(look = false): void {
-		const top = this.later === undefined ? this.atTop : this.later;
+		const top = this.later === undefined || this.later === 'now' ? this.atTop : this.later;
 		this.later = undefined;
-		this.hold = top && this.shown && top.row < this.count ? { ...top } : null;
+		this.hold = top && this.shown && top.row < this.count ? { ...top, until: performance.now() + HOLD_MS } : null;
 		this.pins.forget(look);
 		if (look) this.rowRead = null;
 		this.stale = true;
@@ -2402,7 +2447,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (!block) return null;
 		// A row held through a new layout: the pane is where it will be once CodeMirror scrolls the row back to its top, so
 		// the rows around it are drawn and measured first, and the rows around where the pane is now aren't (BMT-213).
-		const hold = this.hold;
+		const hold = this.held();
 		if (hold && hold.row < this.count) {
 			const top = this.heights.top(hold.row) + hold.share * this.heights.get(hold.row);
 			return { top, bottom: top + scroller.clientHeight, anchorBlock: blockOf(this.count, hold.row) };

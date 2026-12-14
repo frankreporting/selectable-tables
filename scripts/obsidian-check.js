@@ -11539,7 +11539,7 @@
 					const collapsedWas = side.collapsed;
 					const file = app.vault.getAbstractFileByPath(`${note}.md`);
 					const textWas = file ? await app.vault.read(file) : null;
-					const found = { theme: [], split: [], readable: [], open: null, short: [], sidebar: [], sidebarFit: [] };
+					const found = { theme: [], split: [], readable: [], open: null, short: [], sidebar: [], sidebarFit: [], wheel: null, frozen: [] };
 					let extra = null;
 					const settled = async (ms = 900) => {
 						await sleep(ms);
@@ -11683,6 +11683,22 @@
 								rounds.push({ opened, closed: atTop() });
 							}
 							found.sidebarFit.push({ was, rounds, ok: rounds.every((r) => held(was, r.opened) && held(was, r.closed)) });
+							// A wheel scroll while the new layout waits for the room to hold still wins: the row at the top after it is
+							// the one held, not the one before the sidebar opened.
+							{
+								const before = await place(0.45);
+								side.expand();
+								await sleep(60);
+								const r = view.scrollDOM.getBoundingClientRect();
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), deltaX: 0, deltaY: 400 });
+								await sleep(60);
+								const wheeled = atTop();
+								await settled(1200);
+								const after = atTop();
+								side.collapse();
+								await settled(1200);
+								found.wheel = { before, wheeled, after, ok: wheeled.row !== before.row && held(wheeled, after) };
+							}
 							await widthIs(null);
 							await settled();
 						}
@@ -11703,6 +11719,47 @@
 							for (const share of [0.15, 0.3]) found.short.push(await both(share, split, unsplit, 'split'));
 							app.vault.setConfig('readableLineLength', readableWas);
 							await settled();
+						}
+						progress('layouts: frozen rows');
+						// The short table with its first three rows frozen: rows that pin are drawn where they stick, so the row at the
+						// pane's top is read from the table's own heights, below its block's first row.
+						{
+							const temp = app.vault.getAbstractFileByPath(`${shortNote}.md`);
+							const text = await app.vault.read(temp);
+							await app.vault.modify(temp, text.replace(/^\| Status \|/m, '| %%freeze 4 0%% Status |'));
+							await settled(1200);
+							const laid = (row) => {
+								const model = modelOf();
+								const block = model?.blocks[0];
+								if (!block?.tbody.isConnected) return null;
+								return block.tbody.getBoundingClientRect().top + model.heights.top(row) - view.scrollDOM.getBoundingClientRect().top;
+							};
+							for (const row of [1, 2]) {
+								const model = modelOf();
+								const sc = view.scrollDOM;
+								// The pane's top a third of the way into the row.
+								for (let i = 0; i < 6; i++) {
+									const off = laid(row);
+									if (off === null) break;
+									const want = off + model.heights.get(row) / 3;
+									if (Math.abs(want) < 0.5) break;
+									sc.scrollTop += want;
+									await settled(300);
+								}
+								const share = -laid(row) / model.heights.get(row);
+								const at = () => {
+									const off = laid(row);
+									return off === null ? null : round(off + share * modelOf().heights.get(row));
+								};
+								const was = at();
+								await widthIs('table-100');
+								await settled();
+								const changed = at();
+								await widthIs(null);
+								await settled();
+								const after = at();
+								found.frozen.push({ row, share: round(share), was, changed, after, frozen: modelOf()?.pins.room.rows, ok: [was, changed, after].every((v) => v !== null && Math.abs(v) <= 2) });
+							}
 						}
 					} catch (error) {
 						check('Layouts: the section ran to its end', false, String(error && error.stack || error).slice(0, 600));
@@ -11729,6 +11786,8 @@
 					check('Layout 4: a cell open near the pane\'s top stays open and in view through a split and back, and the row at the top holds', !!found.open && found.open.opened.open && found.open.splitNow.open && found.open.splitNow.inView && found.open.back.open && found.open.back.inView && held(found.open.opened.top, found.open.splitNow.top) && held(found.open.opened.top, found.open.back.top), found.open);
 					check('Layout 5: a table of 80 rows whose cells wrap keeps the row at the pane\'s top through a theme\'s table width and a split', all(found.short), found.short);
 					check('Layout 6: with readable line length off, the left sidebar opened and closed keeps the row at the pane\'s top', all(found.sidebar), found.sidebar);
+					check('Layout 8: a wheel scroll while the new layout waits for the room to hold still, after the left sidebar opens, wins: the row at the top after the wheel is the one held', !!found.wheel?.ok, found.wheel ?? 'not run: needs Baseline with readable line length on');
+					check('Layout 9: a table of 80 rows with its first three rows frozen, the pane\'s top in a frozen row, keeps that row there through a theme\'s table width, read from the table\'s heights within 2 px', found.frozen.length === 2 && all(found.frozen), found.frozen);
 					check('Layout 7: under Baseline\'s 100% pane width with readable line length on, the left sidebar opened and closed three times keeps the row at the pane\'s top, with rows drawn in the pane each time (BMT-205\'s blank)', found.sidebarFit.length === 1 && all(found.sidebarFit), found.sidebarFit.length ? found.sidebarFit : 'not run: needs Baseline with readable line length on');
 				}
 				// --- Freeze tables by default (BMT-140): the settings tab's Freeze tables, read and set through the tab's own

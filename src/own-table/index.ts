@@ -413,6 +413,9 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		 * leaves the table where it is, as in Obsidian's box, where the browser keeps a swipe to where it began.
 		 */
 		private readonly onWheel = (event: WheelEvent) => {
+			// A scroll by the wheel or the trackpad while a new layout waits for the room to hold still: the row at the pane's
+			// top then is held, not the one noted before (BMT-213).
+			if (event.deltaY) for (const model of this.models) model.forgetLater();
 			const step = wheelStep(event, this.view.scrollDOM.clientWidth);
 			if (!step) return;
 			const at = (event.target as Element | null)?.closest?.(`[${BOX_ID}]`);
@@ -535,7 +538,10 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			window.clearTimeout(this.settle);
 			this.settle = window.setTimeout(() => {
 				this.settle = 0;
-				if (!this.view.dom.isConnected) return;
+				if (!this.view.dom.isConnected) {
+					for (const model of this.models) model.dropLater();
+					return;
+				}
 				this.view.requestMeasure({ key: this.settleKey, read: () => null, write: (_, view) => this.resize(view) });
 			}, SETTLE_MS);
 		}

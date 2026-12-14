@@ -677,10 +677,14 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * The table's blocks are all out of the page, so the pane's top isn't on its rows. A jump, such as Find's or a link's,
 	 * takes the blocks out with no draw to say so, and the row they last had at the pane's top would stay: a new layout,
 	 * in which CodeMirror briefly puts such a table back in the page, held it and scrolled the note back to it, from
-	 * whichever table was on screen (BMT-213).
+	 * whichever table was on screen (BMT-213). What it draws in the note's scroller, outside its blocks, is put away too,
+	 * its scrollbar (`Bar.park`) and its one header (`Header.hide`), since their places, read only while a block is in the
+	 * page, would go stale as the note changes around them; a draw places them again.
 	 */
 	leftPage(): void {
 		this.atTop = null;
+		this.bar?.park(this.slide);
+		this.pins.hideHead();
 	}
 
 	/** Whether a row of the table is held through a new layout. */
@@ -2865,7 +2869,10 @@ export class Model implements Span, DrawnTable, DragTable {
 		const height = BAR_HEIGHT;
 		const place = barPlace(start, end, height, scroller.clientHeight, statusInset(scroller, pane, rect));
 		// The bar's scroll range is the slide exactly: it's a whole number of pixels wide, and its content that much wider.
-		return { bars, slide, place, left: rect.left + (parseFloat(style.borderLeftWidth) || 0) - left, width: box.clientWidth, height };
+		// It never reaches past the pane's edge, which would let the whole note scroll sideways (`Bar.park`).
+		const barLeft = rect.left + (parseFloat(style.borderLeftWidth) || 0) - left;
+		const barWidth = Math.max(0, Math.min(box.clientWidth, Math.floor(scroller.clientWidth - barLeft)));
+		return { bars, slide, place, left: barLeft, width: barWidth, height };
 	}
 
 	private writeBar(read: BarRead | null): void {

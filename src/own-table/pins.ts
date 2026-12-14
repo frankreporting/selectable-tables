@@ -500,6 +500,11 @@ export class Pins {
 		if (place) this.head?.header.place(place);
 	}
 
+	/** The table left the page: the one header's track is taken out until the table is drawn and it's placed again. */
+	hideHead(): void {
+		this.head?.header.hide();
+	}
+
 	/**
 	 * The one header takes what a block shows of its table: selected whole, an open cell's focus, how its borders are
 	 * drawn, its direction, and the scrollbar it follows sideways. A few classes compared, after any of them changed.

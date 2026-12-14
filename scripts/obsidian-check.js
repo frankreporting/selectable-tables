@@ -11541,7 +11541,8 @@
 					const collapsedWas = side.collapsed;
 					const file = app.vault.getAbstractFileByPath(`${note}.md`);
 					const textWas = file ? await app.vault.read(file) : null;
-					const found = { theme: [], split: [], readable: [], open: null, short: [], sidebar: [], sidebarFit: [], wheel: null, frozen: [] };
+					const wideNote = 'Layouts check wide table';
+					const found = { theme: [], split: [], readable: [], open: null, short: [], sidebar: [], sidebarFit: [], wheel: null, frozen: [], wideBar: null, wideHead: null };
 					let extra = null;
 					const settled = async (ms = 900) => {
 						await sleep(ms);
@@ -11763,6 +11764,75 @@
 								found.frozen.push({ row, share: round(share), was, changed, after, frozen: modelOf()?.pins.room.rows, ok: [was, changed, after].every((v) => v !== null && Math.abs(v) <= 2) });
 							}
 						}
+						progress('layouts: a wide table out of the page');
+						// A long table wider than any pane, its header row frozen, slid sideways, then out of the page while the left
+						// sidebar opens and closes: what it draws in the note's scroller, its bar and its one header, was placed for
+						// where it was, and after the pane narrowed the whole note could be scrolled sideways, and its header stood over
+						// the note's text (BMT-213). An invented note: paragraphs that rewrap as the pane changes, so the table moves,
+						// 150 rows of ten long words that don't break, and lines after it to scroll to.
+						{
+							const word = (r, c) => 'abcdefghijklmnop'.repeat(2).slice((r + c) % 16, ((r + c) % 16) + 28);
+							const rows = Array.from({ length: 150 }, (_, r) => `| ${Array.from({ length: 10 }, (_, c) => word(r, c)).join(' | ')} |`);
+							const para = 'A paragraph before the table, long enough to wrap onto more lines when the pane is narrower, so the table moves down the note as the pane narrows and back up as it widens again. '.repeat(3);
+							const text = `# Wide table\n\n${`${para}\n\n`.repeat(6)}| %%freeze 1 0%% ${Array.from({ length: 10 }, (_, c) => `Column ${c + 1}`).join(' | ')} |\n|${'---|'.repeat(10)}\n${rows.join('\n')}\n\n${'A line after the table, so the note can be scrolled away from it.\n\n'.repeat(300)}`;
+							const old = app.vault.getAbstractFileByPath(`${wideNote}.md`);
+							if (old) await app.vault.modify(old, text);
+							else await app.vault.create(`${wideNote}.md`, text);
+							app.vault.setConfig('readableLineLength', false);
+							view = await open(wideNote);
+							await settled(1500);
+							const to = async (pos, y) => {
+								view.dispatch({ effects: view.constructor.scrollIntoView(pos, { y }) });
+								await settled(1200);
+							};
+							// What the table draws in the scroller: whether its bar is put away, and its one header's track, shown or
+							// not, and how far its top is from the table's, within the note's content.
+							const outside = () => {
+								const model = modelOf();
+								const sc = view.scrollDOM;
+								const bar = model?.sideways().bar ?? null;
+								const track = model?.pins.head?.header.track ?? null;
+								const pane = sc.getBoundingClientRect();
+								const top = pane.top + sc.clientTop - sc.scrollTop;
+								const tableTop = model ? view.documentTop + view.lineBlockAt(model.from).top + (model.metrics?.padTop ?? 0) - top : null;
+								const shownTrack = !!track && getComputedStyle(track).display !== 'none';
+								return {
+									shown: !!model?.shown,
+									bar: bar ? (getComputedStyle(bar).visibility === 'hidden' ? 'away' : 'shown') : 'none',
+									track: track ? (shownTrack ? 'shown' : 'away') : 'none',
+									trackOff: shownTrack && tableTop !== null ? round(parseFloat(track.style.top) - tableTop) : null,
+								};
+							};
+							const tableAt = view.state.doc.line(view.state.doc.toString().split('\n').findIndex((line) => line.startsWith('|')) + 3).from;
+							await to(tableAt, 'start');
+							const slid = !!modelOf()?.slides;
+							modelOf()?.slideBy(120);
+							await settled(600);
+							const was = round(modelOf()?.sideways().scroll ?? -1);
+							const on = outside();
+							await to(view.state.doc.length, 'end');
+							const away = outside();
+							side.expand();
+							await settled(1200);
+							const sc = view.scrollDOM;
+							const pane = { client: sc.clientWidth, content: sc.scrollWidth };
+							sc.scrollLeft = 10000;
+							const shift = sc.scrollLeft;
+							sc.scrollLeft = 0;
+							const opened = outside();
+							side.collapse();
+							await settled(1200);
+							const closed = outside();
+							await to(tableAt, 'start');
+							const back = round(modelOf()?.sideways().scroll ?? -1);
+							const backOn = outside();
+							app.vault.setConfig('readableLineLength', readableWas);
+							await settled();
+							found.wideBar = { slid, was, ...pane, shift, back, ok: slid && was > 100 && !away.shown && shift === 0 && pane.content <= pane.client && Math.abs(back - was) <= 1 };
+							const putAway = (o) => !o.shown && o.bar !== 'shown' && o.track !== 'shown';
+							const placed = (o) => o.shown && o.bar === 'shown' && o.track === 'shown' && Math.abs(o.trackOff) <= 3;
+							found.wideHead = { on, away, opened, closed, backOn, ok: placed(on) && putAway(away) && putAway(opened) && putAway(closed) && placed(backOn) };
+						}
 					} catch (error) {
 						check('Layouts: the section ran to its end', false, String(error && error.stack || error).slice(0, 600));
 					} finally {
@@ -11783,6 +11853,8 @@
 						await open(note).catch(() => {});
 						const temp = app.vault.getAbstractFileByPath(`${shortNote}.md`);
 						if (temp) await app.vault.delete(temp, true);
+						const wide = app.vault.getAbstractFileByPath(`${wideNote}.md`);
+						if (wide) await app.vault.delete(wide, true);
 						await settled(600);
 					}
 					const all = (list) => list.length > 0 && list.every((o) => o.ok);
@@ -11794,6 +11866,8 @@
 					check('Layout 6: with readable line length off, the left sidebar opened and closed keeps the row at the pane\'s top', all(found.sidebar), found.sidebar);
 					check('Layout 8: a wheel scroll while the new layout waits for the room to hold still, after the left sidebar opens, wins: the row at the top after the wheel is the one held', !!found.wheel?.ok, found.wheel ?? 'not run: needs Baseline with readable line length on');
 					check('Layout 9: a table of 80 rows with its first three rows frozen, the pane\'s top in a frozen row, keeps that row there through a theme\'s table width, read from the table\'s heights within 2 px', found.frozen.length === 2 && all(found.frozen), found.frozen);
+					check('Layout 10: a long table wider than the pane, slid sideways and scrolled out of the page, then the left sidebar opened, with readable line length off: nothing in the note reaches past the pane, so it can\'t be scrolled sideways, and the table is as far along when it\'s back', !!found.wideBar?.ok, found.wideBar);
+					check('Layout 11: that table, 150 rows with its header row frozen, has its bar and its one header put away while it\'s out of the page, through the sidebar opened and closed, and back on it both are shown, the header\'s track at the table\'s top within 3 px', !!found.wideHead?.ok, found.wideHead);
 					check('Layout 7: under Baseline\'s 100% pane width with readable line length on, the left sidebar opened and closed three times keeps the row at the pane\'s top, with rows drawn in the pane each time (BMT-205\'s blank)', found.sidebarFit.length === 1 && all(found.sidebarFit), found.sidebarFit.length ? found.sidebarFit : 'not run: needs Baseline with readable line length on');
 				}
 				// --- Freeze tables by default (BMT-140): the settings tab's Freeze tables, read and set through the tab's own

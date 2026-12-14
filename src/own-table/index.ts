@@ -406,7 +406,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 					model.leftPage();
 					continue;
 				}
-				model.schedule();
+				model.scrolled();
 				if (model.slides) model.placeBar();
 			}
 		};

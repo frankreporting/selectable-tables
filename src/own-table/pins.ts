@@ -952,6 +952,23 @@ export class Pins {
 		return null;
 	}
 
+	/**
+	 * Drawn rows' cells were drawn again in place, as a select cell's pills arriving after a fast scroll (BMT-215): their
+	 * copies in the strip are made anew when the rows are next put in order.
+	 */
+	redrawn(rows: readonly HTMLTableRowElement[]): void {
+		for (const block of this.host.pinBlocks) {
+			const strip = block ? this.parts.get(block)?.strip : null;
+			if (!strip) continue;
+			for (const tr of rows) {
+				const mirror = strip.mirrors.get(tr);
+				if (!mirror) continue;
+				strip.mirrors.delete(tr);
+				strip.real.delete(mirror.tr);
+			}
+		}
+	}
+
 	/** The block's rows were put in order: the strip's copies follow, in the same order. */
 	arranged(block: PinBlock): void {
 		const strip = this.parts.get(block)?.strip;

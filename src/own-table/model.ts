@@ -6,7 +6,7 @@ import { type Bounds, boundsOf, type Grid, sameCell, writesCell } from '../edito
 import { OWN_BORDERS_CLASS } from '../editor/freeze';
 import { markedCells } from '../editor/freeze-mark';
 import { hasSelects, selectsOf, type SelectList, splitValues } from '../editor/select-mark';
-import { fillPills } from './pills';
+import { fillPills, fillPlain, holdsPlain, SELECT_CELL_CLASS } from './pills';
 import { readRowLook, type RowRead } from '../editor/theme-paint';
 import { type DrawnTable, openCells } from '../editor/layout';
 import { type Cell, cellSource, rowCells, type Span } from '../editor/table-text';
@@ -18,7 +18,7 @@ import { blockCount, blockHeight, blockOf, blockRows, blockSpans, bodyLayout, to
 import { EMPTY_BASE, EMPTY_EVEN, EMPTY_ODD, emptyRows } from './empty-rows';
 import { domOf, looseDiv } from './dom';
 import { BOX_CLASS, BOX_ID, turned } from './boxes';
-import { covers, Heights, keptDrawn, type Reach, type RowRange, type Visible, wanted, Way } from './heights';
+import { covers, Heights, keptDrawn, type Reach, type RowRange, Speed, type Visible, wanted, Way } from './heights';
 import { measure, measureContent } from './metrics';
 import { timed } from './profile';
 import { type LineMatch, type Match, MATCH_SELECTOR, matchSpans, paintMatches } from './matches';
@@ -94,6 +94,8 @@ function reaches(way: 1 | -1): { reach: Reach; margin: Reach } {
 const WHOLE = 100;
 /** Rows that leave the page are kept, to put back without rendering again; past this many, the oldest go. */
 const SPARE = 400;
+/** How long after a fast scroll stops its rows get their pills, in ms, if nothing slower comes first (BMT-215). */
+const SETTLE = 120;
 
 /** On each of the plugin's table's blocks, beside Obsidian's own classes for its table. */
 export const OWN_CLASS = 'selectable-tables-own';
@@ -441,6 +443,22 @@ export class Model implements Span, DrawnTable, DragTable {
 	private drawn: RowRange = { first: 0, end: 0 };
 	/** Which way the table last scrolled, so rows are drawn farther that way. */
 	private readonly way = new Way();
+	/** The note's scroll asked for the next draw (`scrolled`), so its speed is read there. */
+	private byScroll = false;
+	/** When the note last scrolled. */
+	private scrolledAt = 0;
+	/** The note scrolled since the last frame (`watchPause`). */
+	private scrolledInFrame = false;
+	/** The frame callback that watches for a frame without a scroll, while a scroll goes on. */
+	private pauseWatch = 0;
+	/** How fast the note's scroll goes, read at each draw it asks for. */
+	private readonly speed = new Speed();
+	/** The table scrolls fast: rows that come in draw select cells as plain words, until it slows or stops (BMT-215). */
+	private fast = false;
+	/** Rows have been drawn with plain words since pills last arrived. */
+	private plainDrawn = false;
+	/** Ends a fast scroll that stops: its rows get their pills. */
+	private settleTimer: number | null = null;
 	private readonly dirty = new Set<number>();
 	private checkRows = false;
 	/** Something changed that the page doesn't show yet. */
@@ -1430,6 +1448,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	}
 
 	destroy(): void {
+		this.endPace();
 		this.pins.destroy();
 		this.toOpen = null;
 		this.component.unload();
@@ -1484,6 +1503,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	}
 
 	private shape(doc: Text, metrics: Metrics): void {
+		// Rows drawn with plain words get their pills on the next draw.
+		this.endPace();
 		const { header, count } = linesOf(doc, this);
 		const lines = Array.from({ length: count }, (_, r) => doc.line(header + 2 + r).text);
 		const headLine = doc.line(header).text;
@@ -2268,22 +2289,23 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * header first, each cell's content in a wrapper as Obsidian's own table has it. Should the renderer give back
 	 * another number of rows, each row is rendered on its own, so no row shows another's text.
 	 */
-	private render(rows: string[]): HTMLTableRowElement[] {
-		const out = this.renderBatch(rows);
+	private render(rows: string[], plain = false): HTMLTableRowElement[] {
+		const out = this.renderBatch(rows, plain);
 		if (out.length === rows.length + 1 || !rows.length) return out;
 		for (const tr of out) this.release(tr);
 		const [head = createEl('tr')] = this.renderBatch([]);
 		return [
 			head,
 			...rows.map((row) => {
-				const [copy, tr = createEl('tr')] = this.renderBatch([row]);
+				const [copy, tr = createEl('tr')] = this.renderBatch([row], plain);
 				if (copy) this.release(copy);
 				return tr;
 			}),
 		];
 	}
 
-	private renderBatch(rows: string[]): HTMLTableRowElement[] {
+	/** Renders as `render` does, with select cells as plain words if `plain`, while a long table scrolls fast (BMT-215). */
+	private renderBatch(rows: string[], plain = false): HTMLTableRowElement[] {
 		const view = this.view!;
 		const header = view.state.doc.lineAt(this.from).text;
 		const path = view.state.field(editorInfoField, false)?.file?.path ?? '';
@@ -2323,8 +2345,13 @@ export class Model implements Span, DrawnTable, DragTable {
 			if (source !== undefined) {
 				const cells = cellsOf(source, this.columns);
 				selects.forEach((list, column) => {
-					const box = tr.cells[column]?.firstElementChild;
-					if (list && box?.instanceOf(HTMLElement)) fillPills(box, list, cells[column] ?? '');
+					const td = tr.cells[column];
+					const box = td?.firstElementChild;
+					if (!list || !td || !box?.instanceOf(HTMLElement)) return;
+					td.addClass(SELECT_CELL_CLASS);
+					const text = cells[column] ?? '';
+					if (plain) fillPlain(box, list, text, this.pillLines(text, column));
+					else fillPills(box, list, text);
 				});
 			}
 			// The handles for dragging a row or a column, as Obsidian's table puts them: the header comes first.
@@ -2427,8 +2454,11 @@ export class Model implements Span, DrawnTable, DragTable {
 		}
 	}
 
-	/** Rows ready for the page: kept ones whose text is the same, and the rest rendered together. */
-	private renderRows(rows: number[]): HTMLTableRowElement[] {
+	/**
+	 * Rows ready for the page: kept ones whose text is the same, and the rest rendered together, with select cells as
+	 * plain words if `plain` (BMT-215). A kept row holding plain words gets its pills unless `plain`.
+	 */
+	private renderRows(rows: number[], plain = false): HTMLTableRowElement[] {
 		const doc = this.view!.state.doc;
 		const { header } = linesOf(doc, this);
 		const out: HTMLTableRowElement[] = [];
@@ -2437,16 +2467,20 @@ export class Model implements Span, DrawnTable, DragTable {
 			const text = doc.line(header + 2 + row).text;
 			const kept = this.spare.get(row);
 			this.spare.delete(row);
-			if (kept && this.drawnFrom.get(kept) === text) out[i] = kept;
-			else {
+			if (kept && this.drawnFrom.get(kept) === text) {
+				out[i] = kept;
+				if (plain) this.plainDrawn ||= this.plainIn(kept);
+				else if (this.pillsIn(kept)) this.pins.redrawn([kept]);
+			} else {
 				if (kept) this.release(kept);
 				todo.push([i, text]);
 			}
 		});
 		if (todo.length) {
 			// The header Markdown needs to render as a table comes back first, and isn't kept.
-			const [head, ...fresh] = this.render(todo.map(([, text]) => text));
+			const [head, ...fresh] = this.render(todo.map(([, text]) => text), plain);
 			if (head) this.release(head);
+			if (plain) this.plainDrawn = true;
 			todo.forEach(([i, text], k) => {
 				const tr = fresh[k]!;
 				this.drawnFrom.set(tr, text);
@@ -2474,6 +2508,127 @@ export class Model implements Span, DrawnTable, DragTable {
 			this.spare.delete(oldest);
 			this.release(gone);
 		}
+	}
+
+	/** The note scrolled: the rows near the pane are drawn, and the scroll's speed read, on CodeMirror's next measure. */
+	scrolled(): void {
+		this.byScroll = true;
+		this.scrolledAt = performance.now();
+		this.scrolledInFrame = true;
+		if (!this.pauseWatch) this.watchPause();
+		this.schedule();
+	}
+
+	/**
+	 * Watches each frame for one in which the note didn't scroll: the scroll paused, and its speed is read anew. A frame's
+	 * scroll comes before its frame callbacks, so the first callback, in the scroll's own frame, finds it.
+	 */
+	private watchPause(): void {
+		const win = this.view?.dom.ownerDocument.defaultView;
+		if (!win) return;
+		this.pauseWatch = win.requestAnimationFrame(() => {
+			this.pauseWatch = 0;
+			if (!this.scrolledInFrame) {
+				this.speed.pause();
+				return;
+			}
+			this.scrolledInFrame = false;
+			this.watchPause();
+		});
+	}
+
+	/**
+	 * Whether rows drawn now draw select cells as plain words (BMT-215): while a table of more than `WHOLE` rows with a
+	 * select column scrolls fast (`Speed`). A draw something else asks for keeps the pace as it is, so a fast scroll stays
+	 * fast until a slower draw, or until it stops for `SETTLE`, when its rows get their pills.
+	 */
+	private pace(top: number): boolean {
+		const scrolled = this.byScroll;
+		this.byScroll = false;
+		if (!scrolled) return this.fast;
+		const read = this.speed.read(performance.now(), top);
+		if (read === null) return this.fast;
+		const fast = read && this.count > WHOLE && hasSelects(this.selects);
+		this.fast = fast;
+		this.settle(fast ? SETTLE : -1);
+		return fast;
+	}
+
+	/**
+	 * Ends a fast scroll `ms` after its last draw, or now with a negative `ms`. A frame of a fast scroll can take longer
+	 * than that: the scroll is over only once the note hasn't scrolled for `SETTLE`.
+	 */
+	private settle(ms: number): void {
+		const win = this.view?.dom.ownerDocument.defaultView ?? window;
+		if (this.settleTimer !== null) win.clearTimeout(this.settleTimer);
+		this.settleTimer = null;
+		if (ms < 0) return;
+		this.settleTimer = win.setTimeout(() => {
+			this.settleTimer = null;
+			const still = performance.now() - this.scrolledAt;
+			if (still < SETTLE) return this.settle(SETTLE - still);
+			this.fast = false;
+			this.schedule(true);
+		}, ms);
+	}
+
+	/** No scroll is going on: the next draw gives rows waiting for their pills theirs. */
+	private endPace(): void {
+		this.settle(-1);
+		if (this.pauseWatch) this.view?.dom.ownerDocument.defaultView?.cancelAnimationFrame(this.pauseWatch);
+		this.pauseWatch = 0;
+		this.fast = false;
+		this.speed.pause();
+	}
+
+	/**
+	 * The rows drawn with plain words get their pills, in place (BMT-215): the boxes are already in the page, so only their
+	 * contents change, and the rows keep their heights. Find's matches are drawn on them again, and the frozen columns'
+	 * copies of them are made anew, on the draw this asks for, which measures the rows with the pane's top row kept still.
+	 */
+	private showPills(): void {
+		this.plainDrawn = false;
+		const filled: HTMLTableRowElement[] = [];
+		const doc = this.view!.state.doc;
+		const { header } = linesOf(doc, this);
+		for (const [row, tr] of this.rendered) {
+			if (!this.pillsIn(tr)) continue;
+			filled.push(tr);
+			if (this.matches.size || this.painted) paintMatches(tr, doc.line(header + 2 + row).text, this.matches.get(row) ?? []);
+		}
+		if (filled.length) this.pins.redrawn(filled);
+	}
+
+	/** Draws pills in a drawn row's select cells that hold plain words, and says whether there were any. */
+	private pillsIn(tr: HTMLTableRowElement): boolean {
+		const text = this.drawnFrom.get(tr);
+		if (text === undefined) return false;
+		let cells: string[] | null = null;
+		let any = false;
+		this.selects.forEach((list, column) => {
+			// The cell's drawn box comes first: an open cell's editor is in a box after it.
+			const box = list ? tr.cells[column]?.querySelector<HTMLElement>(':scope > .table-cell-wrapper') : null;
+			if (!list || !box || !holdsPlain(box)) return;
+			cells ??= cellsOf(text, this.columns);
+			fillPills(box, list, cells[column] ?? '');
+			any = true;
+		});
+		return any;
+	}
+
+	/** Whether any of a drawn row's select cells holds plain words. */
+	private plainIn(tr: HTMLTableRowElement): boolean {
+		return this.selects.some((list, column) => {
+			const box = list ? tr.cells[column]?.firstElementChild : null;
+			return !!box && holdsPlain(box);
+		});
+	}
+
+	/** How many lines a select cell's pills take at its column's width, as its row's height counts them. */
+	private pillLines(text: string, column: number): number {
+		const metrics = this.metrics;
+		if (!metrics) return 1;
+		return linesAt(measurePills(splitValues(text), metrics, measure), (this.widths[column] ?? 0) - sideOf(column, this.widths.length, metrics));
 	}
 
 	/** Draws the rows near the pane on CodeMirror's next measure: always, with `force`, else only if they fall short. */
@@ -2550,11 +2705,19 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * about 250 px from its edge, so a block that came in empty and had its rows drawn then made that frame long, and a
 	 * hard flick ran past it into blank space. Drawn ahead, a block comes in with its rows.
 	 */
-	private draw(visible: Window | null, force: boolean): void {
+	private draw(visible: Window | null, forced: boolean): void {
 		const view = this.view;
 		if (!visible || !view || this.stale) return;
 		this.placeBox(null);
 		const whole = this.count <= WHOLE;
+		// Rows that come in during a fast scroll draw select cells as plain words; once it slows or stops, they get their
+		// pills, and are measured again (BMT-215).
+		const plain = this.pace(visible.top);
+		let force = forced;
+		if (!plain && this.plainDrawn) {
+			this.showPills();
+			force = true;
+		}
 		const coming = this.keptRow();
 		const atTop = visible.anchorBlock >= 0 && visible.top >= 0 && visible.top < this.heights.total() ? this.heights.rowAt(visible.top) : -1;
 		this.atTop = atTop < 0 ? null : { row: atTop, share: Math.min(1, (visible.top - this.heights.top(atTop)) / Math.max(1, this.heights.get(atTop))) };
@@ -2612,7 +2775,7 @@ export class Model implements Span, DrawnTable, DragTable {
 			this.apply();
 			if (view.state.doc.lineAt(this.from).text !== this.headText) this.renderHead();
 		}
-		const fresh = this.renderRows(need);
+		const fresh = this.renderRows(need, plain);
 		need.forEach((row, i) => this.rendered.set(row, fresh[i]!));
 		this.drawn = { first, end };
 		this.arrange();

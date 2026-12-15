@@ -378,8 +378,10 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			// The one header of a long table lies beside the note's text (header.ts), where that listener hears nothing.
 			view.scrollDOM.addEventListener('wheel', this.onWheelBeside, { passive: false });
 			// A touch starts the person's own scroll, which a long table with select columns reads for its speed (BMT-215).
-			view.scrollDOM.addEventListener('touchstart', this.onTouch, { passive: true });
-			view.scrollDOM.addEventListener('touchmove', this.onTouch, { passive: true });
+			view.scrollDOM.addEventListener('touchstart', this.onInput, { passive: true });
+			view.scrollDOM.addEventListener('touchmove', this.onInput, { passive: true });
+			// So does a drag of the note's scrollbar, which sends the page only its press and its release (BMT-215).
+			view.scrollDOM.addEventListener('pointerdown', this.onPress, { capture: true, passive: true });
 			// CodeMirror makes a new box around a table's blocks whenever the first block it draws changes, and the new
 			// one starts scrolled to the table's left edge: it's put back here, right after CodeMirror's update and
 			// before the frame is drawn.
@@ -402,7 +404,49 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			editors.add(this);
 		}
 
-		private readonly onScroll = () => this.follow(true);
+		private readonly onScroll = () => {
+			if (this.pressed) this.onInput();
+			this.follow(true);
+		};
+
+		/**
+		 * A button pressed on the note and not yet let go: its scrolls are the person's, whether they drag the scrollbar,
+		 * which on a Mac lies over the note and takes no room, or drag text or a row past the pane's edge (BMT-215).
+		 */
+		private pressed = false;
+		private pressWin: Window | null = null;
+
+		private readonly onPress = (event: PointerEvent) => {
+			if (event.button !== 0) return;
+			this.pressed = true;
+			if (this.pressWin) return;
+			this.pressWin = this.view.dom.ownerDocument.defaultView ?? window;
+			this.pressWin.addEventListener('pointerup', this.onRelease, true);
+			this.pressWin.addEventListener('pointercancel', this.onRelease, true);
+			this.pressWin.addEventListener('pointermove', this.onPressMove, true);
+			this.pressWin.addEventListener('blur', this.onRelease);
+		};
+
+		/** No moves reach the page while the scrollbar is dragged, so a move with the button up means it was let go unheard. */
+		private readonly onPressMove = (event: PointerEvent) => {
+			if (!(event.buttons & 1)) this.onRelease();
+		};
+
+		/** For the checks: whether a press is held, and whether the window is still listened to for its release. */
+		pressState(): { pressed: boolean; listening: boolean } {
+			return { pressed: this.pressed, listening: this.pressWin !== null };
+		}
+
+		private readonly onRelease = () => {
+			this.pressed = false;
+			const win = this.pressWin;
+			if (!win) return;
+			this.pressWin = null;
+			win.removeEventListener('pointerup', this.onRelease, true);
+			win.removeEventListener('pointercancel', this.onRelease, true);
+			win.removeEventListener('pointermove', this.onPressMove, true);
+			win.removeEventListener('blur', this.onRelease);
+		};
 
 		/**
 		 * The note scrolled, or CodeMirror changed its viewport or heights: the tables on the page draw the rows near the pane.
@@ -421,7 +465,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			}
 		}
 
-		private readonly onTouch = () => {
+		private readonly onInput = () => {
 			for (const model of this.models) if (model.view === this.view) model.input();
 		};
 
@@ -636,8 +680,10 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
 			this.view.contentDOM.removeEventListener('wheel', this.onWheel);
 			this.view.scrollDOM.removeEventListener('wheel', this.onWheelBeside);
-			this.view.scrollDOM.removeEventListener('touchstart', this.onTouch);
-			this.view.scrollDOM.removeEventListener('touchmove', this.onTouch);
+			this.view.scrollDOM.removeEventListener('touchstart', this.onInput);
+			this.view.scrollDOM.removeEventListener('touchmove', this.onInput);
+			this.view.scrollDOM.removeEventListener('pointerdown', this.onPress, true);
+			this.onRelease();
 			this.boxes.disconnect();
 			this.classes.disconnect();
 			window.clearTimeout(this.settle);
@@ -688,6 +734,8 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			},
 			/** The note's open cell, its editor, and why cells open in the plain editor, if they do. */
 			openCell: (view: EditorView) => openCells.get(view) ?? null,
+			/** Whether a press on the note is held, and listened to for its release (BMT-215). */
+			pressState: (view: EditorView) => Array.from(editors).find((editor) => editor.view === view)?.pressState() ?? null,
 			/** The pause that writes a cell's held typing, in ms, for cells opened from now on: 0 writes every change at once, and no number puts the default back. */
 			holdFor,
 			plainBecause,

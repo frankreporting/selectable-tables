@@ -12549,6 +12549,43 @@
 						await leave(view);
 						check('Selects 16: a Tags cell double-clicked 50 ms after a fast scroll stops opens where it is, and after Escape it\'s selected and shows its pills', !!target && opened?.cell?.row === target.row + 1 && opened?.cell?.column === 2 && openedAt.moved !== null && Math.abs(openedAt.moved) < 1 && closed.at === `${target.row + 1},2` && closed.pills === closed.want && closed.plain === 0 && crashed(view) === 0, { quick, target, openedAt, closed });
 
+						// A drag of the note's scrollbar is the person's own scroll too (BMT-215): fast, it brings rows in as plain
+						// words, and pills once it stops. On a Mac the scrollbar lies over the note's right edge and shows once the note
+						// scrolls: a small scroll shows it, the pointer rests on it past the time a scroll counts as the wheel's, then the
+						// thumb is pressed, dragged at about 8,000 px/s for a second and let go.
+						progress('selects: a drag of the scrollbar');
+						await toRow(100);
+						const bar = view.scrollDOM;
+						const barBox = bar.getBoundingClientRect();
+						const barX = barBox.right - 5;
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: barBox.left + barBox.width / 2, y: barBox.top + barBox.height / 2, deltaX: 0, deltaY: 40 });
+						await sleep(100);
+						const range = bar.scrollHeight - bar.clientHeight;
+						const thumb = Math.max(20, (bar.clientHeight * bar.clientHeight) / bar.scrollHeight);
+						const perPx = range / (bar.clientHeight - thumb);
+						let barY = barBox.top + thumb / 2 + (bar.scrollTop / range) * (bar.clientHeight - thumb);
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY });
+						await sleep(300);
+						const dragFrom = bar.scrollTop;
+						let pressedMid = null;
+						const dragged = await watch(async () => {
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: barX, y: barY, button: 'left', buttons: 1, clickCount: 1 });
+							const start = performance.now();
+							let last = start;
+							while (performance.now() - start < 1000) {
+								await sleep(16);
+								const now = performance.now();
+								barY += (8000 * (now - last)) / 1000 / perPx;
+								last = now;
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY, button: 'left', buttons: 1 });
+							}
+							pressedMid = preview.pressState(view);
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: barX, y: barY, button: 'left', buttons: 0, clickCount: 1 });
+						});
+						const released = preview.pressState(view);
+						const barMoved = Math.round(bar.scrollTop - dragFrom);
+						check('Selects 17: a fast drag of the note\'s scrollbar brings rows in as plain words and shows their pills within 0.2 s of the stop, each row as tall either way, and once it\'s let go nothing listens for the press', barMoved > 4000 && fastRight(dragged) && pressedMid?.pressed === true && released?.pressed === false && released?.listening === false && crashed(view) === 0, { barMoved, dragged, pressedMid, released, thumb: Math.round(thumb), perPx: Math.round(perPx) });
+
 						await leave(view);
 						const bigText = await app.vault.read(app.vault.getAbstractFileByPath(`${bigNote}.md`));
 						check('Selects 11: nothing crashed, and both notes are as they were', crashed(view) === 0 && view.state.doc.toString() === textBefore[bigNote] && bigText === textBefore[bigNote], { crashed: crashed(view) });

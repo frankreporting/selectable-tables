@@ -12408,8 +12408,10 @@
 						progress('selects: plain words in a fast scroll');
 						await toRow(100);
 						const fast = await watch(() => gesture(8000, 10000));
-						const fastAfter = { pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5), crashed: crashed(view) };
-						check('Selects 12: in Select table 2000 by 12, a scroll at 8,000 px/s draws rows coming in with their select cells as plain words, and within 0.2 s of its stop every drawn select cell holds its pills, matching its text, each row as tall as it was with plain words', fastRight(fast) && fastAfter.pills.count === 0 && fastAfter.pills.pills > 0 && fastAfter.heights.count === 0 && fastAfter.rows.length === 0 && fastAfter.crashed === 0, { fast, fastAfter });
+						big = models(view)[0];
+						// The timer that ends a fast scroll and the frame callback that watches for a pause have stopped on their own.
+						const fastAfter = { pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5), crashed: crashed(view), timer: big.settleTimer, watch: big.pauseWatch, fast: big.fast };
+						check('Selects 12: in Select table 2000 by 12, a scroll at 8,000 px/s draws rows coming in with their select cells as plain words, and within 0.2 s of its stop every drawn select cell holds its pills, matching its text, each row as tall as it was with plain words; nothing it started is left running', fastRight(fast) && fastAfter.pills.count === 0 && fastAfter.pills.pills > 0 && fastAfter.heights.count === 0 && fastAfter.rows.length === 0 && fastAfter.crashed === 0 && fastAfter.timer === null && fastAfter.watch === 0 && fastAfter.fast === false, { fast, fastAfter });
 
 						// A slow scroll, ↓ held through cells and Cmd+↓ draw pills straight away.
 						await toRow(600);

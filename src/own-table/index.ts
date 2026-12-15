@@ -377,6 +377,9 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			view.contentDOM.addEventListener('wheel', this.onWheel, { passive: false });
 			// The one header of a long table lies beside the note's text (header.ts), where that listener hears nothing.
 			view.scrollDOM.addEventListener('wheel', this.onWheelBeside, { passive: false });
+			// A touch starts the person's own scroll, which a long table with select columns reads for its speed (BMT-215).
+			view.scrollDOM.addEventListener('touchstart', this.onTouch, { passive: true });
+			view.scrollDOM.addEventListener('touchmove', this.onTouch, { passive: true });
 			// CodeMirror makes a new box around a table's blocks whenever the first block it draws changes, and the new
 			// one starts scrolled to the table's left edge: it's put back here, right after CodeMirror's update and
 			// before the frame is drawn.
@@ -399,16 +402,27 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			editors.add(this);
 		}
 
-		private readonly onScroll = () => {
+		private readonly onScroll = () => this.follow(true);
+
+		/**
+		 * The note scrolled, or CodeMirror changed its viewport or heights: the tables on the page draw the rows near the pane.
+		 * Only a real scroll counts toward a scroll's speed (BMT-215).
+		 */
+		private follow(scrolled: boolean): void {
 			for (const model of this.models) {
 				if (model.view !== this.view) continue;
 				if (!model.shown) {
 					model.leftPage();
 					continue;
 				}
-				model.scrolled();
+				if (scrolled) model.scrolled();
+				else model.schedule();
 				if (model.slides) model.placeBar();
 			}
+		}
+
+		private readonly onTouch = () => {
+			for (const model of this.models) if (model.view === this.view) model.input();
 		};
 
 		/**
@@ -419,7 +433,12 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		private readonly onWheel = (event: WheelEvent) => {
 			// A scroll by the wheel or the trackpad while a new layout waits for the room to hold still: the row at the pane's
 			// top then is held, not the one noted before (BMT-213).
-			if (event.deltaY) for (const model of this.models) model.forgetLater();
+			if (event.deltaY) {
+				for (const model of this.models) {
+					model.forgetLater();
+					model.input();
+				}
+			}
 			const step = wheelStep(event, this.view.scrollDOM.clientWidth);
 			if (!step) return;
 			const at = (event.target as Element | null)?.closest?.(`[${BOX_ID}]`);
@@ -483,7 +502,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 				});
 			}
 			if (update.geometryChanged || (this.unsure && update.viewportChanged)) this.checkRoom();
-			if (update.viewportChanged || update.heightChanged || update.geometryChanged) this.onScroll();
+			if (update.viewportChanged || update.heightChanged || update.geometryChanged) this.follow(false);
 			// A row carried down with the note rides between scroll offsets that hold its place in the note: a change of
 			// height above it moves that place (STA-93).
 			if (update.heightChanged || update.docChanged || update.geometryChanged) for (const model of this.models) if (model.view === update.view) model.keepCarried();
@@ -617,6 +636,8 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 			this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
 			this.view.contentDOM.removeEventListener('wheel', this.onWheel);
 			this.view.scrollDOM.removeEventListener('wheel', this.onWheelBeside);
+			this.view.scrollDOM.removeEventListener('touchstart', this.onTouch);
+			this.view.scrollDOM.removeEventListener('touchmove', this.onTouch);
 			this.boxes.disconnect();
 			this.classes.disconnect();
 			window.clearTimeout(this.settle);

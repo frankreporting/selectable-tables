@@ -12432,7 +12432,15 @@
 						const jump = await watch(() => key('ArrowDown', { meta: true }));
 						const jumpTo = where(view);
 						await leave(view);
-						check('Selects 13: a scroll at 1,000 px/s, ↓ held for 2 s through Status cells and Cmd+↓ to the table\'s end draw no plain words', slow.frames > 30 && slow.plainFrames === 0 && heldAt && heldTo !== '901,1' && held.plainFrames === 0 && jumpTo === `${big.count},1` && jump.plainFrames === 0 && pillsWrong(view).count === 0, { slow, heldAt, heldTo, held, jumpTo, jump });
+						// A jump by CodeMirror's own scroll into view, as a link to a heading or the outline makes: no wheel, so no
+						// plain words, however far and in however many steps it lands.
+						await toRow(100);
+						const linked = await watch(async () => {
+							const line = view.state.doc.lineAt(big.from).number + 2 + 1500;
+							view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(line).from, { y: 'center' }) });
+							await sleep(300);
+						});
+						check('Selects 13: a scroll at 1,000 px/s, ↓ held for 2 s through Status cells, Cmd+↓ to the table\'s end and a jump 1,400 rows down by CodeMirror\'s scroll into view draw no plain words', slow.frames > 30 && slow.plainFrames === 0 && heldAt && heldTo !== '901,1' && held.plainFrames === 0 && jumpTo === `${big.count},1` && jump.plainFrames === 0 && linked.plainFrames === 0 && pillsWrong(view).count === 0, { slow, heldAt, heldTo, held, jumpTo, jump, linked });
 
 						// Slid sideways, the frozen columns' copy takes the pills as they arrive, and the pinned rows hold pills throughout.
 						await toRow(300);
@@ -12456,36 +12464,56 @@
 						big.slideBy(-10000);
 						await sleep(300);
 
-						// Find's marks are drawn again on the pills as they arrive.
-						await toRow(200);
+						// Find's mark is drawn again on the pills as they arrive. Obsidian's Find marks only its current match: here the
+						// fourth Dessert, every 97th row, which a fast scroll from 150 rows above brings in as plain words.
 						const findBar = await (async () => {
 							app.workspace.getLeaf(false).view.showSearch(false);
 							await settle();
 							return Object.values(app.workspace.getLeaf(false).view.editMode).find((value) => value?.searchInputEl);
 						})();
-						findBar.searchInputEl.value = 'Spicy';
+						findBar.searchInputEl.value = 'Dessert';
 						findBar.searchInputEl.dispatchEvent(new Event('input'));
-						await sleep(500);
-						await toRow(200);
-						const found = await watch(() => gesture(8000, 8000));
+						await sleep(600);
+						for (let n = 0; n < 3; n++) {
+							findBar.findNext();
+							await sleep(400);
+						}
+						await frames(3);
 						big = models(view)[0];
-						const header = view.state.doc.lineAt(big.from).number;
-						let spicy = 0;
-						const unmarked = [];
-						for (const { row, tr } of big.drawnRows()) {
-							if (!tr.isConnected || row >= big.count) continue;
-							const tags = cellsOfLine(view.state.doc.line(header + 2 + row).text)[2] ?? '';
-							if (!tags.includes('Spicy')) continue;
-							spicy++;
-							const td = tr.cells[2];
-							if (!td?.querySelector('.selectable-tables-pill span.selectable-tables-match') && !td?.classList.contains('selectable-tables-match-cell')) unmarked.push(row);
+						const matchRow = Math.min(...big.matches.keys());
+						let matchPlain = false;
+						let found = null;
+						let marked = null;
+						if (Number.isFinite(matchRow) && matchRow > 150) {
+							await toRow(matchRow - 150);
+							// The table keeps rows it drew lately, the match's among them, drawn with pills when Find showed it: let it go,
+							// as the table does with its oldest, so the scroll draws it anew.
+							const kept = big.spare.get(matchRow);
+							if (kept && !big.rendered.has(matchRow)) {
+								big.spare.delete(matchRow);
+								big.release(kept);
+							}
+							const pane = view.scrollDOM.getBoundingClientRect();
+							const distance = Math.round(view.lineBlockAt(big.from).top + big.heights.top(matchRow) - view.scrollDOM.scrollTop - pane.height / 3);
+							const watchMatch = setInterval(() => {
+								const tr = models(view)[0]?.rendered.get(matchRow);
+								if (tr?.querySelector(PLAIN)) matchPlain = true;
+							}, 8);
+							try {
+								found = await watch(() => gesture(8000, distance));
+							} finally {
+								clearInterval(watchMatch);
+							}
+							big = models(view)[0];
+							const td = big.rendered.get(matchRow)?.cells[2];
+							marked = { drawn: !!td?.isConnected, onPill: !!td?.querySelector('.selectable-tables-pill .selectable-tables-match'), plain: !!td?.querySelector(PLAIN), pills: td?.querySelectorAll('.selectable-tables-pill').length ?? 0 };
 						}
 						findBar.searchInputEl.value = '';
 						findBar.searchInputEl.dispatchEvent(new Event('input'));
 						findBar.hide();
 						await sleep(300);
 						await leave(view);
-						check('Selects 15: with Find on Spicy, after a fast scroll stops each drawn Tags cell holding Spicy shows it marked on its pill', fastRight(found) && spicy > 3 && unmarked.length === 0, { found, spicy, unmarked: unmarked.slice(0, 5) });
+						check('Selects 15: with Find on a Tags value, its match comes in during a fast scroll as plain words, and once the pills arrive it\'s marked on its pill', !!found && found.plainFrames > 0 && found.plainLeft === 0 && found.changed.length === 0 && matchPlain && marked?.drawn && marked.onPill && !marked.plain && marked.pills > 0, { matchRow, found, matchPlain, marked });
 
 						// A Tags cell double-clicked just after a fast scroll stops opens where it is, and shows its pills after Escape.
 						await toRow(400);

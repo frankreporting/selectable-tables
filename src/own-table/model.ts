@@ -96,6 +96,11 @@ const WHOLE = 100;
 const SPARE = 400;
 /** How long after a fast scroll stops its rows get their pills, in ms, if nothing slower comes first (BMT-215). */
 const SETTLE = 120;
+/**
+ * A scroll that starts this soon after a wheel, trackpad or touch input, in ms, is the person's (BMT-215): only theirs
+ * draws plain words, so a jump made by a key, a link or CodeMirror's own scroll into view always draws pills.
+ */
+const INPUT_LEAD = 200;
 
 /** On each of the plugin's table's blocks, beside Obsidian's own classes for its table. */
 export const OWN_CLASS = 'selectable-tables-own';
@@ -447,6 +452,10 @@ export class Model implements Span, DrawnTable, DragTable {
 	private byScroll = false;
 	/** When the note last scrolled. */
 	private scrolledAt = 0;
+	/** When the person last used the wheel, the trackpad or a touch over the note (`input`). */
+	private inputAt = 0;
+	/** The scroll going on now began with the person's input, or took it on, since the note was last at rest. */
+	private byInput = false;
 	/** The note scrolled since the last frame (`watchPause`). */
 	private scrolledInFrame = false;
 	/** The frame callback that watches for a frame without a scroll, while a scroll goes on. */
@@ -2512,11 +2521,23 @@ export class Model implements Span, DrawnTable, DragTable {
 
 	/** The note scrolled: the rows near the pane are drawn, and the scroll's speed read, on CodeMirror's next measure. */
 	scrolled(): void {
+		const now = performance.now();
 		this.byScroll = true;
-		this.scrolledAt = performance.now();
+		this.scrolledAt = now;
 		this.scrolledInFrame = true;
-		if (!this.pauseWatch) this.watchPause();
+		// A scroll from rest is the person's if their input came just before it; it stays theirs, momentum included, until
+		// the note stops (`watchPause`).
+		if (!this.pauseWatch) {
+			this.byInput = now - this.inputAt < INPUT_LEAD;
+			this.watchPause();
+		}
 		this.schedule();
+	}
+
+	/** The person used the wheel, the trackpad or a touch over the note: the scroll it starts, or joins, is theirs. */
+	input(): void {
+		this.inputAt = performance.now();
+		if (this.pauseWatch) this.byInput = true;
 	}
 
 	/**
@@ -2548,7 +2569,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (!scrolled) return this.fast;
 		const read = this.speed.read(performance.now(), top);
 		if (read === null) return this.fast;
-		const fast = read && this.count > WHOLE && hasSelects(this.selects);
+		const fast = read && this.byInput && this.count > WHOLE && hasSelects(this.selects);
 		this.fast = fast;
 		this.settle(fast ? SETTLE : -1);
 		return fast;
@@ -2578,6 +2599,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (this.pauseWatch) this.view?.dom.ownerDocument.defaultView?.cancelAnimationFrame(this.pauseWatch);
 		this.pauseWatch = 0;
 		this.fast = false;
+		this.byInput = false;
 		this.speed.pause();
 	}
 

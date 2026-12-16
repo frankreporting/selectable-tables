@@ -123,6 +123,7 @@ A column can hold values from a list, such as a status or a recipe's tags, and s
 - A color goes in parentheses after a value: one of Obsidian's colors (red, orange, yellow, green, cyan, blue, purple, pink), any color name your browser knows, or a hex value such as `#3b82f6`. Values without one take Obsidian's colors in list order.
 - A value that isn't on the list shows as a gray pill, so nothing in the cell is hidden.
 - The cells keep their plain words, so the note reads fine without the plugin, in Reading view and in Source mode. Typing over the header cell keeps the list, and so do the freeze commands.
+- In a table of more than 100 rows, rows that come in while you scroll fast show their values as plain words, and turn into pills as the scroll slows or stops, so a long table scrolls as smoothly as one without select columns.
 
 ## Themes
 

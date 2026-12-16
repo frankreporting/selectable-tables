@@ -1,7 +1,7 @@
 import type { EditorView } from '@codemirror/view';
 import { Platform } from 'obsidian';
 import type { Measure, Metrics } from './estimate';
-import { PILL_CLASS, PILLS_CLASS } from './pills';
+import { PILL_CLASS, PILLS_CLASS, SELECT_CELL_CLASS } from './pills';
 
 /**
  * The theme's fonts and sizes for a table, read once per editor from a hidden table built as Obsidian builds its
@@ -48,8 +48,9 @@ function probeTable(): HTMLElement {
 	});
 	// A select cell's pills (BMT-207), as the table draws them, for their font, their padding and borders, and the gap between.
 	cell(row, 'td', (wrap) => {
-		const pills = wrap.createDiv(PILLS_CLASS);
-		for (const text of ['Hg', 'x']) pills.createSpan({ cls: ['multi-select-pill', PILL_CLASS], text });
+		wrap.parentElement?.addClass(SELECT_CELL_CLASS);
+		wrap.addClass(PILLS_CLASS);
+		for (const text of ['Hg', 'x']) wrap.createSpan({ cls: ['multi-select-pill', PILL_CLASS], text });
 	});
 	cell(row, 'td');
 	const single = wrapper.createEl('table', { cls: 'table-editor' });

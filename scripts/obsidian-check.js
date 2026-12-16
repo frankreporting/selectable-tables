@@ -12169,7 +12169,7 @@
 									const tops = new Set(pills.map((el) => Math.round(el.getBoundingClientRect().top)));
 									const lines = model.estimatedLines(row, column);
 									cells++;
-									if (pills.length && tops.size !== lines) wrong.push({ table: model.from, row, column, drawnLines: tops.size, lines, columnWidth: model.widths?.[column], room: pills[0].parentElement.parentElement.getBoundingClientRect().width, pills: pills.map((el) => el.getBoundingClientRect().width) });
+									if (pills.length && tops.size !== lines) wrong.push({ table: model.from, row, column, drawnLines: tops.size, lines, columnWidth: model.widths?.[column], room: pills[0].parentElement.getBoundingClientRect().width, pills: pills.map((el) => el.getBoundingClientRect().width) });
 									const ownHeight = lines * metrics.lineHeight + (lines - 1) * metrics.pillLineGap + metrics.padY + metrics.border;
 									if (pills.length && Math.abs(ownHeight - estimate) < 0.01 && Math.abs(height - estimate) > 1) wrong.push({ table: model.from, row, column, height, estimate });
 								});
@@ -12348,6 +12348,244 @@
 						const end = { at: where(view), pinnedRows: pinned.length, status: pinnedPills(1), tags: pinnedPills(2), pills: pillsWrong(view), heights: heightsWrong(view), strip: stripWrong(big), rows: rowsRight(view).slice(0, 5), crashed: crashed(view) };
 						const stripRight = (strip) => strip.copies > 0 && strip.pills > 0 && strip.wrong.length === 0;
 						check('Selects 10: in Select table 2000 by 12, the rows at its top and, after Cmd+↓, its pinned rows, the rows at its end and the frozen columns\' copy show their pills, matching their text and the real rows, each select cell as many lines tall as estimated', bigAt && end.at === `${big.count},1` && end.pinnedRows === 2 && end.status === 1 && end.tags > 0 && top.pills.count === 0 && top.pills.pills > 0 && end.pills.count === 0 && end.pills.pills > 0 && stripRight(top.strip) && stripRight(end.strip) && top.heights.count === 0 && end.heights.count === 0 && end.rows.length === 0 && end.crashed === 0, { bigAt, top, end });
+						await leave(view);
+
+						// While a long table scrolls fast, rows that come in show their select cells' values as plain words, and their
+						// pills once the scroll stops (BMT-215), each row as tall either way. `watch` follows each frame while `action`
+						// runs and for 700 ms after: how many select cells hold plain words, each such row's height, and when the note
+						// last moved; then whether the rows that held plain words hold pills, as tall as before.
+						const PLAIN = '.selectable-tables-plain-pills';
+						const plainCount = () => view.contentDOM.querySelectorAll(PLAIN).length;
+						const watch = async (action) => {
+							const frameLog = [];
+							const heights = new Map();
+							let going = true;
+							const t0 = performance.now();
+							const loop = () => {
+								if (!going) return;
+								const plain = Array.from(view.contentDOM.querySelectorAll(PLAIN));
+								for (const box of plain) {
+									const tr = box.closest('tr');
+									if (tr && !tr.closest('.selectable-tables-strip')) heights.set(tr, tr.getBoundingClientRect().height);
+								}
+								frameLog.push([performance.now() - t0, view.scrollDOM.scrollTop, plain.length]);
+								requestAnimationFrame(loop);
+							};
+							requestAnimationFrame(loop);
+							await action();
+							await sleep(700);
+							going = false;
+							let stopped = 0;
+							for (let i = frameLog.length - 1; i > 0; i--) {
+								if (Math.abs(frameLog[i][1] - frameLog[i - 1][1]) > 0.5) {
+									stopped = frameLog[i][0];
+									break;
+								}
+							}
+							const lastPlain = frameLog.filter((f) => f[2] > 0).at(-1);
+							const changed = [];
+							let compared = 0;
+							for (const [tr, height] of heights) {
+								if (!tr.isConnected || tr.querySelector(PLAIN)) continue;
+								compared++;
+								const now = tr.getBoundingClientRect().height;
+								if (Math.abs(now - height) > 1 / 64) changed.push([height, now]);
+							}
+							return { frames: frameLog.length, plainFrames: frameLog.filter((f) => f[2] > 0).length, pillsAfterStop: lastPlain ? Math.round(lastPlain[0] - stopped) : null, plainLeft: plainCount(), compared, changed: changed.slice(0, 5) };
+						};
+						const gesture = (speed, distance) => {
+							const pane = view.scrollDOM.getBoundingClientRect();
+							return cdp.sendCommand('Input.synthesizeScrollGesture', { x: Math.round(pane.left + pane.width / 2), y: Math.round(pane.top + pane.height / 2), yDistance: -distance, speed, gestureSourceType: 'mouse', preventFling: true });
+						};
+						const toRow = async (row) => {
+							big = models(view)[0];
+							view.scrollDOM.scrollTop = view.lineBlockAt(big.from).top + big.heights.top(row);
+							await sleep(600);
+							await frames(3);
+							big = models(view)[0];
+						};
+						const fastRight = (flick) => flick.plainFrames > 0 && flick.pillsAfterStop !== null && flick.pillsAfterStop <= 200 && flick.plainLeft === 0 && flick.compared > 0 && flick.changed.length === 0;
+						progress('selects: plain words in a fast scroll');
+						await toRow(100);
+						const fast = await watch(() => gesture(8000, 10000));
+						big = models(view)[0];
+						// The timer that ends a fast scroll and the frame callback that watches for a pause have stopped on their own.
+						const fastAfter = { pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5), crashed: crashed(view), timer: big.settleTimer, watch: big.pauseWatch, fast: big.fast };
+						check('Selects 12: in Select table 2000 by 12, a scroll at 8,000 px/s draws rows coming in with their select cells as plain words, and within 0.2 s of its stop every drawn select cell holds its pills, matching its text, each row as tall as it was with plain words; nothing it started is left running', fastRight(fast) && fastAfter.pills.count === 0 && fastAfter.pills.pills > 0 && fastAfter.heights.count === 0 && fastAfter.rows.length === 0 && fastAfter.crashed === 0 && fastAfter.timer === null && fastAfter.watch === 0 && fastAfter.fast === false, { fast, fastAfter });
+
+						// A slow scroll, ↓ held through cells and Cmd+↓ draw pills straight away.
+						await toRow(600);
+						const slow = await watch(() => gesture(1000, 2000));
+						await toRow(900);
+						const heldAt = await selectCell(view, big, 901, 1);
+						const held = await watch(async () => {
+							const event = { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 0, unmodifiedText: macChar('ArrowDown') };
+							const until = performance.now() + 2000;
+							for (let repeat = false; performance.now() < until; repeat = true) {
+								await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, autoRepeat: repeat, type: 'rawKeyDown' });
+								await sleep(33);
+							}
+							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						});
+						const heldTo = where(view);
+						await sleep(500);
+						const jump = await watch(() => key('ArrowDown', { meta: true }));
+						const jumpTo = where(view);
+						await leave(view);
+						// A jump by CodeMirror's own scroll into view, as a link to a heading or the outline makes: no wheel, so no
+						// plain words, however far and in however many steps it lands.
+						await toRow(100);
+						const linked = await watch(async () => {
+							const line = view.state.doc.lineAt(big.from).number + 2 + 1500;
+							view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.line(line).from, { y: 'center' }) });
+							await sleep(300);
+						});
+						check('Selects 13: a scroll at 1,000 px/s, ↓ held for 2 s through Status cells, Cmd+↓ to the table\'s end and a jump 1,400 rows down by CodeMirror\'s scroll into view draw no plain words', slow.frames > 30 && slow.plainFrames === 0 && heldAt && heldTo !== '901,1' && held.plainFrames === 0 && jumpTo === `${big.count},1` && jump.plainFrames === 0 && linked.plainFrames === 0 && pillsWrong(view).count === 0, { slow, heldAt, heldTo, held, jumpTo, jump, linked });
+
+						// Slid sideways, the frozen columns' copy takes the pills as they arrive, and the pinned rows hold pills throughout.
+						await toRow(300);
+						big.slideBy(300);
+						await sleep(400);
+						await frames(3);
+						let pinnedPlain = 0;
+						const slid = await watch(async () => {
+							const pinnedWatch = setInterval(() => {
+								for (const tr of models(view)[0]?.pins.source?.rows ?? []) pinnedPlain += tr.querySelectorAll(PLAIN).length;
+							}, 16);
+							try {
+								await gesture(8000, 8000);
+							} finally {
+								clearInterval(pinnedWatch);
+							}
+						});
+						big = models(view)[0];
+						const slidAfter = { strip: stripWrong(big), stripPlain: (big.boxes ?? []).reduce((n, box) => n + box.querySelectorAll(`.selectable-tables-strip ${PLAIN}`).length, 0), pinned: big.pins.source?.rows?.length ?? 0, pinnedPills: (big.pins.source?.rows ?? []).reduce((n, tr) => n + tr.querySelectorAll('.selectable-tables-pill').length, 0), sideways: big.sideways?.() ?? null };
+						check('Selects 14: slid sideways, after a fast scroll stops the frozen columns\' copies of Status and Tags show the same pills as the cells under them, and the pinned rows show pills throughout', fastRight(slid) && stripRight(slidAfter.strip) && slidAfter.stripPlain === 0 && slidAfter.pinned === 2 && slidAfter.pinnedPills > 0 && pinnedPlain === 0, { slid, slidAfter, pinnedPlain });
+						big.slideBy(-10000);
+						await sleep(300);
+
+						// Find's mark is drawn again on the pills as they arrive. Obsidian's Find marks only its current match: here the
+						// fourth Dessert, every 97th row, which a fast scroll from 150 rows above brings in as plain words.
+						const findBar = await (async () => {
+							app.workspace.getLeaf(false).view.showSearch(false);
+							await settle();
+							return Object.values(app.workspace.getLeaf(false).view.editMode).find((value) => value?.searchInputEl);
+						})();
+						findBar.searchInputEl.value = 'Dessert';
+						findBar.searchInputEl.dispatchEvent(new Event('input'));
+						await sleep(600);
+						for (let n = 0; n < 3; n++) {
+							findBar.findNext();
+							await sleep(400);
+						}
+						await frames(3);
+						big = models(view)[0];
+						const matchRow = Math.min(...big.matches.keys());
+						let matchPlain = false;
+						let found = null;
+						let marked = null;
+						if (Number.isFinite(matchRow) && matchRow > 150) {
+							await toRow(matchRow - 150);
+							// The table keeps rows it drew lately, the match's among them, drawn with pills when Find showed it: let it go,
+							// as the table does with its oldest, so the scroll draws it anew.
+							const kept = big.spare.get(matchRow);
+							if (kept && !big.rendered.has(matchRow)) {
+								big.spare.delete(matchRow);
+								big.release(kept);
+							}
+							const pane = view.scrollDOM.getBoundingClientRect();
+							const distance = Math.round(view.lineBlockAt(big.from).top + big.heights.top(matchRow) - view.scrollDOM.scrollTop - pane.height / 3);
+							const watchMatch = setInterval(() => {
+								const tr = models(view)[0]?.rendered.get(matchRow);
+								if (tr?.querySelector(PLAIN)) matchPlain = true;
+							}, 8);
+							try {
+								found = await watch(() => gesture(8000, distance));
+							} finally {
+								clearInterval(watchMatch);
+							}
+							big = models(view)[0];
+							const td = big.rendered.get(matchRow)?.cells[2];
+							marked = { drawn: !!td?.isConnected, onPill: !!td?.querySelector('.selectable-tables-pill .selectable-tables-match'), plain: !!td?.querySelector(PLAIN), pills: td?.querySelectorAll('.selectable-tables-pill').length ?? 0 };
+						}
+						findBar.searchInputEl.value = '';
+						findBar.searchInputEl.dispatchEvent(new Event('input'));
+						findBar.hide();
+						await sleep(300);
+						await leave(view);
+						check('Selects 15: with Find on a Tags value, its match comes in during a fast scroll as plain words, and once the pills arrive it\'s marked on its pill', !!found && found.plainFrames > 0 && found.plainLeft === 0 && found.changed.length === 0 && matchPlain && marked?.drawn && marked.onPill && !marked.plain && marked.pills > 0, { matchRow, found, matchPlain, marked });
+
+						// A Tags cell double-clicked just after a fast scroll stops opens where it is, and shows its pills after Escape.
+						await toRow(400);
+						let target = null;
+						const quick = await watch(async () => {
+							await gesture(8000, 6000);
+							await sleep(50);
+							big = models(view)[0];
+							const pane = view.scrollDOM.getBoundingClientRect();
+							const middle = big.drawnRows().find(({ tr }) => {
+								const r = tr.getBoundingClientRect();
+								return tr.isConnected && r.top > pane.top + pane.height / 3 && r.bottom < pane.bottom - pane.height / 3;
+							});
+							if (!middle) return;
+							const td = middle.tr.cells[2];
+							const r = td.getBoundingClientRect();
+							target = { row: middle.row, top: r.top, plain: !!td.querySelector(PLAIN) };
+							const x = Math.round(r.left + 8);
+							const y = Math.round(r.top + r.height / 2);
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+							for (const clickCount of [1, 2]) {
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount });
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount });
+							}
+						});
+						const opened = preview.openCell(view);
+						const openedTd = target ? models(view)[0]?.cellElement({ row: target.row + 1, column: 2 }) : null;
+						const openedAt = { cell: opened?.cell ?? null, moved: openedTd && target ? Math.round((openedTd.getBoundingClientRect().top - target.top) * 100) / 100 : null };
+						if (opened) await key('Escape');
+						await sleep(400);
+						const closedTd = target ? models(view)[0]?.cellElement({ row: target.row + 1, column: 2 }) : null;
+						const closed = { at: where(view), pills: closedTd?.querySelectorAll('.selectable-tables-pill').length ?? 0, plain: closedTd?.querySelectorAll(PLAIN).length ?? 0, want: target ? valuesOf(cellsOfLine(view.state.doc.line(view.state.doc.lineAt(models(view)[0].from).number + 2 + target.row).text)[2] ?? '').length : -1 };
+						await leave(view);
+						check('Selects 16: a Tags cell double-clicked 50 ms after a fast scroll stops opens where it is, and after Escape it\'s selected and shows its pills', !!target && opened?.cell?.row === target.row + 1 && opened?.cell?.column === 2 && openedAt.moved !== null && Math.abs(openedAt.moved) < 1 && closed.at === `${target.row + 1},2` && closed.pills === closed.want && closed.plain === 0 && crashed(view) === 0, { quick, target, openedAt, closed });
+
+						// A drag of the note's scrollbar is the person's own scroll too (BMT-215): fast, it brings rows in as plain
+						// words, and pills once it stops. On a Mac the scrollbar lies over the note's right edge and shows once the note
+						// scrolls: a small scroll shows it, the pointer rests on it past the time a scroll counts as the wheel's, then the
+						// thumb is pressed, dragged at about 8,000 px/s for a second and let go.
+						progress('selects: a drag of the scrollbar');
+						await toRow(100);
+						const bar = view.scrollDOM;
+						const barBox = bar.getBoundingClientRect();
+						const barX = barBox.right - 5;
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: barBox.left + barBox.width / 2, y: barBox.top + barBox.height / 2, deltaX: 0, deltaY: 40 });
+						await sleep(100);
+						const range = bar.scrollHeight - bar.clientHeight;
+						const thumb = Math.max(20, (bar.clientHeight * bar.clientHeight) / bar.scrollHeight);
+						const perPx = range / (bar.clientHeight - thumb);
+						let barY = barBox.top + thumb / 2 + (bar.scrollTop / range) * (bar.clientHeight - thumb);
+						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY });
+						await sleep(300);
+						const dragFrom = bar.scrollTop;
+						let pressedMid = null;
+						const dragged = await watch(async () => {
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: barX, y: barY, button: 'left', buttons: 1, clickCount: 1 });
+							const start = performance.now();
+							let last = start;
+							while (performance.now() - start < 1000) {
+								await sleep(16);
+								const now = performance.now();
+								barY += (8000 * (now - last)) / 1000 / perPx;
+								last = now;
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY, button: 'left', buttons: 1 });
+							}
+							pressedMid = preview.pressState(view);
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: barX, y: barY, button: 'left', buttons: 0, clickCount: 1 });
+						});
+						const released = preview.pressState(view);
+						const barMoved = Math.round(bar.scrollTop - dragFrom);
+						check('Selects 17: a fast drag of the note\'s scrollbar brings rows in as plain words and shows their pills within 0.2 s of the stop, each row as tall either way, and once it\'s let go nothing listens for the press', barMoved > 4000 && fastRight(dragged) && pressedMid?.pressed === true && released?.pressed === false && released?.listening === false && crashed(view) === 0, { barMoved, dragged, pressedMid, released, thumb: Math.round(thumb), perPx: Math.round(perPx) });
+
 						await leave(view);
 						const bigText = await app.vault.read(app.vault.getAbstractFileByPath(`${bigNote}.md`));
 						check('Selects 11: nothing crashed, and both notes are as they were', crashed(view) === 0 && view.state.doc.toString() === textBefore[bigNote] && bigText === textBefore[bigNote], { crashed: crashed(view) });

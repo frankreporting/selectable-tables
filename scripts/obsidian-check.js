@@ -8669,7 +8669,7 @@
 						await leave(view);
 						results.push({ name: 'Own 154 times: key or command to new text (ms)', ok: true, detail: timed });
 						check('Own 154: on Table 2000 by 12, Cmd+B on a range over the second column bolds every cell, changing only the body rows\' lines, one Undo takes it back, and the range stays', long.selected && long.made === `${last},1 from 1,1` && long.bolded === last && long.lines?.changed === last && !long.lines.header && !long.lines.delimiter && long.kept === long.made && long.rows === 0 && long.back && long.after === long.made, long);
-						check('Own 154: Bold on one cell near the end of Table 2000 by 12 changes only its line, and Undo takes it back', single.selected && single.lines?.join() === String(near + 1) && /^\*\*.*\*\*$/.test(single.cell ?? '') && single.kept === `${near},1` && single.back, one);
+						check('Own 154: Bold on one cell near the end of Table 2000 by 12 changes only its line, and Undo takes it back', single.selected && single.lines?.join() === String(near + 1) && /^\*\*.*\*\*$/.test(single.cell ?? '') && single.kept === `${near},1` && single.back, single);
 						check('Own 154: Bold on 1,999 cells takes at most 1 s, and the other commands at most 100 ms', timed['Bold on 1,999 cells'] !== null && timed['Bold on 1,999 cells'] <= 1000 && Object.entries(timed).filter(([name]) => name !== 'Bold on 1,999 cells').every(([, ms]) => ms !== null && ms <= 100), timed);
 
 						// Own 155: 40 seeded random steps on Seeds and Plants: a range moved by Shift+arrows, a formatting command, Undo or

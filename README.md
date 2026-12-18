@@ -101,7 +101,7 @@ A freeze is saved in the table's settings, a comment at the start of its first h
 
 The comment doesn't show, in Obsidian or in most other Markdown apps, and it stays with the table's text, so it copies, syncs and moves with the table. It stays in the first header cell when columns move, and copying that cell leaves it out. You can also type it yourself, in any cell of the header row, or inside `%%…%%` as Obsidian's own comment.
 
-- A freeze can read `freeze 1 row`, `freeze 3 columns`, or rows and columns in either order. `freeze none`, or no freeze, freezes nothing. Deleting the column that holds the comment ends the freeze.
+- A freeze can read `freeze 1 row`, `freeze 3 columns`, or rows and columns in either order. `freeze none`, or no freeze, freezes nothing. Deleting or moving the first column leaves the table's settings in the new first cell; to end a freeze, use **Unfreeze table** or delete the comment.
 - Freezes written by earlier versions, such as `%%freeze 2 1%%`, still work. They change to the new form the next time the plugin writes that table's settings: a freeze command, typing over the first header cell, or moving the first column.
 - **To freeze every table,** turn on **Freeze tables** in the plugin's settings, and choose how many rows and columns, 1 and 1 to start. It applies to every table without a freeze of its own, and writes nothing into your notes. A table's own freeze always wins, so `freeze none` keeps a table unfrozen. On a table the setting freezes, **Unfreeze table** writes `freeze none`, and the freeze commands write a freeze of the table's own.
 - A table can freeze up to 9 columns.

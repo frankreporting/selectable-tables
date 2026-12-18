@@ -36,11 +36,17 @@ test('each column is padded by its alignment, as Obsidian writes it', () => {
 	assert.equal(markdown, ['| L    |  C  |   R |', '| :--- | :-: | --: |', '| a    | bb  | ccc |', '| dddd |  e  |   f |'].join('\n'));
 });
 
-test('the freeze mark stays out, and its column is as wide as it would be without it', () => {
-	const frozen = ['| %%freeze 1 1%% Name | Bed  |', '| ------------------- | ---- |', '| Fern                | East |'];
+test('the table\'s settings stay out, and their column is as wide as it would be without them', () => {
+	const frozen = ['| <!-- table: freeze 1 row, 1 column --> Name | Bed  |', '| ------------------------------------------- | ---- |', '| Fern                                        | East |'];
 	const { markdown, rows } = copyRange(frozen, cell(0, 0), cell(1, 1));
 	assert.deepEqual(rows, [['Name', 'Bed'], ['Fern', 'East']]);
 	assert.equal(markdown, ['| Name | Bed  |', '| ---- | ---- |', '| Fern | East |'].join('\n'));
+	assert.deepEqual(copyRange(['| %%freeze 1 1%% Name | Bed  |', '| ------------------- | ---- |', '| Fern                | East |'], cell(0, 0), cell(1, 1)).rows, rows, 'an old mark too');
+});
+
+test('a column\'s settings are copied with its header cell', () => {
+	const lines = ['| <!-- table: freeze 1 row --> Name <!-- column: width 100 --> | Bed |', '| --- | --- |', '| Fern | East |'];
+	assert.deepEqual(copyRange(lines, cell(0, 0), cell(0, 1)).rows, [['Name <!-- column: width 100 -->', 'Bed']]);
 });
 
 test('a row of only dashes, which Obsidian drops, isn\'t copied', () => {

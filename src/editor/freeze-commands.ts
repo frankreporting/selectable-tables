@@ -5,7 +5,7 @@ import { type Command, type Editor, editorInfoField, type IconName, type Markdow
 import { cellSelection, toCell } from './cells';
 import { boundsOf, selectedTable, writesTable } from './decide';
 import { escapeCell, noteView } from './extension';
-import { defaultFreeze, freezeOf, hasMark, MAX_FROZEN_COLUMNS } from './freeze-mark';
+import { defaultFreeze, freezeOf, hasOwnFreeze, MAX_FROZEN_COLUMNS } from './freeze-mark';
 import { FreezeCommand, freezeAt, freezeChanges } from './freeze-write';
 import { openCells, ownTables, viewLayout } from './layout';
 import { byCell, selectedRecord, sideOf } from './selected';
@@ -59,16 +59,16 @@ function pins(view: EditorView): boolean {
 	return view.state.facet(ownTables)?.pins(view) ?? false;
 }
 
-/** Whether a command does anything on a table: Unfreeze needs a mark, or a table the default freezes (BMT-140). */
+/** Whether a command does anything on a table: Unfreeze needs a freeze of its own, or a table the default freezes (BMT-140). */
 function offered(command: FreezeCommand, view: EditorView, table: Span): boolean {
 	if (command !== 'none') return true;
 	const header = view.state.doc.lineAt(table.from).text;
 	const { rows, columns } = freezeOf(header);
-	return hasMark(header) || rows > 0 || columns > 0;
+	return hasOwnFreeze(header) || rows > 0 || columns > 0;
 }
 
 /**
- * Writes a table's new freeze mark, in one step that Undo takes back alone. An open cell closes first, as Escape
+ * Writes a table's new freeze in its settings, in one step that Undo takes back alone. An open cell closes first, as Escape
  * closes it, and is selected. The selected cell stays selected, with the plugin's caret in its row.
  */
 function run(view: EditorView, command: FreezeCommand) {
@@ -77,14 +77,15 @@ function run(view: EditorView, command: FreezeCommand) {
 	const target = found?.open ? targetIn(view) : found;
 	if (!target) return;
 	const { table, cell } = target;
-	// From what the table shows: its own mark, or the default for a table with none, so a command on a table the default
-	// freezes writes a mark of its own, which keeps that freeze when the default changes. Unfreeze, while a default freezes
-	// tables with no mark, writes `%%freeze 0 0%%`, which keeps the table unfrozen; with none, it takes the mark out.
+	// From what the table shows: its own freeze, or the default for a table with none, so a command on a table the default
+	// freezes writes a freeze of its own, which keeps that freeze when the default changes. Unfreeze, while a default
+	// freezes tables with no freeze of their own, writes `freeze none`, which keeps the table unfrozen; with none, it takes
+	// the freeze out.
 	const { freeze, clamped } = freezeAt(command, freezeOf(view.state.doc.lineAt(table.from).text), cell);
 	if (clamped) new Notice(`A table can freeze up to ${MAX_FROZEN_COLUMNS} columns.`);
 	const written = freezeChanges(view.state.doc, table, freeze, command === 'none' && defaultFreeze() !== null);
 	if (!written) {
-		new Notice('This table\'s header row can\'t take the freeze mark where it is. Edit the mark by hand.');
+		new Notice('This table\'s header row can\'t take the freeze where it is. Edit the table\'s settings by hand.');
 		return;
 	}
 	if (!written.changes.length) return;

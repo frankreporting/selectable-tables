@@ -40,7 +40,7 @@ export interface DrawnTable {
 	/** Opens a cell for editing, with the caret at the end of its text. */
 	openCell(cell: Cell): void;
 	/**
-	 * Opens a cell emptied for typing over, a header cell keeping its freeze mark, with the caret at the end: typing on the
+	 * Opens a cell emptied for typing over, a header cell keeping its settings, with the caret at the end: typing on the
 	 * selected cell. Its editor takes the keyboard unless `focus` is false. Says whether it opened now, inside the key's
 	 * event; a cell whose row isn't in the page opens once it's drawn.
 	 */

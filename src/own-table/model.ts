@@ -187,7 +187,7 @@ interface Size {
 	max: number;
 }
 
-/** On a header cell holding a freeze mark: styles.css has it drop the space beside the mark. */
+/** On a header cell holding settings, the table's or its column's: styles.css has it drop the space beside them. */
 const MARK_CELL_CLASS = 'selectable-tables-mark-cell';
 
 let ids = 0;

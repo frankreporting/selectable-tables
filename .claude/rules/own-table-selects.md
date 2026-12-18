@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/editor/select-mark.ts"
+  - "src/editor/header-marks.ts"
   - "src/own-table/pills.ts"
   - "src/own-table/estimate.ts"
   - "src/own-table/metrics.ts"
@@ -12,11 +13,11 @@ A column can be a list of values, one per cell (single-select) or several (multi
 
 ## The mark
 
-- **Where it lives:** a comment after the column's header name, `Status %%select To Do, In Progress, Done (green)%%` or `Tags %%multiselect Meal, Snack, Vegan%%` (`select-mark.ts`). Like the freeze mark it draws as nothing and is part of the cell's text, so it moves, copies and syncs with its column. It's apart from the freeze mark, which belongs to the table: one header cell can hold both, and `withFreeze` and the freeze commands leave a select mark as it was. The first select mark in a cell counts; one inside a code span doesn't.
+- **Where it lives:** a setting in the column's settings, an HTML comment after its header name that starts `column:`, `Status <!-- column: select To Do, In Progress, Done (green) -->` or `Tags <!-- column: multiselect Meal, Snack, Vegan -->` (BMT-218; `header-marks.ts` reads the comments, `select-mark.ts` the list). It draws as nothing in Obsidian and most other Markdown apps, and is part of the cell's text, so it moves, copies and syncs with its column. A column's settings are apart from the table's (`<!-- table: … -->`, *The mark* in `own-table-frozen.md`): the first header cell holds both, and `withFreeze` and the freeze commands leave a column's as they were. Settings in one comment are split by semicolons (`<!-- column: select A, B; width 100 -->`); one the plugin doesn't know yet is kept as written. The same label typed inside `%%…%%`, as Cmd+/ writes it, is read too; the plugin writes only the HTML form, and Obsidian's form only for text holding `--`, which an HTML comment would show (`markWritten`). The first column comment in a cell counts, and its first `select` or `multiselect`; one inside a code span doesn't. The form before labels, `%%select …%%`, shipped in no release and isn't read.
 - **Values** are split on commas, as Obsidian splits a list property, and trimmed; a value written twice counts once. A color is optional, in parentheses at a value's end: one of Obsidian's eight (`var(--color-<name>)`, which themes set for light and dark), a CSS color name, or a hex value. Parentheses that hold no color stay part of the value (`Done (old)`). A value without a color takes Obsidian's colors by its place in the list, so coloring one value changes no other's.
-- **Kept when the header cell's text is replaced** (`keptMarks` in `freeze-mark.ts`): typing over it (`typeOver` in `open-cell.ts`) keeps the select mark after the caret, so the typed name goes before the list; clearing, cutting or pasting over it (`writeOne` in `table-commands.ts`, `editCells` in `table-edits.ts`) keeps it after the new text. Text that brings a select mark of its own replaces the old one.
-- **Copying a header cell keeps its select mark** (`withoutMark` drops only the freeze mark), since the list belongs to the column. Moving a column moves it; deleting the column deletes it.
-- **The space beside it:** `markedCells` counts select marks too, so the header cell drops spaces (`selectable-tables-mark-cell`), and `measureCell` measures it that way.
+- **Kept when the header cell's text is replaced** (`keptMarks` in `freeze-mark.ts`): typing over it (`typeOver` in `open-cell.ts`) keeps the column's settings after the caret, so the typed name goes before them; clearing, cutting or pasting over it (`writeOne` in `table-commands.ts`, `editCells` in `table-edits.ts`) keeps them after the new text, written in the plugin's form (`columnMarkText`). Text that brings column settings of its own replaces the old ones.
+- **Copying a header cell keeps its column's settings** (`withoutMark` drops only the table's), since they belong to the column. Moving a column moves them; deleting the column deletes them.
+- **The space beside it:** `markedCells` counts any settings, so the header cell drops spaces (`selectable-tables-mark-cell`), and `measureCell` measures it that way. `HIDDEN` in `header-marks.ts` says what draws as nothing in a cell, for measuring, splitting values, Copy's plain text and what a screen reader says: `%%…%%`, and an HTML comment by CommonMark's rule, which Obsidian 1.16.1 follows, so one holding `--` shows as text.
 
 ## Pills
 

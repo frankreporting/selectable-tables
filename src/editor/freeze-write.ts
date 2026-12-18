@@ -1,5 +1,5 @@
 import type { Text } from '@codemirror/state';
-import { Freeze, hasMark, MAX_FROZEN_COLUMNS, readFreeze, withFreeze, withoutMark } from './freeze-mark';
+import { Freeze, hasOwnFreeze, MAX_FROZEN_COLUMNS, readFreeze, tableMarkText, withFreeze, withoutMark } from './freeze-mark';
 import { Cell, onlyDashes, rewrittenWith, rowCells, Span, writtenByObsidian } from './table-text';
 
 /** The commands: freeze rows up to a cell, columns up to it, both, or nothing. */
@@ -28,11 +28,12 @@ export interface LineChange {
 }
 
 /**
- * A header row with a new freeze, or null when the mark can't go there safely. A mark that filled the last
- * cell of a row with no closing pipe leaves nothing there, so the row gets that pipe, or the cell would go.
- * Then every cell has to keep its text, the mark aside, and the row has to read back as the freeze: a mark
- * taken out after a backslash would escape the pipe after it, and one written inside what reads as code
- * wouldn't count. Nor can the row be left with only dashes, which Obsidian doesn't read as a row.
+ * A header row with a new freeze, or null when the table's settings can't go there safely. Settings that filled the
+ * last cell of a row with no closing pipe leave nothing there, so the row gets that pipe, or the cell would go. Then
+ * every cell has to keep its text, the table's settings aside, and the row has to read back as the freeze, with the
+ * table's other settings as they were: settings taken out after a backslash would escape the pipe after them, and ones
+ * written inside what reads as code wouldn't count. Nor can the row be left with only dashes, which Obsidian doesn't
+ * read as a row.
  */
 function headerWith(header: string, freeze: Freeze, keep: boolean): string | null {
 	const cells = rowCells(header).map(withoutMark);
@@ -41,16 +42,21 @@ function headerWith(header: string, freeze: Freeze, keep: boolean): string | nul
 	const kept = rowCells(written).map(withoutMark);
 	if (kept.length !== cells.length || kept.some((text, column) => text !== cells[column]) || onlyDashes(written)) return null;
 	const { rows, columns } = readFreeze(written);
-	const reads = freeze.rows || freeze.columns || keep ? rows === freeze.rows && columns === freeze.columns && hasMark(written) : !hasMark(written);
-	return reads ? written : null;
+	const reads = freeze.rows || freeze.columns || keep ? rows === freeze.rows && columns === freeze.columns && hasOwnFreeze(written) : !hasOwnFreeze(written);
+	return reads && othersOf(written) === othersOf(header) ? written : null;
+}
+
+/** The table's settings in a header row other than its freeze, as the plugin writes them, to see they're kept. */
+function othersOf(header: string): string | null {
+	return tableMarkText(withFreeze(header, { rows: 0, columns: 0 }));
 }
 
 /**
  * The changes that give a table a new freeze, one for each line that changes, and where the table ends after
- * them, or null when its header row can't take the mark. The mark widens its column, and Enter opens a cell
+ * them, or null when its header row can't take it. The table's settings widen their column, and Enter opens a cell
  * only in a table padded as Obsidian pads it, so a table Obsidian wrote is padded again that way. Any other
  * table keeps its own spacing, and only its header row changes. No changes when the header already says this.
- * `keep` writes a freeze of nothing as `%%freeze 0 0%%` rather than taking the mark out (`withFreeze`).
+ * `keep` writes a freeze of nothing as `freeze none` rather than taking the freeze out (`withFreeze`).
  */
 export function freezeChanges(doc: Text, table: Span, freeze: Freeze, keep = false): { changes: LineChange[]; to: number } | null {
 	const first = doc.lineAt(table.from);

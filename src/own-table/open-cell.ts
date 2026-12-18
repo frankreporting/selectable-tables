@@ -350,9 +350,9 @@ export class OpenCell implements OwnCell {
 	}
 
 	/**
-	 * Empties the cell for typing over, as a spreadsheet's selected cell takes a key: a header cell keeps its freeze mark,
-	 * with a space after it, and the caret goes at the end; and its select mark (BMT-207), with a space before it, after
-	 * the caret, so what's typed is the column's name before its list. The caret goes to the old text's end first, which
+	 * Empties the cell for typing over, as a spreadsheet's selected cell takes a key: a header cell keeps the table's
+	 * settings, with a space after them, and the caret goes at the end; and its column's (BMT-207, BMT-218), with a space
+	 * before them, after the caret, so what's typed is the column's name before its settings. The caret goes to the old text's end first, which
 	 * puts the note's selection there before anything changes, so Undo puts it back in the cell. The emptying starts a step
 	 * of the note's history of its own, and the key's typing, right after it and touching it, joins that step, so one Undo
 	 * takes both back.

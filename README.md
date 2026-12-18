@@ -92,17 +92,18 @@ To freeze, right-click a cell and choose one of these, or select or open a cell 
 
 Afterwards that cell stays selected and in view.
 
-A freeze is saved as a comment in the table's header row, such as `%%freeze 2 1%%` for 2 rows and 1 column. The commands put it in the first cell, unless the row already has one:
+A freeze is saved in the table's settings, a comment at the start of its first header cell:
 
 ```markdown
-| %%freeze 2 1%% Name | Bed | Sown |
-| ------------------- | --- | ---- |
+| <!-- table: freeze 2 rows, 1 column --> Name | Bed | Sown |
+| -------------------------------------------- | --- | ---- |
 ```
 
-The comment doesn't show, and it stays with the table's text, so it copies, syncs and moves with the table. Copying the cell that holds it leaves it out. You can also type it yourself, in any cell of the header row.
+The comment doesn't show, in Obsidian or in most other Markdown apps, and it stays with the table's text, so it copies, syncs and moves with the table. It stays in the first header cell when columns move, and copying that cell leaves it out. You can also type it yourself, in any cell of the header row, or inside `%%…%%` as Obsidian's own comment.
 
-- `%%freeze 0 0%%`, or no comment, freezes nothing. Deleting the column that holds the comment ends the freeze.
-- **To freeze every table,** turn on **Freeze tables** in the plugin's settings, and choose how many rows and columns, 1 and 1 to start. It applies to every table without a comment of its own, and writes nothing into your notes. A table's own comment always wins, so `%%freeze 0 0%%` keeps a table unfrozen. On a table the setting freezes, **Unfreeze table** writes `%%freeze 0 0%%`, and the freeze commands write a comment of the table's own.
+- A freeze can read `freeze 1 row`, `freeze 3 columns`, or rows and columns in either order. `freeze none`, or no freeze, freezes nothing. Deleting the column that holds the comment ends the freeze.
+- Freezes written by earlier versions, such as `%%freeze 2 1%%`, still work. They change to the new form the next time the plugin writes that table's settings: a freeze command, typing over the first header cell, or moving the first column.
+- **To freeze every table,** turn on **Freeze tables** in the plugin's settings, and choose how many rows and columns, 1 and 1 to start. It applies to every table without a freeze of its own, and writes nothing into your notes. A table's own freeze always wins, so `freeze none` keeps a table unfrozen. On a table the setting freezes, **Unfreeze table** writes `freeze none`, and the freeze commands write a freeze of the table's own.
 - A table can freeze up to 9 columns.
 - Rows taller than half the pane, or columns as wide as the table, stop pinning until there's room, so there's always somewhere to scroll. While you type in a frozen row's cell, its rows keep pinning however tall it grows, and the rule applies again when you leave the cell.
 - Frozen rows pin a little below the top of the pane, so the header's drag handles stay in reach.
@@ -111,15 +112,16 @@ The comment doesn't show, and it stays with the table's text, so it copies, sync
 
 ## Select columns
 
-A column can hold values from a list, such as a status or a recipe's tags, and show each value as a colored pill. Put the list in a comment after the column's name in the header row:
+A column can hold values from a list, such as a status or a recipe's tags, and show each value as a colored pill. Put the list in the column's settings, a comment after the column's name in the header row:
 
 ```markdown
-| Task           | Status %%select To Do, In Progress, Done (green)%% |
-| -------------- | -------------------------------------------------- |
-| Repot the fern | Done                                               |
+| Task           | Status <!-- column: select To Do, In Progress, Done (green) --> |
+| -------------- | --------------------------------------------------------------- |
+| Repot the fern | Done                                                            |
 ```
 
-- `%%select …%%` is for one value per cell, and `%%multiselect …%%` for several, written in the cell with commas between them: `Meal, Vegan`.
+- `select …` is for one value per cell, and `multiselect …` for several, written in the cell with commas between them: `Meal, Vegan`.
+- The first column can hold the table's settings and its own: `<!-- table: freeze 1 row --> Name <!-- column: select A, B -->`. Settings in one comment are split by semicolons, so a value can't hold `;`, nor `--`, which would show the comment.
 - A color goes in parentheses after a value: one of Obsidian's colors (red, orange, yellow, green, cyan, blue, purple, pink), any color name your browser knows, or a hex value such as `#3b82f6`. Values without one take Obsidian's colors in list order.
 - A value that isn't on the list shows as a gray pill, so nothing in the cell is hidden.
 - The cells keep their plain words, so the note reads fine without the plugin, in Reading view and in Source mode. Typing over the header cell keeps the list, and so do the freeze commands.

@@ -28,33 +28,33 @@ test('a range\'s cells are listed row by row from its top left, as Obsidian list
 	assert.deepEqual(cellsIn({ top: 1, bottom: 2, left: 0, right: 1 }), [cell(1, 0), cell(1, 1), cell(2, 0), cell(2, 1)]);
 });
 
-test('formatting skips empty cells and rows of only dashes, and acts on a header cell\'s text after its freeze mark', () => {
+test('formatting skips empty cells and rows of only dashes, and acts on a header cell\'s text after the table\'s settings', () => {
 	const lines = ['| %%freeze 1 1%% Name | Bed |', '| --- | --- |', '| Fern |  |', '| --- | --- |', '| Ivy | Shade |'];
 	const targets = targetsIn(lines, cellsIn({ top: 0, bottom: 4, left: 0, right: 1 }));
 	assert.deepEqual(
 		targets.map(({ cell, text, mark }) => [cell.row, cell.column, text, mark]),
 		[
-			[0, 0, 'Name', '%%freeze 1 1%%'],
+			[0, 0, 'Name', '<!-- table: freeze 1 row, 1 column -->'],
 			[0, 1, 'Bed', null],
 			[1, 0, 'Fern', null],
 			[3, 0, 'Ivy', null],
 			[3, 1, 'Shade', null],
 		],
 	);
-	assert.equal(withMark(targets[0]!, '**Name**'), '%%freeze 1 1%% **Name**');
-	assert.equal(withMark(targets[0]!, ''), '%%freeze 1 1%%');
+	assert.equal(withMark(targets[0]!, '**Name**'), '<!-- table: freeze 1 row, 1 column --> **Name**', 'an old mark takes the new form');
+	assert.equal(withMark(targets[0]!, ''), '<!-- table: freeze 1 row, 1 column -->');
 	assert.equal(withMark(targets[1]!, '*Bed*'), '*Bed*');
 });
 
-test('a header cell holding only a freeze mark has nothing to format', () => {
-	assert.deepEqual(targetsIn(['| %%freeze 1 0%% | B |', '| - | - |'], [cell(0, 0)]), []);
+test('a header cell holding only the table\'s settings has nothing to format', () => {
+	assert.deepEqual(targetsIn(['| <!-- table: freeze 1 row --> | B |', '| - | - |'], [cell(0, 0)]), []);
 });
 
 test('the cells are read from the table cut down to their rows and columns, the header and delimiter kept', () => {
-	const lines = ['| %%freeze 1 1%% Name | Bed | Notes |', '| --- | :-: | --- |', '| Fern | # shade | - none |', '| Ivy | a \\| b | <br>x |', '| Moss | dry | wet |'];
+	const lines = ['| <!-- table: freeze 1 row, 1 column --> Name | Bed | Notes |', '| --- | :-: | --- |', '| Fern | # shade | - none |', '| Ivy | a \\| b | <br>x |', '| Moss | dry | wet |'];
 	const targets = targetsIn(lines, cellsIn({ top: 0, bottom: 2, left: 0, right: 1 }));
 	const stand = documentOf(lines, targets);
-	// After a blank line, so it reads as a table; the mark is left out of the header, and the third column cut away.
+	// After a blank line, so it reads as a table; the table's settings are left out of the header, and the third column cut away.
 	assert.equal(stand.doc, '\n| Name | Bed |\n| --- | :-: |\n| Fern | # shade |\n| Ivy | a \\| b |');
 	assert.deepEqual(
 		stand.ranges.map(({ from, to }) => stand.doc.slice(from, to)),
@@ -197,11 +197,11 @@ test('a table spaced by hand keeps its spacing, and only the cells change', () =
 	assert.deepEqual(writeCells(['| A | N |', '|---|--:|', '|  x |    12 |'], [{ cell: cell(1, 1), text: '*12*' }], null), ['| A | N |', '|---|--:|', '|  x |  *12* |']);
 });
 
-test('a freeze mark in a header cell is written back before its new text, and only the header\'s line changes', () => {
-	const lines = ['| %%freeze 1 0%% Name | Bed   |', '| ------------------- | ----- |', '| Fern                | Shade |'];
+test('the table\'s settings in a header cell are written back before its new text, and only the header\'s line changes', () => {
+	const lines = ['| <!-- table: freeze 1 row --> Name | Bed   |', '| --------------------------------- | ----- |', '| Fern                              | Shade |'];
 	const [target] = targetsIn(lines, [cell(0, 0)]);
 	const bold = format(lines, [{ cell: cell(0, 0), text: withMark(target!, '**Name**') }]);
-	assert.deepEqual(bold, ['| %%freeze 1 0%% **Name** | Bed   |', lines[1], lines[2]]);
+	assert.deepEqual(bold, ['| <!-- table: freeze 1 row --> **Name** | Bed   |', lines[1], lines[2]]);
 	const [again] = targetsIn(bold, [cell(0, 0)]);
 	assert.deepEqual(format(bold, [{ cell: cell(0, 0), text: withMark(again!, 'Name') }]), lines);
 });

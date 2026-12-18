@@ -144,26 +144,40 @@ test('a table spaced by hand comes out tidied on its first edit', () => {
 	assert.deepEqual(edit(hand, 'row-after', cell(1, 0)).lines, ['| Name |  Bed  |', '| ---- | :---: |', '| Mint | North |', '|      |       |']);
 });
 
-const frozen = ['| %%freeze 1 1%% Name | Bed   |', '| ------------------- | ----- |', '| Mint                | North |', '| Sage                | South |'];
+const frozen = ['| <!-- table: freeze 1 row, 1 column --> Name | Bed   |', '| ------------------------------------------- | ----- |', '| Mint                                        | North |', '| Sage                                        | South |'];
 
-test('the freeze mark stays in the header when the header row moves down, or goes', () => {
+test('the table\'s settings stay in the header when the header row moves down, or goes', () => {
 	const down = edit(frozen, 'row-down', cell(0, 1)).lines!;
-	assert.equal(down[0], '| %%freeze 1 1%% Mint | North |');
-	assert.equal(down[2], '| Name                | Bed   |');
-	assert.equal(edit(frozen, 'row-delete', cell(0, 0)).lines![0], '| %%freeze 1 1%% Mint | North |');
+	assert.equal(down[0], '| <!-- table: freeze 1 row, 1 column --> Mint | North |');
+	assert.equal(down[2], '| Name                                        | Bed   |');
+	assert.equal(edit(frozen, 'row-delete', cell(0, 0)).lines![0], '| <!-- table: freeze 1 row, 1 column --> Mint | North |');
 	const above = edit(frozen, 'row-before', cell(0, 0)).lines!;
-	assert.equal(above[0], '| %%freeze 1 1%%      |       |');
-	assert.equal(above[2], '| Name                | Bed   |');
-	assert.equal(edit(frozen, 'row-up', cell(1, 0)).lines![0], '| %%freeze 1 1%% Mint | North |');
+	assert.equal(above[0], '| <!-- table: freeze 1 row, 1 column --> |       |');
+	assert.equal(above[2], '| Name                                   | Bed   |');
+	assert.equal(edit(frozen, 'row-up', cell(1, 0)).lines![0], '| <!-- table: freeze 1 row, 1 column --> Mint | North |');
 });
 
-test('the freeze mark moves to the first header cell when its column goes, and a copy of its cell or row doesn\'t copy it', () => {
-	assert.deepEqual(edit(frozen, 'col-delete', cell(1, 0)).lines!.slice(0, 3), ['| %%freeze 1 1%% Bed |', '| ------------------ |', '| North              |']);
-	assert.equal(edit(frozen, 'col-copy', cell(0, 0)).lines![0], '| Name                | %%freeze 1 1%% Name | Bed   |');
+test('the table\'s settings move to the first header cell when their column goes, and a copy of its cell or row doesn\'t copy them', () => {
+	assert.deepEqual(edit(frozen, 'col-delete', cell(1, 0)).lines!.slice(0, 3), ['| <!-- table: freeze 1 row, 1 column --> Bed |', '| ------------------------------------------ |', '| North                                      |']);
+	assert.equal(edit(frozen, 'col-copy', cell(0, 0)).lines![0], '| <!-- table: freeze 1 row, 1 column --> Name | Name | Bed   |');
 	const row = edit(frozen, 'row-copy', cell(0, 1)).lines!;
-	assert.equal(row[0], '| %%freeze 1 1%% Name | Bed   |');
-	assert.equal(row[2], '| Name                | Bed   |');
-	assert.equal(edit(frozen, 'col-right', cell(0, 0)).lines![0], '| Bed   | %%freeze 1 1%% Name |');
+	assert.equal(row[0], '| <!-- table: freeze 1 row, 1 column --> Name | Bed   |');
+	assert.equal(row[2], '| Name                                        | Bed   |');
+});
+
+test('a moved column leaves the table\'s settings in the first header cell, and takes its own with it', () => {
+	const both = ['| <!-- table: freeze 1 row; width full --> Name <!-- column: width 100 --> | Status <!-- column: select A, B --> |', '| --- | --- |', '| Mint | A |'];
+	const moved = edit(both, 'col-right', cell(0, 0)).lines!;
+	assert.equal(moved[0], '| <!-- table: freeze 1 row; width full --> Status <!-- column: select A, B --> | Name <!-- column: width 100 --> |');
+	assert.equal(edit(both, 'col-left', cell(0, 1)).lines![0], moved[0]);
+	assert.equal(edit(both, 'col-move', cell(0, 0), { to: 1 }).lines![0], moved[0]);
+	assert.equal(edit(frozen, 'col-right', cell(0, 0)).lines![0], '| <!-- table: freeze 1 row, 1 column --> Bed | Name |');
+});
+
+test('an old freeze mark takes the new form when its table is edited', () => {
+	const old = ['| %%freeze 1 1%% Name | Bed   |', '| ------------------- | ----- |', '| Mint                | North |'];
+	assert.equal(edit(old, 'row-after', cell(1, 0)).lines![0], '| <!-- table: freeze 1 row, 1 column --> Name | Bed   |');
+	assert.equal(edit(['| Name | Bed %%freeze 2 0%% |', '| --- | --- |', '| Mint | North |'], 'row-after', cell(1, 0)).lines![0], '| <!-- table: freeze 2 rows --> Name | Bed   |');
 });
 
 test('a table of one column and one with a short row', () => {
@@ -222,6 +236,8 @@ test('a cell\'s shown text, as Obsidian draws it', () => {
 	assert.equal(shownText('[site](https://example.com) `a*b*`'), 'site a*b*');
 	assert.equal(shownText('==high== ~~gone~~ #tag'), 'high gone #tag');
 	assert.equal(shownText('a<br>b \\| c %%hidden%%'), 'a\nb | c');
+	assert.equal(shownText('Name <!-- column: select A --> <!-- note -->'), 'Name');
+	assert.equal(shownText('a \\<!-- not a comment -->'), 'a <!-- not a comment -->');
 	assert.equal(shownText('snake_case_name'), 'snake_case_name');
 	assert.equal(shownText('<span>x</span> &amp; y'), 'x & y');
 	assert.equal(shownText('&#1114112; &#65;'), '&#1114112; A');
@@ -250,11 +266,11 @@ test('a dragged row lands on the row it was let go on, its first cell after, as 
 	assert.deepEqual(edit(plants, 'row-move', cell(1, 0), { to: 9 }).cell, cell(3, 0));
 });
 
-test('a row dragged into the header becomes the header, and the freeze mark stays in the header', () => {
+test('a row dragged into the header becomes the header, and the table\'s settings stay in the header', () => {
 	assert.deepEqual(edit(plants, 'row-move', cell(2, 0), { to: 0 }).lines?.slice(0, 3), ['| Basil  | Balcony | 9     |', '| ------ | ------- | ----- |', '| Plant  | Room    | Count |']);
 	const header = edit(frozen, 'row-move', cell(0, 0), { to: 2 }).lines!;
-	assert.equal(header[0], '| %%freeze 1 1%% Mint | North |');
-	assert.equal(header[3], '| Name                | Bed   |');
+	assert.equal(header[0], '| <!-- table: freeze 1 row, 1 column --> Mint | North |');
+	assert.equal(header[3], '| Name                                        | Bed   |');
 });
 
 test('a dragged row counts rows as the plugin draws them, a row of only dashes included', () => {
@@ -268,7 +284,7 @@ test('a dragged column lands on the column it was let go on, its header cell aft
 	assert.deepEqual(right.lines, ['|   B | C   | A   |', '| --: | --- | :-- |', '|   y | z   | x   |']);
 	assert.deepEqual(right.cell, cell(0, 2));
 	assert.equal(editTable(aligned, 'col-move', cell(0, 1), { to: 1 }), null);
-	assert.equal(edit(frozen, 'col-move', cell(1, 0), { to: 1 }).lines![0], '| Bed   | %%freeze 1 1%% Name |');
+	assert.equal(edit(frozen, 'col-move', cell(1, 0), { to: 1 }).lines![0], '| <!-- table: freeze 1 row, 1 column --> Bed | Name |');
 });
 
 test('the + buttons add a row at the end, at its first cell, and a column at the end with no alignment, at its header', () => {

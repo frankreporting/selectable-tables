@@ -337,11 +337,13 @@ describe('a selected cell', () => {
 		assert.equal(copied(on(state())), null);
 	});
 
-	test('Copy on a header cell leaves out the freeze mark, which belongs to the table', () => {
-		const frozen = '| %%freeze 2 1%% a | b   |\n| ----------------- | --- |\n| %%freeze 2 1%% d  | e   |';
+	test('Copy on a header cell leaves out the table\'s settings, which belong to the table, and keeps its column\'s', () => {
+		const frozen = '| <!-- table: freeze 2 rows --> a <!-- column: width 9 --> | b   |\n| --- | --- |\n| <!-- table: freeze 2 rows --> d | e   |';
 		const frozenState = () => note(`\n⟨${frozen}⟩\n`);
-		assert.deepEqual(copied(on(frozenState(), cellAt(0, 0))), { text: 'a' });
-		assert.deepEqual(copied(on(frozenState(), cellAt(1, 0))), { text: '%%freeze 2 1%% d' }, 'a body cell has no mark, only text');
+		assert.deepEqual(copied(on(frozenState(), cellAt(0, 0))), { text: 'a <!-- column: width 9 -->' });
+		assert.deepEqual(copied(on(frozenState(), cellAt(1, 0))), { text: '<!-- table: freeze 2 rows --> d' }, 'a body cell has no settings, only text');
+		const old = '| %%freeze 2 1%% a | b   |\n| ----------------- | --- |\n| d                 | e   |';
+		assert.deepEqual(copied(on(note(`\n⟨${old}⟩\n`), cellAt(0, 0))), { text: 'a' }, 'an old mark too');
 	});
 });
 

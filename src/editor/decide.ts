@@ -441,7 +441,7 @@ export function typeBelow({ state, layout }: TableContext): Action | null {
 
 /**
  * A key that types on a selected cell replaces the cell's text, as a spreadsheet does (Brian, 11/24): the cell opens
- * emptied, a header cell keeping its freeze mark, and the key's text goes into it. On a range of cells, it's the cell
+ * emptied, a header cell keeping its settings, and the key's text goes into it. On a range of cells, it's the cell
  * moved to last, the one Enter opens, and the range ends. A table selected whole starts a paragraph below the table.
  */
 export function typeOn(context: TableContext): Action | null {
@@ -613,8 +613,8 @@ export function tab({ state, layout, cells }: TableContext, forward: boolean): A
 }
 
 /**
- * What Copy takes: a selected cell's Markdown, a header cell's freeze mark left out, since it belongs to the table; or a
- * range of cells, which the table copies as a table, in the forms Obsidian copies its own range in.
+ * What Copy takes: a selected cell's Markdown, the table's settings left out of a header cell, since they belong to the
+ * table; or a range of cells, which the table copies as a table, in the forms Obsidian copies its own range in.
  */
 export type Copied = { text: string } | { table: Span; anchor: Cell; head: Cell };
 

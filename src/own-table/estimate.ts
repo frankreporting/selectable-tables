@@ -5,6 +5,7 @@
  */
 
 import { hasAnyMark } from '../editor/freeze-mark';
+import { HIDDEN } from '../editor/header-marks';
 
 /** The width of some text in a CSS font. */
 export type Measure = (font: string, text: string) => number;
@@ -80,7 +81,7 @@ const PLAYER = /<(audio|video|img|iframe)\b/i;
  * Measures a cell's Markdown, a header cell's in the header's font. A word runs on across styled spans until a
  * space: `**bold**,` is one word. Where the theme keeps every space (`break-spaces`, as the default theme does), each
  * space takes room and a line breaks only after its spaces, so a word not last on its line takes its spaces with it,
- * which is what sets a column's narrowest width there. A header cell holding a mark drops its spaces
+ * which is what sets a column's narrowest width there. A header cell holding settings drops its spaces
  * (styles.css), as a theme with `normal` does for every cell: a run of spaces is one, and none ends a line.
  */
 export function measureCell(text: string, metrics: Metrics, header: boolean, measure: Measure): Words {
@@ -90,8 +91,8 @@ export function measureCell(text: string, metrics: Metrics, header: boolean, mea
 	let embed = PLAYER.test(text);
 	let min = 0;
 	let max = 0;
-	// A comment draws nothing: the freeze mark is one. An escaped pipe shows as a pipe.
-	const shown = text.replace(/%%.*?%%/g, '').replace(/\\\|/g, '|');
+	// A comment draws nothing: a table's settings are in some. An escaped pipe shows as a pipe.
+	const shown = text.replace(HIDDEN, '').replace(/\\\|/g, '|');
 	for (const line of shown.split(/<br\s*\/?>/i)) {
 		const words: number[] = [];
 		const gaps: number[] = [];

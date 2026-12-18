@@ -1,10 +1,11 @@
+import { HIDDEN, nameOf, scopedMarks } from './header-marks';
 import { rowCells } from './table-text';
 
 /**
- * A select column (BMT-206): a mark after its header cell's name, `%%select To Do, In Progress, Done (green)%%` or
- * `%%multiselect Meal, Snack, Vegan%%`, gives its cells a list of values, which draw as colored pills. Like the freeze
- * mark it's a comment, so it draws as nothing, and it's part of the cell's text, so it moves with its column. It's
- * apart from the freeze mark, which belongs to the whole table: one header cell can hold both.
+ * A select column (BMT-206): a setting in its column's settings, after its header cell's name (`header-marks.ts`),
+ * `<!-- column: select To Do, In Progress, Done (green) -->` or `<!-- column: multiselect Meal, Snack, Vegan -->`, gives
+ * its cells a list of values, which draw as colored pills. It's a comment, so it draws as nothing, and it's part of the
+ * cell's text, so it moves with its column. It's apart from the table's settings, which the first cell holds too.
  */
 
 export type SelectKind = 'select' | 'multiselect';
@@ -49,16 +50,6 @@ const CSS_COLORS = new Set(
 );
 
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const codeSpan = /(`+)[^`]+\1/g;
-/** The kind, then the values up to the comment's end. `%%selection%%` isn't a mark. */
-const mark = /%%\s*(multiselect|select)(?=\s|%%)(.*?)%%/g;
-const comment = /%%.*?%%/g;
-
-interface Found {
-	from: number;
-	to: number;
-	list: SelectList;
-}
 
 /** A color as CSS takes it, or null when the text isn't one. */
 export function colorOf(text: string): string | null {
@@ -91,33 +82,16 @@ function listOf(kind: SelectKind, text: string): SelectList {
 	return { kind, values };
 }
 
-/** The select marks in some text, in order, outside code spans: code shows its text, so a mark there is a table talking about one. */
-function marksIn(text: string): Found[] {
-	const code = Array.from(text.matchAll(codeSpan), (match) => ({ from: match.index, to: match.index + match[0].length }));
-	const found: Found[] = [];
-	for (const match of text.matchAll(mark)) {
-		const from = match.index;
-		const to = from + match[0].length;
-		if (code.some((span) => span.from < to && span.to > from)) continue;
-		found.push({ from, to, list: listOf(match[1] as SelectKind, match[2] ?? '') });
-	}
-	return found;
-}
-
-/** A header cell's list, from its first select mark, or null for an ordinary column. */
+/**
+ * A header cell's list, from the first select setting in its first column mark, `select` or `multiselect` and then its
+ * values, or null for an ordinary column.
+ */
 export function readSelect(cell: string): SelectList | null {
-	return marksIn(cell)[0]?.list ?? null;
-}
-
-/** Whether some text holds a select mark. */
-export function hasSelectMark(text: string): boolean {
-	return marksIn(text).length > 0;
-}
-
-/** A header cell's first select mark as written, to keep it when the cell's text is replaced, or null. */
-export function selectMarkText(cell: string): string | null {
-	const first = marksIn(cell)[0];
-	return first ? cell.slice(first.from, first.to) : null;
+	for (const setting of scopedMarks(cell, 'column')[0]?.settings ?? []) {
+		const kind = nameOf(setting);
+		if (kind === 'select' || kind === 'multiselect') return listOf(kind, setting.slice(kind.length));
+	}
+	return null;
 }
 
 /** Each column's list, from a table's header row, null for an ordinary column. */
@@ -133,7 +107,7 @@ export function hasSelects(selects: readonly (SelectList | null)[]): boolean {
 
 /** A cell's values: its text split on commas, each trimmed, comments left out, as they draw as nothing. */
 export function splitValues(text: string): string[] {
-	return unescaped(text.replace(comment, ''))
+	return unescaped(text.replace(HIDDEN, ''))
 		.split(',')
 		.map((part) => part.trim())
 		.filter((part) => part !== '');

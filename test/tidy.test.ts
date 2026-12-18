@@ -28,9 +28,12 @@ test('a table spaced by hand is tidied with its alignment kept, and a tidy table
 	assert.equal(tidied(after, whole(after)), null);
 });
 
-test('a header\'s freeze mark counts in its column\'s width and stays where it is', () => {
+test('a header\'s settings count in their column\'s width and stay as they were, an old mark too', () => {
 	const { lines } = tidy(['|%%freeze 1 1%% A|B|', '|-|-|', '|1|2|']);
 	assert.deepEqual(lines, ['| %%freeze 1 1%% A | B   |', '| ---------------- | --- |', '| 1                | 2   |']);
+	const both = '<!-- table: freeze 1 row; width full --> A <!-- column: width 100 -->';
+	const tidied = tidy([`|${both}|B <!-- column: select X, Y -->|`, '|-|-|', '|1|X|']);
+	assert.equal(tidied.lines[0], `| ${both} | B <!-- column: select X, Y --> |`);
 });
 
 test('a short row gets its missing cells, and a row of only dashes goes, as Obsidian writes the table', () => {

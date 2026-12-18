@@ -1,4 +1,5 @@
 import type { EditorView } from '@codemirror/view';
+import { HIDDEN_TO_END } from '../editor/header-marks';
 import type { Cell } from '../editor/table-text';
 
 /**
@@ -62,8 +63,8 @@ function embedded(target: string, alias: string | undefined): string {
 function plainText(text: string): string {
 	let plain = text
 		.replace(/\\([!-/:-@[-`{-~])/g, (_, mark: string) => String.fromCharCode(ESCAPED + mark.charCodeAt(0)))
-		// A comment draws as nothing, a freeze mark among them.
-		.replace(/%%[\s\S]*?(%%|$)/g, '')
+		// A comment draws as nothing, a table's settings among them.
+		.replace(HIDDEN_TO_END, '')
 		.replace(/(!?)\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, embed: string, target: string, alias?: string) =>
 			embed ? embedded(target, alias) : kind('link', alias?.trim() || target.replace(/#\^?/g, ' > ').replace(/^ > /, '')),
 		)

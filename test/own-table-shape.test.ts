@@ -54,12 +54,20 @@ test('where the theme keeps every space, a word not last on its line takes its s
 	assert.equal(measureCell('aa bb', metrics, false, measure).min, 20);
 	assert.equal(linesAt(measureCell('aa bb cc dd', metrics, false, measure), 47), 2);
 	assert.equal(linesAt(measureCell('aa bb cc dd', keeping, false, measure), 47), 3);
-	// A header cell holding a freeze mark drops its spaces, whatever the theme keeps.
+	// A header cell holding settings drops its spaces, whatever the theme keeps.
 	assert.equal(measureCell('%%freeze 1 1%% aa bb', keeping, true, measure).min, 20);
+	assert.equal(measureCell('<!-- table: freeze 1 row --> aa bb', keeping, true, measure).min, 20);
+	assert.equal(measureCell('aa bb <!-- column: select A -->', keeping, true, measure).min, 20);
 });
 
-test('a freeze mark, a comment, draws nothing and takes no room', () => {
+test('settings, in comments, draw nothing and take no room', () => {
 	assert.equal(measureCell('%%freeze 2 1%% Name', metrics, true, measure).max, 40);
+	assert.equal(measureCell('<!-- table: freeze 2 rows --> Name <!-- column: width 100 -->', metrics, true, measure).max, 40);
+	assert.equal(measureCell('Name<!-- a note -->', metrics, false, measure).max, 40);
+});
+
+test('an HTML comment holding -- isn\'t one to Obsidian, so it shows and takes room', () => {
+	assert.ok(measureCell('Name <!-- a--b -->', metrics, false, measure).max > 40);
 });
 
 test('a line break starts a new line, and an embed takes room until it loads', () => {

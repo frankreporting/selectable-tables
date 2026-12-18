@@ -102,20 +102,31 @@ test('pasted onto the header, cells bring their columns\' alignments; onto anoth
 	assert.deepEqual(paste(table, cell(1, 1), [['x', 'y']], ['center', 'right']).lines, ['| A   | B   |     |', '| --- | --- | :-: |', '| 1   | x   |  y  |']);
 });
 
-test('the freeze mark stays in its header cell, before what\'s pasted or with nothing after it once cleared', () => {
-	const plants = ['| %%freeze 2 1%% Name | Bed   |', '| ------------------- | ----- |', '| Plant 1             | **A** |', '| Plant 2             | **B** |'];
+test('the table\'s settings stay in the first header cell, before what\'s pasted or with nothing after them once cleared', () => {
+	const plants = ['| <!-- table: freeze 2 rows, 1 column --> Name | Bed   |', '| -------------------------------------------- | ----- |', '| Plant 1                                      | **A** |', '| Plant 2                                      | **B** |'];
 	assert.deepEqual(
 		paste(plants, cell(0, 0), [
 			['Plant 1', '**A**'],
 			['Plant 2', '**B**'],
 		]).lines,
-		['| %%freeze 2 1%% Plant 1 | **A** |', '| ---------------------- | ----- |', '| Plant 2                | **B** |', '| Plant 2                | **B** |'],
+		['| <!-- table: freeze 2 rows, 1 column --> Plant 1 | **A** |', '| ----------------------------------------------- | ----- |', '| Plant 2                                         | **B** |', '| Plant 2                                         | **B** |'],
 	);
-	assert.deepEqual(remove(plants, cell(0, 0), cell(0, 0)).lines?.slice(0, 3), ['| %%freeze 2 1%% | Bed   |', '| -------------- | ----- |', '| Plant 1        | **A** |']);
-	// Deleting the header row puts the mark in the new header's first cell, as Delete row does.
-	assert.equal(remove(plants, cell(0, 0), cell(0, 1)).lines?.[0], '| %%freeze 2 1%% Plant 1 | **A** |');
-	// A mark pasted from another table's header is left out: the table keeps its own.
-	assert.equal(paste(plants, cell(0, 1), [['%%freeze 1 0%% Bed']]).lines?.[0], '| %%freeze 2 1%% Name | Bed   |');
+	assert.deepEqual(remove(plants, cell(0, 0), cell(0, 0)).lines?.slice(0, 3), ['| <!-- table: freeze 2 rows, 1 column --> | Bed   |', '| --------------------------------------- | ----- |', '| Plant 1                                 | **A** |']);
+	// Deleting the header row puts the settings in the new header's first cell, as Delete row does.
+	assert.equal(remove(plants, cell(0, 0), cell(0, 1)).lines?.[0], '| <!-- table: freeze 2 rows, 1 column --> Plant 1 | **A** |');
+	// Settings pasted from another table's header are left out: the table keeps its own.
+	assert.equal(paste(plants, cell(0, 1), [['<!-- table: freeze 1 row --> Bed']]).lines?.[0], '| <!-- table: freeze 2 rows, 1 column --> Name | Bed   |');
+});
+
+test('an old freeze mark takes the new form when cells of its table are written', () => {
+	const plants = ['| %%freeze 2 1%% Name | Bed   |', '| ------------------- | ----- |', '| Plant 1             | **A** |'];
+	assert.equal(paste(plants, cell(1, 1), [['**C**']]).lines?.[0], '| <!-- table: freeze 2 rows, 1 column --> Name | Bed   |');
+});
+
+test('settings in another header cell go to the first when cells are written, and a column\'s stay in their own', () => {
+	const lines = ['| Name | Bed <!-- table: freeze 1 row --> <!-- column: select A, B --> |', '| --- | --- |', '| Fern | A |'];
+	const edited = paste(lines, cell(1, 0), [['Moss']]);
+	assert.equal(edited.lines?.[0], '| <!-- table: freeze 1 row --> Name | Bed <!-- column: select A, B --> |');
 });
 
 test('pasted text that holds a raw pipe or line break stays inside its cell, a carriage return alone included', () => {
@@ -168,10 +179,10 @@ test('Clear cells empties a range\'s cells, every column keeping its width, neve
 	assert.equal(across?.lines?.[3], '|      |                             |               |');
 });
 
-test('Clear cells keeps the freeze mark in its header cell', () => {
-	const frozen = ['| %%freeze 1 0%% Tray | Seed |', '| -------------------- | ---- |', '| A1                   | Fern |'];
+test('Clear cells keeps the table\'s settings in the first header cell', () => {
+	const frozen = ['| <!-- table: freeze 1 row --> Tray | Seed |', '| --------------------------------- | ---- |', '| A1                                | Fern |'];
 	const edited = editCells(frozen, { kind: 'clear', bounds: boundsOf(cell(0, 0), cell(1, 1)) });
-	assert.deepEqual(edited?.lines, ['| %%freeze 1 0%%      |      |', '| ------------------- | ---- |', '|                     |      |']);
+	assert.deepEqual(edited?.lines, ['| <!-- table: freeze 1 row -->      |      |', '| --------------------------------- | ---- |', '|                                   |      |']);
 });
 
 test('Align sets each of a range\'s columns and stays on the cell moved to last', () => {

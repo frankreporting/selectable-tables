@@ -1,7 +1,7 @@
 import type { Text } from '@codemirror/state';
 import type { Bounds } from '../editor/decide';
-import { hasMark, markText, readFreeze, withoutMark } from '../editor/freeze-mark';
-import { hasSelectMark, selectMarkText } from '../editor/select-mark';
+import { hasTableMark, tableMarkText, withoutMark } from '../editor/freeze-mark';
+import { columnMarkText, hasColumnMark, HIDDEN } from '../editor/header-marks';
 import { type Alignment, alignmentOf, CELL_PADDING, type Cell, delimiter, MIN_COLUMN_WIDTH, padded, segmentsIn, type Span, toCellSource } from '../editor/table-text';
 
 /**
@@ -135,9 +135,10 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
  * up on the header, say. The cell it goes to is where Obsidian puts its focus afterwards: the new row or column's cell,
  * the moved cell in its new place, the cell above or to the left of one deleted, else the same place.
  *
- * Obsidian doesn't know the freeze mark, so the mark is kept in the header here: an edit that would take it out of the
- * header (taking out the header row or the mark's column, moving the header down, or adding a row above it) puts it at
- * the start of the new header's first cell, and a copy of the header row or of the mark's cell doesn't copy it.
+ * Obsidian doesn't know the table's settings (`header-marks.ts`), so they're kept here, at the start of the header's
+ * first cell, whatever the edit moves: a moved column, the header row moved down or taken out, or a row added above it.
+ * A copy of the header row or of the cell holding them doesn't copy them. A column's own settings are its cell's text,
+ * so they go where its cell goes.
  */
 export function editTable(lines: readonly string[], edit: TableEdit, { row, column }: Cell, options: EditOptions = {}): Edited | null {
 	const grid = readTable(lines);
@@ -147,15 +148,13 @@ export function editTable(lines: readonly string[], edit: TableEdit, { row, colu
 	const drawnRow = clamp(row, 0, grid.drawn.length - 1);
 	const onDashes = grid.dropped.has(drawnRow);
 	row = grid.drawn[drawnRow] ?? 0;
-	const header = lines[0] ?? '';
-	const mark = hasMark(header) ? markText(readFreeze(header)) : null;
+	const mark = takeMark(grid, lines[0] ?? '');
 	// Which of the rows before the edit each row is, so the header's own row can be found wherever it goes.
 	const origins = rows.map((_, index) => index);
 	const columns = alignments.length;
 	row = clamp(row, 0, rows.length - 1);
 	column = clamp(column, 0, columns - 1);
 	let to: Cell = { row, column };
-	let copiedCell: number | null = null;
 	switch (edit) {
 		case 'row-before':
 		case 'row-after':
@@ -206,7 +205,6 @@ export function editTable(lines: readonly string[], edit: TableEdit, { row, colu
 			alignments.splice(at, 0, alignments[column] ?? null);
 			widths.splice(at, 0, copy ? widths[column]! : MIN_COLUMN_WIDTH);
 			for (const cells of rows) cells.splice(at, 0, copy ? cells[column]! : '');
-			if (copy) copiedCell = at;
 			to = { row, column: copy ? at + 1 : at };
 			break;
 		}
@@ -269,18 +267,18 @@ export function editTable(lines: readonly string[], edit: TableEdit, { row, colu
 			break;
 		}
 	}
-	return finish(grid, origins, to, mark, copiedCell);
+	return finish(grid, origins, to, mark);
 }
 
 /**
- * An edit's lines from the cells it left: the freeze mark kept in the header, each column at least as wide as its
+ * An edit's lines from the cells it left: the table's settings kept in the header, each column at least as wide as its
  * longest text, the cell it goes to kept within the table, and which line each new line was. `origins` says which of
  * the rows read each row was, or -1 for a new one.
  */
-function finish(grid: Grid, origins: number[], to: Cell, mark: string | null, copiedCell: number | null = null): Edited {
+function finish(grid: Grid, origins: number[], to: Cell, mark: string | null): Edited {
 	const { rows, alignments, widths } = grid;
-	if (mark !== null) keepMark(rows, origins, mark, copiedCell);
-	// A cell that took the mark is wider: its column grows to fit, as typing it would have it.
+	if (mark !== null) keepMark(rows, mark);
+	// A cell that took the table's settings is wider: its column grows to fit, as typing them would have it.
 	widths.forEach((width, index) => (widths[index] = Math.max(width, ...rows.map((cells) => cells[index]!.length + CELL_PADDING))));
 	const cell = { row: clamp(to.row, 0, rows.length - 1), column: clamp(to.column, 0, alignments.length - 1) };
 	// Which line each new line was: the delimiter stays the delimiter while the header is the same row, and a row's copy
@@ -356,18 +354,16 @@ function widthOf(rows: readonly string[][], column: number): number {
 export function editCells(lines: readonly string[], edit: CellsEdit): Edited | null {
 	const grid = readTable(lines);
 	const { rows, alignments, widths } = grid;
-	const header = lines[0] ?? '';
-	const mark = hasMark(header) ? markText(readFreeze(header)) : null;
-	// The header cell holding the mark: written over, it keeps the mark, before what's written. A header cell keeps its
-	// select mark too, after what's written, unless that brings one of its own (BMT-207).
-	const markColumn = mark === null ? -1 : rows[0]!.findIndex(hasMark);
+	const mark = takeMark(grid, lines[0] ?? '', edit.kind === 'clear');
+	// A header cell written over keeps its column's settings, after what's written, unless that brings its own (BMT-207).
+	// The table's are put back at the end (`keepMark`).
 	const set = (row: number, column: number, text: string) => {
 		if (row !== 0) {
 			rows[row]![column] = text;
 			return;
 		}
-		const select = hasSelectMark(text) ? null : selectMarkText(rows[0]![column] ?? '');
-		rows[0]![column] = [column === markColumn ? mark : null, text, select].filter((part) => part).join(' ');
+		const own = hasColumnMark(text) ? null : columnMarkText(rows[0]![column] ?? '');
+		rows[0]![column] = [text, own].filter((part) => part).join(' ');
 	};
 	const origins = rows.map((_, index) => index);
 	// A row as the plugin draws it, among the rows Obsidian reads: a row of dashes, which Obsidian drops, is the row before.
@@ -393,7 +389,7 @@ export function editCells(lines: readonly string[], edit: CellsEdit): Edited | n
 			const cells = rows[at]!;
 			while (cells.length < width) cells.push('');
 			if (at < row || at > bottom) continue;
-			// A cell's text can't hold a raw pipe or line break, and a freeze mark belongs to the table it came from.
+			// A cell's text can't hold a raw pipe or line break, and a table's settings belong to the table they came from.
 			for (let each = column; each <= right; each++) set(at, each, toCellSource(withoutMark(edit.rows[at - row]![each - column] ?? '')).text);
 		}
 		for (let at = column; at <= right; at++) widths[at] = widthOf(rows, at);
@@ -440,16 +436,27 @@ export function editCells(lines: readonly string[], edit: CellsEdit): Edited | n
 }
 
 /**
- * Keeps the freeze mark in the header, once: rows below that came from the header lose theirs, so do a copied header
- * cell, and a header without one takes it at its first cell's start.
+ * The table's settings, as the plugin writes them, taken out of the header's cells before an edit, so nothing the edit
+ * moves or copies carries them, or null for a table without any. The column that held them is as wide as its text
+ * without them, as Obsidian works a column's width out after a cell in it changes, unless the edit keeps every column's
+ * width (`keepWidths`), as Clear cells does: the settings go back where they were, or into a column at least as wide.
  */
-function keepMark(rows: string[][], origins: number[], mark: string, copiedCell: number | null): void {
-	rows.forEach((cells, index) => {
-		if (index > 0 && origins[index] === 0) rows[index] = cells.map(withoutMark);
-	});
+function takeMark({ rows, widths }: Grid, header: string, keepWidths = false): string | null {
+	const mark = tableMarkText(header);
+	if (mark === null) return null;
 	const head = rows[0]!;
-	if (copiedCell !== null && head[copiedCell] !== undefined) head[copiedCell] = withoutMark(head[copiedCell]);
-	if (!head.some(hasMark)) head[0] = head[0] ? `${mark} ${head[0]}` : mark;
+	head.forEach((cell, column) => {
+		if (!hasTableMark(cell)) return;
+		head[column] = withoutMark(cell);
+		if (!keepWidths) widths[column] = widthOf(rows, column);
+	});
+	return mark;
+}
+
+/** Puts the table's settings back, once, at the start of the header's first cell (`takeMark`). */
+function keepMark(rows: string[][], mark: string): void {
+	const head = rows[0]!;
+	head[0] = head[0] ? `${mark} ${head[0]}` : mark;
 }
 
 /** One change to the note's text. */
@@ -582,7 +589,7 @@ function shownInline(text: string): string {
 	const escaped: string[] = [];
 	let shown = text.replace(/\\([!-/:-@[-`{-~])/g, (_, char: string) => `\uE000${escaped.push(char) - 1}\uE000`);
 	shown = shown
-		.replace(/%%[\s\S]*?%%/g, '')
+		.replace(HIDDEN, '')
 		.replace(/<br\s*\/?>/gi, '\n')
 		.replace(/!\[\[[^\]]*\]\]/g, '')
 		.replace(/!\[[^\]]*\]\([^)]*\)/g, '')

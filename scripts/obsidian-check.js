@@ -28,6 +28,25 @@
 	const sleep = (ms) => new Promise((resolve, reject) => setTimeout(() => (window.__checkStop && !unwinding ? reject(new Error(`stopped by the runner: ${window.__checkStop}`)) : resolve()), ms));
 	const settle = () => sleep(120);
 	const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: ok ? undefined : detail });
+	// A table's settings in its header row (BMT-218): the table's, `<!-- table: freeze 2 rows, 1 column -->`, before the
+	// first cell's name, as the plugin writes them, or the freeze mark written before them, `%%freeze 2 1%%`, read until a
+	// later release. A column's go after its name: `<!-- column: select To Do, Done -->`.
+	const TABLE_MARK = /<!--\s*table\s*:.*?-->|%%\s*freeze\s+\d+\s+\d+\s*%%/i;
+	const tableMark = (text) => TABLE_MARK.exec(text ?? '')?.[0] ?? null;
+	/** The freeze in some text's table settings, as rows and columns, '2 1', or null for none. */
+	const frozenAs = (text) => {
+		const mark = tableMark(text);
+		const old = /%%\s*freeze\s+(\d+)\s+(\d+)\s*%%/i.exec(mark ?? '');
+		if (old) return `${old[1]} ${old[2]}`;
+		const setting = /freeze\s+([^;]*?)\s*(?:;|-->|%%)/i.exec(mark ?? '')?.[1];
+		if (!setting) return null;
+		return /^none$/i.test(setting) ? '0 0' : `${/(\d+)\s*rows?/i.exec(setting)?.[1] ?? 0} ${/(\d+)\s*col/i.exec(setting)?.[1] ?? 0}`;
+	};
+	/** A table's settings as the plugin writes a freeze of these rows and columns. */
+	const freezeMark = (rows, columns) => {
+		const parts = [rows && `${rows} ${rows === 1 ? 'row' : 'rows'}`, columns && `${columns} ${columns === 1 ? 'column' : 'columns'}`].filter(Boolean);
+		return `<!-- table: freeze ${parts.join(', ') || 'none'} -->`;
+	};
 	// Obsidian 1.16's Reset column alignment, which the plugin's menus have on every version (BMT-200): where a check
 	// compares with Obsidian's own menu and Obsidian's has no such item, as 1.15's hasn't, the plugin's is the one extra.
 	const RESET = 'Reset column alignment';
@@ -701,7 +720,7 @@
 				[table] = models(view);
 				const head = firstBox(table).querySelector('thead tr');
 				const body = firstBox(table).querySelector('tbody tr:not(.selectable-tables-spacer)');
-				check('Own 9: a frozen table draws unfrozen, its marked header cell keeps the mark\'s class, and the header row is no taller than a body row', !firstBox(table).classList.contains('selectable-tables-frozen') && head.querySelector('.selectable-tables-mark-cell') && !head.innerText.includes('%%') && head.getBoundingClientRect().height <= body.getBoundingClientRect().height + 1, { head: head.getBoundingClientRect().height, body: body.getBoundingClientRect().height });
+				check('Own 9: a frozen table draws unfrozen, its marked header cell keeps the mark\'s class, and the header row is no taller than a body row', !firstBox(table).classList.contains('selectable-tables-frozen') && head.querySelector('.selectable-tables-mark-cell') && !/%%|<!--|freeze/.test(head.innerText) && head.getBoundingClientRect().height <= body.getBoundingClientRect().height + 1, { head: head.getBoundingClientRect().height, body: body.getBoundingClientRect().height });
 
 				// Part B: a table of more than 100 rows is drawn as a block per 100 rows, in one box around them.
 				view = await open('Table 2000 by 12');
@@ -2927,7 +2946,7 @@
 					await sleep(400);
 					await leave();
 					sheds2 = named(view, 'Sheds');
-					check('Own 67: Sheds freezes 2 by 2 from Shed 1\'s Bed', view.state.doc.lineAt(sheds2.from).text.includes('%%freeze 2 2%%') && sheds2.pins.room.rows === 2 && sheds2.pins.room.columns === 2, { header: view.state.doc.lineAt(sheds2.from).text.slice(0, 30), room: sheds2.pins.room });
+					check('Own 67: Sheds freezes 2 by 2 from Shed 1\'s Bed', frozenAs(view.state.doc.lineAt(sheds2.from).text) === '2 2' && sheds2.pins.room.rows === 2 && sheds2.pins.room.columns === 2, { header: view.state.doc.lineAt(sheds2.from).text.slice(0, 30), room: sheds2.pins.room });
 					await corner(sheds2, 1, 'Sheds', 4);
 					await restore(view, frozenText);
 					plants = named(view, 'Plants');
@@ -3005,7 +3024,7 @@
 							await sleep(300);
 							await frames(4);
 							await settled();
-							keptRows.push({ how, open, want, grew, rowBy, closed: !oc(view), rowLeft: by(), mark: view.state.doc.lineAt(plants.from).text.includes('%%freeze 2 1%%') });
+							keptRows.push({ how, open, want, grew, rowBy, closed: !oc(view), rowLeft: by(), mark: frozenAs(view.state.doc.lineAt(plants.from).text) === '2 1' });
 							preview.setClickSelects(false);
 							await key('Escape');
 							await restore(view, frozenText);
@@ -3117,9 +3136,9 @@
 					};
 					// Obsidian's own table has no freeze commands since the relaunch, so the marks are checked against what they should be.
 					const on = await commandsRun(true);
-					// The mark on Plants' header line, two lines below its heading.
-					const marks = (texts) => texts.map((text) => (text.slice(text.indexOf('## Plants')).split('\n')[2].match(/%%freeze \d+ \d+%%/) ?? ['none'])[0]);
-					check('Own 69: Undo takes back the freeze alone, and Redo puts it back', marks(on.texts).join() === '%%freeze 4 2%%,%%freeze 2 1%%,%%freeze 4 2%%,%%freeze 2 1%%,none,%%freeze 2 1%%', marks(on.texts));
+					// The freeze on Plants' header line, two lines below its heading.
+					const marks = (texts) => texts.map((text) => frozenAs(text.slice(text.indexOf('## Plants')).split('\n')[2]) ?? 'none');
+					check('Own 69: Undo takes back the freeze alone, and Redo puts it back', marks(on.texts).join() === '4 2,2 1,4 2,2 1,none,2 1', marks(on.texts));
 					check('Own 69: after each, the cell stays selected and in view, clear of what\'s pinned', on.seen.every(([cell, at]) => cell === '3,1' && at === 'clear'), on.seen);
 					check('Own 69: Unfreeze from an open cell closes it, leaves it selected, and the keyboard in the note', on.opened && on.closed, on);
 
@@ -3160,7 +3179,7 @@
 						await frames(3);
 						sheds = named(view, 'Sheds');
 						check('Own 70: a right-click on a cell of a table nothing freezes shows the three freeze items, in their own section, in one menu', menuOne.join() === 'Freeze rows up to here,Freeze columns up to here,Freeze rows and columns up to here' && menus === 1, { menuOne, menus });
-						check('Own 70: Freeze columns up to here freezes up to the right-clicked cell, which is selected', chose && view.state.doc.lineAt(sheds.from).text.includes('%%freeze 0 2%%') && sheds.cell?.row === 2 && sheds.cell?.column === 1, { header: view.state.doc.lineAt(sheds.from).text.slice(0, 30), cell: sheds.cell });
+						check('Own 70: Freeze columns up to here freezes up to the right-clicked cell, which is selected', chose && frozenAs(view.state.doc.lineAt(sheds.from).text) === '0 2' && sheds.cell?.row === 2 && sheds.cell?.column === 1, { header: view.state.doc.lineAt(sheds.from).text.slice(0, 30), cell: sheds.cell });
 						// The frozen header cell selected and the table moved sideways: nothing of its frame shows above the table
 						// beside its copy's, as the real cell's did a pixel past it (STA-92's hand check, 11/22).
 						await key('ArrowUp');
@@ -3208,7 +3227,7 @@
 						const choseTwo = await choose('Unfreeze table');
 						await frames(3);
 						sheds = named(view, 'Sheds');
-						check('Own 70: a right-click inside an open cell shows the freeze items, Unfreeze too, and Unfreeze closes the cell and takes the mark out', !!inside && menuTwo.length === 4 && menuTwo[3] === 'Unfreeze table' && choseTwo && !view.state.doc.lineAt(sheds.from).text.includes('%%freeze') && !oc(view) && sheds.cell?.row === 3, { menuTwo, open: !!oc(view), header: view.state.doc.lineAt(sheds.from).text.slice(0, 30) });
+						check('Own 70: a right-click inside an open cell shows the freeze items, Unfreeze too, and Unfreeze closes the cell and takes the mark out', !!inside && menuTwo.length === 4 && menuTwo[3] === 'Unfreeze table' && choseTwo && !tableMark(view.state.doc.lineAt(sheds.from).text) && !oc(view) && sheds.cell?.row === 3, { menuTwo, open: !!oc(view), header: view.state.doc.lineAt(sheds.from).text.slice(0, 30) });
 						await closeMenu();
 					} finally {
 						if (hadNative) config.nativeMenus = nativeBefore;
@@ -3411,7 +3430,7 @@
 					app.commands.executeCommandById('selectable-tables:freeze-rows-and-columns');
 					await sleep(500);
 					await leave();
-					check('Own 71: the 2,000-row table freezes 2 by 2 from Row 1\'s Column 1', view.state.doc.lineAt(big.from).text.includes('%%freeze 2 2%%'), { header: view.state.doc.lineAt(big.from).text.slice(0, 30) });
+					check('Own 71: the 2,000-row table freezes 2 by 2 from Row 1\'s Column 1', frozenAs(view.state.doc.lineAt(big.from).text) === '2 2', { header: view.state.doc.lineAt(big.from).text.slice(0, 30) });
 					await toRow(view, big, 520);
 					big.slideToStart();
 					await sleep(150);
@@ -3535,7 +3554,7 @@
 							return out;
 						};
 						const realCell = (v, first, column) => Array.from(v.contentDOM.querySelectorAll('td')).find((td) => td.parentElement.cells[0]?.textContent.trim() === first && td.cellIndex === column && !td.closest('.selectable-tables-strip, .selectable-tables-rail'));
-						const headerLine = (v) => v.state.doc.lineAt(v.state.doc.toString().indexOf('| %%freeze')).number;
+						const headerLine = (v) => v.state.doc.lineAt(v.state.doc.toString().search(/^\| (<!-- table:|%%freeze)/m)).number;
 						const atLine = async (v, line, y = 'start', yMargin = 5) => {
 							v.dispatch({ effects: v.constructor.scrollIntoView(v.state.doc.line(line).from, { y, yMargin }) });
 							await sleep(600);
@@ -3614,7 +3633,7 @@
 							const v = await open('Frozen tables');
 							await sleep(400);
 							const doc = v.state.doc.toString();
-							const line = v.state.doc.lineAt(doc.indexOf('| %%freeze 1 2%%', doc.indexOf('## Tools'))).number;
+							const line = v.state.doc.lineAt(doc.indexOf('\n|', doc.indexOf('## Tools')) + 1).number;
 							v.dispatch({ selection: { anchor: v.state.doc.line(line - 2).from } });
 							await atLine(v, line + 10);
 							const widget = Array.from(v.contentDOM.querySelectorAll('.cm-table-widget')).find((w) => w.querySelector('th')?.textContent.includes('Name') && w.textContent.includes('Tool 1'));
@@ -3705,7 +3724,7 @@
 								// A header cell right-clicked while another header cell is open, which closing draws anew.
 								const f = await open('Frozen tables');
 								await sleep(400);
-								const headerAt = f.state.doc.lineAt(f.state.doc.toString().indexOf('| %%freeze 2 1%%')).number;
+								const headerAt = f.state.doc.lineAt(f.state.doc.toString().indexOf('\n|', f.state.doc.toString().indexOf('## Plants')) + 1).number;
 								f.dispatch({ selection: { anchor: f.state.doc.line(headerAt - 2).from } });
 								f.dispatch({ effects: f.constructor.scrollIntoView(f.state.doc.line(headerAt).from, { y: 'start', yMargin: 100 }) });
 								await sleep(600);
@@ -3746,7 +3765,7 @@
 						// and what pins follows the text, deep down too. With the switch off, Obsidian's table closes the cell.
 						const bigFile = app.vault.getAbstractFileByPath('Frozen table 2000 by 12.md');
 						const bigOnDisk = await app.vault.read(bigFile);
-						const columnsOf = bigOnDisk.split('\n').find((l) => l.startsWith('| %%freeze')).split('|').length - 2;
+						const columnsOf = bigOnDisk.split('\n').find((l) => /^\| (<!-- table:|%%freeze)/.test(l)).split('|').length - 2;
 						const newRow = `| New row | ${Array(columnsOf - 1).fill('x').join(' | ')} |`;
 						const syncs = {};
 						// The note is set up and put back through its editor: a file written while the editor holds other text can be
@@ -3755,7 +3774,7 @@
 							await restore(v, text);
 							for (let i = 0; i < 20 && (await app.vault.read(bigFile)) !== text; i++) await sleep(200);
 						};
-						const threeRows = bigOnDisk.replace('%%freeze 2 1%%', '%%freeze 3 1%%');
+						const threeRows = bigOnDisk.replace(/freeze 2 1%%|freeze 2 rows/, (two) => two.replace('2', '3'));
 						try {
 							preview.use(false);
 							await sleep(700);
@@ -3857,7 +3876,7 @@
 							const v = await open('Frozen tables');
 							await sleep(400);
 							const doc = v.state.doc.toString();
-							const line = v.state.doc.lineAt(doc.indexOf('| %%freeze 1 2%%', doc.indexOf('## Tools'))).number;
+							const line = v.state.doc.lineAt(doc.indexOf('\n|', doc.indexOf('## Tools')) + 1).number;
 							v.dispatch({ selection: { anchor: v.state.doc.line(line - 2).from } });
 							await atLine(v, line, 'start', 60);
 							const model = named(v, 'Tools');
@@ -4325,12 +4344,12 @@
 						await leaveAll(view);
 						await restore(view, reportText);
 
-						// Frozen tables: the mark stays in the header, so the table stays frozen as before.
+						// Frozen tables: the table's settings stay in the header, so the table stays frozen as before.
 						view = await open('Frozen tables');
 						await sleep(400);
 						const frozenText = view.state.doc.toString();
 						const headerOf = () => view.state.doc.lineAt(tableAt(view, 'Plants').from).text;
-						const freezeBefore = headerOf().match(/%%freeze \d+ \d+%%/)?.[0];
+						const freezeBefore = tableMark(headerOf());
 						await scrollTo(view, 'Plants');
 						await openCellAt(view, true, 'Plants', 0, 1);
 						app.commands.executeCommandById('selectable-tables:table-row-down');
@@ -4338,12 +4357,12 @@
 						const downHeader = headerOf();
 						await leaveAll(view);
 						await scrollTo(view, 'Plants');
-						const markColumn = rowCells(headerOf()).findIndex((cell) => cell.includes('%%freeze'));
+						const markColumn = rowCells(headerOf()).findIndex((cell) => !!tableMark(cell));
 						await openCellAt(view, true, 'Plants', 2, markColumn);
 						app.commands.executeCommandById('selectable-tables:table-col-delete');
 						await sleep(400);
 						const deletedHeader = headerOf();
-						const firstHas = (header) => rowCells(header)[0].startsWith(freezeBefore) && rowCells(header).filter((cell) => cell.includes('%%freeze')).length === 1;
+						const firstHas = (header) => rowCells(header)[0].startsWith(freezeBefore) && rowCells(header).filter((cell) => !!tableMark(cell)).length === 1;
 						check('Own 80: Move row down on a frozen table\'s header keeps the mark in the new header\'s first cell, and the table frozen as before', !!freezeBefore && firstHas(downHeader) && tableAt(view, 'Plants').pins.freeze.rows > 0, { freezeBefore, downHeader: downHeader.slice(0, 60) });
 						check('Own 80: Delete column on the mark\'s column moves the mark to the header\'s first cell', firstHas(deletedHeader), deletedHeader.slice(0, 60));
 						await leaveAll(view);
@@ -5256,7 +5275,7 @@
 						const deep = await deepGrip();
 						const deepText = (text) => {
 							const lines = (text ?? '').split('\n');
-							const at = lines.findIndex((line) => line.includes('%%freeze'));
+							const at = lines.findIndex((line) => !!tableMark(line));
 							return lines.slice(at, at + 4).map((line) => line.slice(0, 160));
 						};
 						check('Own 99: past row 300 of Frozen table 2000 by 12, the pinned header\'s grip for Column 2 is in the pane, and dragged onto Column 3 it writes what the same drag writes at the table\'s top', deep.pinned && deep.reachable && !!deep.afterDeep && deep.afterDeep !== deep.text && deep.afterDeep === deep.afterPlace, { pinned: deep.pinned, reachable: deep.reachable, deep: deepText(deep.afterDeep), place: deepText(deep.afterPlace) });
@@ -6307,7 +6326,7 @@
 						// to, and waited for, up to 3 s.
 						const text = view.state.doc.toString();
 						const shedsAt = view.state.doc.lineAt(text.indexOf('\n|', text.indexOf('## Sheds')) + 1);
-						view.dispatch({ changes: { from: shedsAt.from + shedsAt.text.indexOf('Name'), insert: '%%freeze 2 2%% ' } });
+						view.dispatch({ changes: { from: shedsAt.from + shedsAt.text.indexOf('Name'), insert: `${freezeMark(2, 2)} ` } });
 						view.dispatch({ effects: view.constructor.scrollIntoView(shedsAt.from, { y: 'center' }) });
 						let sheds = null;
 						for (let i = 0; i < 30; i++) {
@@ -6571,7 +6590,7 @@
 						return { data, forms: Object.fromEntries(data.types.map((type) => [type, data.getData(type)])) };
 					};
 					const cellsIn = (html) => (html.match(/<t[dh][\s>]/g) ?? []).length;
-					const withoutMarks = (text) => text.replace(/%%freeze[^%]*%%\s*/g, '');
+					const withoutMarks = (text) => text.replace(/(<!--\s*table\s*:.*?-->|%%freeze[^%]*%%)\s*/g, '');
 					const tableCells = (markdown) => markdown.split('\n').filter((line, i) => i !== 1).map((line) => line.replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim()));
 					// How many of a box's pixels are the accent color the range's frame is drawn in, from the window's own picture.
 					const accent = (() => {
@@ -6703,7 +6722,7 @@
 						const plants = copyFrom(view.contentDOM).forms;
 						const ownRows = plants['obsidian/table'] && JSON.parse(plants['obsidian/table']);
 						const stockRows = stockPlants?.['obsidian/table'] && JSON.parse(stockPlants['obsidian/table']);
-						check('Own 113: Copy leaves the freeze mark out: otherwise the same cells and data as Obsidian\'s copy', !!stockRows && where(view) === '0,0 from 1,1' && JSON.stringify(ownRows) === withoutMarks(JSON.stringify(stockRows)) && JSON.stringify(tableCells(plants['text/plain'])) === JSON.stringify(tableCells(withoutMarks(stockPlants['text/plain']))) && !plants['text/plain'].includes('%%'), { own: plants['text/plain'], stock: stockPlants?.['text/plain'] });
+						check('Own 113: Copy leaves the freeze mark out: otherwise the same cells and data as Obsidian\'s copy', !!stockRows && where(view) === '0,0 from 1,1' && JSON.stringify(ownRows) === withoutMarks(JSON.stringify(stockRows)) && JSON.stringify(tableCells(plants['text/plain'])) === JSON.stringify(tableCells(withoutMarks(stockPlants['text/plain']))) && !/%%|<!-- table/.test(plants['text/plain']), { own: plants['text/plain'], stock: stockPlants?.['text/plain'] });
 						await leave(view);
 
 						// Enter, Escape, Tab and the plain arrows on a range, as steps 3 and 4 of the test plan, on Seed trays.
@@ -7846,7 +7865,7 @@
 						await key('Escape');
 						await undo();
 						const plantsUndone = view.state.doc.toString() === plantsText;
-						check('Own 140: cells pasted into an open header cell of a frozen table write over the header and the row below, keep the freeze mark, and leave the last cell pasted open', plantsMade === '2,1 from 1,0' && nameOpen === '0,0' && pasteInto.taken && plants[0][0] === '%%freeze 2 1%% Plant 1' && plants[0][1] === '**OrchardCloverMoss**' && plants[1][0] === 'Plant 2' && plants[1][1] === '**CloverFernOrchard**' && plantsOpen === '1,1' && /%%freeze 2 1%%/.test(header) && plantsUndone, { plantsMade, nameOpen, plants: plants.slice(0, 2).map((row) => row.slice(0, 2)), plantsOpen, plantsUndone });
+						check('Own 140: cells pasted into an open header cell of a frozen table write over the header and the row below, keep the freeze mark, and leave the last cell pasted open', plantsMade === '2,1 from 1,0' && nameOpen === '0,0' && pasteInto.taken && plants[0][0] === `${freezeMark(2, 1)} Plant 1` && plants[0][1] === '**OrchardCloverMoss**' && plants[1][0] === 'Plant 2' && plants[1][1] === '**CloverFernOrchard**' && plantsOpen === '1,1' && frozenAs(header) === '2 1' && plantsUndone, { plantsMade, nameOpen, plants: plants.slice(0, 2).map((row) => row.slice(0, 2)), plantsOpen, plantsUndone });
 
 						// Own 141: plain text pasted on a range does nothing, and the range stays.
 						await leave(view);
@@ -8520,7 +8539,7 @@
 						for (let i = 0; i < 3; i++) await undo();
 						frozen.back = view.state.doc.toString() === plantsText;
 						const [boldName, commented, cleared] = frozen.header;
-						check('Own 151: Bold, Comment and Clear formatting on a header cell holding the freeze mark change only its text after the mark, and the table stays frozen', frozen.selected && boldName[0] === '%%freeze 2 1%% **Name**' && commented[0] === '%%freeze 2 1%% %%**Name**%%' && /^%%freeze 2 1%% (\*\*)?Name(\*\*)?$/.test(cleared[0]) && frozen.header.every(([, rows, columns, at]) => rows === 2 && columns === 1 && at === '0,0') && frozen.back, frozen);
+						check('Own 151: Bold, Comment and Clear formatting on a header cell holding the freeze mark change only its text after the mark, and the table stays frozen', frozen.selected && boldName[0] === `${freezeMark(2, 1)} **Name**` && commented[0] === `${freezeMark(2, 1)} %%**Name**%%` && [`${freezeMark(2, 1)} Name`, `${freezeMark(2, 1)} **Name**`].includes(cleared[0]) && frozen.header.every(([, rows, columns, at]) => rows === 2 && columns === 1 && at === '0,0') && frozen.back, frozen);
 
 						// Own 152: only the formatted cells' rows change (BMT-204, step 6). Bold on Pear's 100 runs its line two characters
 						// past the Count column and changes no other line, and Bold again gives the table back exactly; Clear formatting on
@@ -8687,7 +8706,7 @@
 							await scrollTo(view, heading);
 							const shape = () => cellsAt(view, heading).map((row) => row.length).join();
 							const startShape = shape();
-							const header = () => tableAt(view, heading).split('\n')[0].match(/%%freeze \d+ \d+%%/)?.[0] ?? null;
+							const header = () => tableMark(tableAt(view, heading).split('\n')[0]);
 							const mark = header();
 							await selectCell(view, under(view, heading), 1, 0);
 							// Commands this run can still undo: an Undo never reaches past them into what the run put back.
@@ -10094,7 +10113,7 @@
 						kind.header = view.state.doc.lineAt(plants.from).text.split('|')[1]?.trim();
 						kind.pinned = [pinnedBefore, plants.pins.room.rows];
 						await putBack(view, frozenText);
-						check('Own 180: Kind typed on the Plants header cell Name keeps the freeze mark before it, and the header and Plant 1 still pin', kind.before === '0,0' && kind.open === '0,0' && kind.note === '%%freeze 2 1%% Kind' && kind.header === '%%freeze 2 1%% Kind' && kind.pinned[0] > 0 && kind.pinned[1] === kind.pinned[0], kind);
+						check('Own 180: Kind typed on the Plants header cell Name keeps the freeze mark before it, and the header and Plant 1 still pin', kind.before === '0,0' && kind.open === '0,0' && kind.note === `${freezeMark(2, 1)} Kind` && kind.header === `${freezeMark(2, 1)} Kind` && kind.pinned[0] > 0 && kind.pinned[1] === kind.pinned[0], kind);
 
 						// Deep in Frozen table 2000 by 12, x typed on a cell of the second pinned row opens it where it's pinned, reading x,
 						// and the rows on screen stay where they were.
@@ -11115,7 +11134,7 @@
 							await key('Escape');
 							await still();
 							top = view.scrollDOM.scrollTop;
-							const names = (cells) => cells.map((cell) => cell.replace('%%freeze 2 1%%', '').trim().split(' ').slice(0, 2).join(' '));
+							const names = (cells) => cells.map((cell) => cell.replace(TABLE_MARK, '').trim().split(' ').slice(0, 2).join(' '));
 							const grip2 = await gripOf(2);
 							const landOn = topCell(0, 4).getBoundingClientRect();
 							if (grip2) {
@@ -11361,15 +11380,16 @@
 						check('Header 26: near the table\'s top, with its header just pinned, the corner opened and closed keeps the rows on screen still', one.nearTop.headed && one.nearTop.open === '0,0' && one.nearTop.grew > 20 && Math.abs(one.nearTop.rowBy) <= 1 && one.nearTop.left === '-' && Math.abs(one.nearTop.rowLeft) <= 1 && one.nearTop.text && one.nearTop.crashed === 0, one.nearTop);
 
 
-						// The freeze mark turns the header off and on at once: `%%freeze 0 0%%` in its place, then the mark back.
-						const markAt = view.state.doc.toString().indexOf('%%freeze 2 1%%');
+						// The table's settings turn the header off and on at once: `freeze none` in their place, then them back.
+						const markWas = tableMark(view.state.doc.toString()) ?? '';
+						const markAt = markWas ? view.state.doc.toString().indexOf(markWas) : -1;
 						const marked = { found: markAt >= 0 };
 						if (markAt >= 0) {
-							view.dispatch({ changes: { from: markAt, to: markAt + 14, insert: '%%freeze 0 0%%' } });
+							view.dispatch({ changes: { from: markAt, to: markAt + markWas.length, insert: freezeMark(0, 0) } });
 							await sleep(500);
 							await frames(6);
 							marked.off = { tracks: tracks().length, pinned: models(view)[0]?.pins.pinned.rows, left: view.contentDOM.querySelectorAll('.selectable-tables-rail, .selectable-tables-strip').length };
-							view.dispatch({ changes: { from: markAt, to: markAt + 14, insert: '%%freeze 2 1%%' } });
+							view.dispatch({ changes: { from: markAt, to: markAt + freezeMark(0, 0).length, insert: markWas } });
 							await sleep(500);
 							await frames(6);
 							await aimRow(1000);
@@ -11495,7 +11515,7 @@
 						};
 						const linedAt = (o) => [o.rest, o.pinned, o.slid].every((r) => r === null || (r.off <= 1 && r.same && r.cells > 0)) && fitted(o.fit) && o.fit.header !== null && o.fit.shade !== null;
 						// Plants, a short frozen table, 300 px past its top, where its rows pin.
-						const plants = () => models(view).find((m) => view.state.doc.lineAt(m.from).text.includes('%%freeze 2 1%%')) ?? null;
+						const plants = () => models(view).find((m) => frozenAs(view.state.doc.lineAt(m.from).text) === '2 1') ?? null;
 						const shortAt = async () => {
 							for (let i = 0; i < 6 && !plants()?.blocks[0]?.table.isConnected; i++) {
 								view.dispatch({ effects: view.constructor.scrollIntoView(plants()?.from ?? view.state.doc.toString().indexOf('## Plants'), { y: 'start' }) });
@@ -11799,7 +11819,7 @@
 						{
 							const temp = app.vault.getAbstractFileByPath(`${shortNote}.md`);
 							const text = await app.vault.read(temp);
-							await app.vault.modify(temp, text.replace(/^\| Status \|/m, '| %%freeze 4 0%% Status |'));
+							await app.vault.modify(temp, text.replace(/^\| Status \|/m, `| ${freezeMark(4, 0)} Status |`));
 							await settled(1200);
 							const laid = (row) => {
 								const model = modelOf();
@@ -11844,7 +11864,7 @@
 							const word = (r, c) => 'abcdefghijklmnop'.repeat(2).slice((r + c) % 16, ((r + c) % 16) + 28);
 							const rows = Array.from({ length: 150 }, (_, r) => `| ${Array.from({ length: 10 }, (_, c) => word(r, c)).join(' | ')} |`);
 							const para = 'A paragraph before the table, long enough to wrap onto more lines when the pane is narrower, so the table moves down the note as the pane narrows and back up as it widens again. '.repeat(3);
-							const text = `# Wide table\n\n${`${para}\n\n`.repeat(6)}| %%freeze 1 0%% ${Array.from({ length: 10 }, (_, c) => `Column ${c + 1}`).join(' | ')} |\n|${'---|'.repeat(10)}\n${rows.join('\n')}\n\n${'A line after the table, so the note can be scrolled away from it.\n\n'.repeat(300)}`;
+							const text = `# Wide table\n\n${`${para}\n\n`.repeat(6)}| ${freezeMark(1, 0)} ${Array.from({ length: 10 }, (_, c) => `Column ${c + 1}`).join(' | ')} |\n|${'---|'.repeat(10)}\n${rows.join('\n')}\n\n${'A line after the table, so the note can be scrolled away from it.\n\n'.repeat(300)}`;
 							const old = app.vault.getAbstractFileByPath(`${wideNote}.md`);
 							if (old) await app.vault.modify(old, text);
 							else await app.vault.create(`${wideNote}.md`, text);
@@ -11942,7 +11962,7 @@
 				}
 				// --- Freeze tables by default (BMT-140): the settings tab's Freeze tables, read and set through the tab's own
 				// definitions and controls, since Obsidian 1.15 opens Settings in a popout window. A table with no mark of its own
-				// freezes the default; its own mark wins, %%freeze 0 0%% included; Unfreeze and Freeze rows up to here on a table the
+				// freezes the default; its own mark wins, freeze none included; Unfreeze and Freeze rows up to here on a table the
 				// default freezes write a mark of its own. Alone with window.__checkCellsOnly and
 				// __checkDefaultFreezeOnly all true.
 				if (!window.__checkCellsOnly || window.__checkDefaultFreezeOnly) {
@@ -12059,24 +12079,24 @@
 						const two = await frozenAt(view, null);
 						check('Own 205: Freeze rows set to 2 with Table 2000 by 12 open freezes its header and first row at once', two === '2 1', two);
 
-						// Own 206: Unfreeze table on it writes %%freeze 0 0%%, so it stays unfrozen; Undo takes it back.
+						// Own 206: Unfreeze table on it writes freeze none, so it stays unfrozen; Undo takes it back.
 						const atOne = await selectCell(view, null, { row: 1, column: 0 });
 						const unfroze = await command('unfreeze-table');
-						const unfrozen = { atOne, unfroze, header: headerAt(view, null).slice(0, 24), frozen: await frozenAt(view, null) };
+						const unfrozen = { atOne, unfroze, header: headerAt(view, null).slice(0, 48), frozen: await frozenAt(view, null) };
 						await undo();
-						unfrozen.undone = { mark: headerAt(view, null).includes('%%freeze'), frozen: await frozenAt(view, null) };
-						check('Own 206: Unfreeze table on a table the default freezes writes %%freeze 0 0%%, which keeps it unfrozen, and Undo takes it back', atOne === '1,0' && unfroze !== false && unfrozen.header.includes('%%freeze 0 0%%') && unfrozen.frozen === '0 0' && !unfrozen.undone.mark && unfrozen.undone.frozen === '2 1', unfrozen);
+						unfrozen.undone = { mark: !!tableMark(headerAt(view, null)), frozen: await frozenAt(view, null) };
+						check('Own 206: Unfreeze table on a table the default freezes writes freeze none, which keeps it unfrozen, and Undo takes it back', atOne === '1,0' && unfroze !== false && unfrozen.header.includes(freezeMark(0, 0)) && unfrozen.frozen === '0 0' && !unfrozen.undone.mark && unfrozen.undone.frozen === '2 1', unfrozen);
 
 						// Own 207: Freeze rows up to here from row 3 writes a mark of its own, 4 rows and the default's 1 column, which
 						// keeps it when the default changes.
 						const atThree = await selectCell(view, null, { row: 3, column: 0 });
 						await command('freeze-rows');
-						const own = { atThree, header: headerAt(view, null).slice(0, 24), frozen: await frozenAt(view, null) };
+						const own = { atThree, header: headerAt(view, null).slice(0, 48), frozen: await frozenAt(view, null) };
 						await setTo('freezeColumns', '3');
 						own.afterDefault = await frozenAt(view, null);
 						await undo();
-						own.undone = { mark: headerAt(view, null).includes('%%freeze'), frozen: await frozenAt(view, null) };
-						check('Own 207: Freeze rows up to here on a table the default freezes writes a mark of its own, which keeps its freeze when the default changes, and Undo takes it back to the default', atThree === '3,0' && own.header.includes('%%freeze 4 1%%') && own.frozen === '4 1' && own.afterDefault === '4 1' && !own.undone.mark && own.undone.frozen === '2 3', own);
+						own.undone = { mark: !!tableMark(headerAt(view, null)), frozen: await frozenAt(view, null) };
+						check('Own 207: Freeze rows up to here on a table the default freezes writes a mark of its own, which keeps its freeze when the default changes, and Undo takes it back to the default', atThree === '3,0' && own.header.includes(freezeMark(4, 1)) && own.frozen === '4 1' && own.afterDefault === '4 1' && !own.undone.mark && own.undone.frozen === '2 3', own);
 
 						// Own 208: turned off, Table 2000 by 12 stops pinning, Plants keeps its own, and Unfreeze table there takes its mark
 						// out, as before.
@@ -12088,11 +12108,11 @@
 						off.sheds = await frozenAt(view, 'Sheds');
 						off.at = await selectCell(view, 'Plants', { row: 3, column: 1 });
 						await command('unfreeze-table');
-						off.header = headerAt(view, 'Plants').slice(0, 24);
+						off.header = headerAt(view, 'Plants').slice(0, 48);
 						off.unfrozen = await frozenAt(view, 'Plants');
 						await undo();
 						off.undone = await frozenAt(view, 'Plants');
-						check('Own 208: turned off, Table 2000 by 12 freezes nothing, Plants keeps its own freeze, and Unfreeze table on Plants takes its mark out, as before, and Undo puts it back', off.big === '0 0' && off.plants === '2 1' && off.sheds === '0 0' && off.at === '3,1' && !off.header.includes('%%freeze') && off.unfrozen === '0 0' && off.undone === '2 1', off);
+						check('Own 208: turned off, Table 2000 by 12 freezes nothing, Plants keeps its own freeze, and Unfreeze table on Plants takes its mark out, as before, and Undo puts it back', off.big === '0 0' && off.plants === '2 1' && off.sheds === '0 0' && off.at === '3,1' && !tableMark(off.header) && off.unfrozen === '0 0' && off.undone === '2 1', off);
 
 						// Own 209: nothing crashed, the drawing matches the text, and both notes are as they were.
 						const frozenView = view;
@@ -12110,7 +12130,7 @@
 						await sleep(300);
 					}
 				}
-				// --- Select columns (BMT-207): a mark after a column's header name, %%select …%% or %%multiselect …%%, makes its
+				// --- Select columns (BMT-207): a setting after a column's header name, <!-- column: select … --> or multiselect, makes its
 				// body cells draw their values, split on commas, as colored pills, and a value not on the list as a gray pill. In
 				// Select columns and Select table 2000 by 12: the pills match each cell's text after edits, Undo, a moved column and
 				// a freeze command, rows of pills are as tall as estimated, pinned rows deep in the long table draw them, and typing
@@ -12163,7 +12183,7 @@
 					const COLORS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'];
 					const isColor = (text) => COLORS.includes(text.toLowerCase()) || /^#[0-9a-f]{3,8}$/i.test(text) || (/^[a-z]+$/i.test(text) && CSS.supports('color', text));
 					const listOf = (cell) => {
-						const match = /%%\s*(multiselect|select)(?=\s|%%)(.*?)%%/.exec(cell.replace(/(`+)[^`]+\1/g, ''));
+						const match = /<!--\s*column\s*:(?:[^>]*?;)?\s*(multiselect|select)\b(.*?)\s*(?:;|-->)/i.exec(cell.replace(/(`+)[^`]+\1/g, ''));
 						if (!match) return null;
 						return match[2]
 							.split(',')
@@ -12176,7 +12196,7 @@
 					};
 					const valuesOf = (text) =>
 						text
-							.replace(/%%.*?%%/g, '')
+							.replace(/%%.*?%%|<!--(?:-?[^>-])(?:-?[^-])*-->/g, '')
 							.replace(/\\\|/g, '|')
 							.split(',')
 							.map((part) => part.trim())
@@ -12302,7 +12322,7 @@
 						await sleep(300);
 						tasks = under(view, 'Tasks');
 						const typed = { picked, header: headerCell(view, tasks, 1), pills: pillsWrong(view), shown: tasks?.cellElement({ row: 1, column: 1 })?.querySelectorAll('.selectable-tables-pill').length };
-						check('Selects 4: typing State over Tasks\' selected Status header cell, then Escape, makes it read State with its select mark kept after it, and the pills still draw', picked && typed.header === `State ${markWas.slice(markWas.indexOf('%%'))}` && typed.shown === 1 && typed.pills.count === 0 && typed.pills.pills > 0, { ...typed, markWas });
+						check('Selects 4: typing State over Tasks\' selected Status header cell, then Escape, makes it read State with its select mark kept after it, and the pills still draw', picked && typed.header === `State ${markWas.slice(markWas.indexOf('<!--'))}` && typed.shown === 1 && typed.pills.count === 0 && typed.pills.pills > 0, { ...typed, markWas });
 						await leave(view);
 						await restore(view, textBefore[note]);
 
@@ -12312,7 +12332,7 @@
 						app.commands.executeCommandById('selectable-tables:freeze-rows');
 						await sleep(500);
 						tasks = under(view, 'Tasks');
-						const frozen = { at: frozeAt, freeze: /%%freeze 2 0%%/.test(view.state.doc.lineAt(tasks.from).text), list: listOf(headerCell(view, tasks, 1)), pills: pillsWrong(view) };
+						const frozen = { at: frozeAt, freeze: frozenAs(view.state.doc.lineAt(tasks.from).text) === '2 0', list: listOf(headerCell(view, tasks, 1)), pills: pillsWrong(view) };
 						check('Selects 5: Freeze rows up to here on Tasks\' first row writes the freeze mark, leaves the select mark as it was, and the pills still draw', frozen.at && frozen.freeze && frozen.list?.join() === 'To Do,In Progress,Done' && frozen.pills.count === 0 && frozen.pills.pills > 0, frozen);
 						await leave(view);
 						await restore(view, textBefore[note]);
@@ -12346,8 +12366,8 @@
 						const undone = { same: view.state.doc.toString() === textBefore[note], pills: pillsWrong(view) };
 						check('Selects 7: a value added to a Status cell\'s text draws as a gray pill, added to the list it takes a color, and Undo puts both back, the pills matching the text each time', edited.later.join() === 'In Progress,Later gray' && listed.later.join() === 'In Progress,Later' && edited.pills.count === 0 && listed.pills.count === 0 && undone.same && undone.pills.count === 0, { edited, listed, undone });
 						const noMark = view.state.doc.lineAt(under(view, 'Tasks').from);
-						const markFrom = noMark.from + noMark.text.indexOf(' %%select');
-						view.dispatch({ changes: { from: markFrom, to: noMark.from + noMark.text.indexOf('%%', noMark.text.indexOf('%%select') + 2) + 2 } });
+						const markFrom = noMark.from + noMark.text.indexOf(' <!-- column:');
+						view.dispatch({ changes: { from: markFrom, to: noMark.from + noMark.text.indexOf('-->', noMark.text.indexOf('<!-- column:')) + 3 } });
 						await sleep(400);
 						await frames(3);
 						const pillsIn = (model) => (model?.boxes ?? []).reduce((sum, box) => sum + box.querySelectorAll('.selectable-tables-pill').length, 0);
@@ -12370,7 +12390,7 @@
 						recipesNow = under(view, 'Recipes');
 						const recipesHead = view.state.doc.lineAt(recipesNow.from).text;
 						const realPills = Array.from({ length: recipesNow?.count ?? 0 }, (_, row) => pillText(recipesNow.cellElement({ row: row + 1, column: 1 })));
-						const stripped = { at: stripAt, freeze: /%%freeze 0 2%%/.test(recipesHead), select: /%%multiselect [^%]*%%/.test(recipesHead), real: realPills, pills: pillsWrong(view) };
+						const stripped = { at: stripAt, freeze: frozenAs(recipesHead) === '0 2', select: /<!-- column: multiselect [^>]*-->/.test(recipesHead), real: realPills, pills: pillsWrong(view) };
 						check('Selects 9: Freeze columns up to here on Recipes\' Tags column writes its mark and keeps the select mark, and the pills still draw, matching their text, the gray one gray', stripped.at && stripped.freeze && stripped.select && realPills.includes('Dessert gray,Vegetarian') && stripped.pills.count === 0 && stripped.pills.pills > 0, stripped);
 						await leave(view);
 						await restore(view, textBefore[note]);

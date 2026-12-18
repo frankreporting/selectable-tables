@@ -61,11 +61,16 @@ function apply(doc: Text, changes: { from: number; to: number; insert: string }[
 
 const SHEDS = ['| Name   | Bed  |', '| ------ | ---- |', '| Shed 1 | Moss |', '| Shed 2 | Fern |'];
 
-test('a table Obsidian wrote gets the mark, and its rows are padded again as Obsidian pads them', () => {
+test('a table Obsidian wrote gets the settings, and its rows are padded again as Obsidian pads them', () => {
 	const { doc, table } = noteWith(...SHEDS);
 	const { changes, to } = write(doc, table, freeze(2, 1));
 	const after = apply(doc, changes);
-	assert.deepEqual(after.toString().split('\n').slice(2, 6), ['| %%freeze 2 1%% Name | Bed  |', '| ------------------- | ---- |', '| Shed 1              | Moss |', '| Shed 2              | Fern |']);
+	assert.deepEqual(after.toString().split('\n').slice(2, 6), [
+		'| <!-- table: freeze 2 rows, 1 column --> Name | Bed  |',
+		'| -------------------------------------------- | ---- |',
+		'| Shed 1                                       | Moss |',
+		'| Shed 2                                       | Fern |',
+	]);
 	const span = { from: table.from, to };
 	assert.equal(after.sliceString(span.to, span.to + 1), '\n');
 	assert.ok(writtenByObsidian(after, span), 'Enter can still open its cells');
@@ -73,13 +78,13 @@ test('a table Obsidian wrote gets the mark, and its rows are padded again as Obs
 });
 
 test('each change is one whole line of the table, and lines that stay are left alone', () => {
-	const { doc, table } = noteWith('| Name                 | Bed  |', '| -------------------- | ---- |', '| Shed with a long one | Moss |');
+	const { doc, table } = noteWith('| Name                                           | Bed  |', '| ---------------------------------------------- | ---- |', '| Shed with a much longer name than the settings | Moss |');
 	const { changes } = write(doc, table, freeze(1, 0));
 	assert.equal(changes.length, 1);
-	assert.deepEqual(changes[0], { from: table.from, to: doc.lineAt(table.from).to, insert: '| %%freeze 1 0%% Name  | Bed  |' });
+	assert.deepEqual(changes[0], { from: table.from, to: doc.lineAt(table.from).to, insert: '| <!-- table: freeze 1 row --> Name              | Bed  |' });
 });
 
-test('unfreezing takes the mark out and narrows its column back, so a freeze and an unfreeze leave the text as it was', () => {
+test('unfreezing takes the settings out and narrows its column back, so a freeze and an unfreeze leave the text as it was', () => {
 	const { doc, table } = noteWith(...SHEDS);
 	const frozen = write(doc, table, freeze(2, 1));
 	const after = apply(doc, frozen.changes);
@@ -88,14 +93,33 @@ test('unfreezing takes the mark out and narrows its column back, so a freeze and
 	assert.equal(thawed.to, table.to);
 });
 
-test('a new freeze on a frozen table writes over its mark', () => {
-	const { doc, table } = noteWith('| %%freeze 2 1%% Name | Bed  |', '| ------------------- | ---- |', '| Shed 1              | Moss |');
+test('a new freeze on a frozen table writes over its settings', () => {
+	const { doc, table } = noteWith('| <!-- table: freeze 2 rows, 1 column --> Name | Bed  |', '| -------------------------------------------- | ---- |', '| Shed 1                                       | Moss |');
 	const after = apply(doc, write(doc, table, freeze(1, 2)).changes);
-	assert.equal(after.lineAt(table.from).text, '| %%freeze 1 2%% Name | Bed  |');
+	assert.equal(after.lineAt(table.from).text, '| <!-- table: freeze 1 row, 2 columns --> Name | Bed  |');
+});
+
+test('an old freeze mark takes the new form, and the table is padded again for it', () => {
+	const { doc, table } = noteWith('| %%freeze 2 1%% Name | Bed  |', '| ------------------- | ---- |', '| Shed 1              | Moss |');
+	const after = apply(doc, write(doc, table, freeze(3, 1)).changes);
+	const span = { from: table.from, to: after.line(5).to };
+	assert.equal(after.lineAt(table.from).text, '| <!-- table: freeze 3 rows, 1 column --> Name | Bed  |');
+	assert.ok(writtenByObsidian(after, span));
+});
+
+test('the table\'s other settings are kept as written when its freeze changes or goes', () => {
+	const { doc, table } = noteWith('| <!-- table: freeze 1 row; width full --> Name | Bed |', '|---|---|', '| Shed 1 | Moss |');
+	const frozen = apply(doc, write(doc, table, freeze(2, 0)).changes);
+	assert.equal(frozen.lineAt(table.from).text, '| <!-- table: freeze 2 rows; width full --> Name | Bed |');
+	const thawed = apply(doc, write(doc, table, nothing).changes);
+	assert.equal(thawed.lineAt(table.from).text, '| <!-- table: width full --> Name | Bed |');
+	const kept = freezeChanges(doc, table, nothing, true);
+	assert.ok(kept);
+	assert.equal(apply(doc, kept.changes).lineAt(table.from).text, '| <!-- table: freeze none; width full --> Name | Bed |');
 });
 
 test('nothing changes when the table already says it', () => {
-	const { doc, table } = noteWith('| %%freeze 2 1%% Name | Bed  |', '| ------------------- | ---- |', '| Shed 1              | Moss |');
+	const { doc, table } = noteWith('| <!-- table: freeze 2 rows, 1 column --> Name | Bed  |', '| -------------------------------------------- | ---- |', '| Shed 1                                       | Moss |');
 	assert.deepEqual(freezeChanges(doc, table, freeze(2, 1)), { changes: [], to: table.to });
 	const plain = noteWith(...SHEDS);
 	assert.deepEqual(freezeChanges(plain.doc, plain.table, nothing), { changes: [], to: plain.table.to });
@@ -105,7 +129,7 @@ test('aligned columns keep their alignment, and the delimiter is written as Obsi
 	const { doc, table } = noteWith('| Name | Count | Bed |', '| :--- | ----: | :-: |', '| Fern |    10 | ab  |');
 	assert.ok(writtenByObsidian(doc, table));
 	const after = apply(doc, write(doc, table, freeze(1, 1)).changes);
-	assert.deepEqual(after.toString().split('\n').slice(2, 5), ['| %%freeze 1 1%% Name | Count | Bed |', '| :------------------ | ----: | :-: |', '| Fern                |    10 | ab  |']);
+	assert.deepEqual(after.toString().split('\n').slice(2, 5), ['| <!-- table: freeze 1 row, 1 column --> Name | Count | Bed |', '| :------------------------------------------ | ----: | :-: |', '| Fern                                        |    10 | ab  |']);
 	assert.ok(writtenByObsidian(after, { from: table.from, to: after.line(5).to }));
 });
 
@@ -114,58 +138,58 @@ test('a table Obsidian didn\'t write keeps its spacing, and only its header row 
 	const { changes, to } = write(doc, table, freeze(1, 0));
 	assert.equal(changes.length, 1);
 	const after = apply(doc, changes);
-	assert.deepEqual(after.toString().split('\n').slice(2, 5), ['| %%freeze 1 0%% Name|Bed|', '|---|---|', '|Shed 1|Moss|']);
+	assert.deepEqual(after.toString().split('\n').slice(2, 5), ['| <!-- table: freeze 1 row --> Name|Bed|', '|---|---|', '|Shed 1|Moss|']);
 	assert.equal(to, after.line(5).to);
 });
 
 test('a table with a short row keeps every cell it has', () => {
 	const { doc, table } = noteWith('| Name   | Bed  |', '| ------ | ---- |', '| Shed 1 |');
 	const after = apply(doc, write(doc, table, freeze(1, 1)).changes);
-	assert.deepEqual(after.toString().split('\n').slice(2, 5), ['| %%freeze 1 1%% Name   | Bed  |', '| ------ | ---- |', '| Shed 1 |']);
+	assert.deepEqual(after.toString().split('\n').slice(2, 5), ['| <!-- table: freeze 1 row, 1 column --> Name   | Bed  |', '| ------ | ---- |', '| Shed 1 |']);
 });
 
 test('the same freeze again changes nothing, even where the delimiter isn\'t written as Obsidian writes it', () => {
-	const { doc, table } = noteWith('| %%freeze 2 1%% Name | Bed  |', '|---------------------|------|', '| Shed 1              | Moss |');
+	const { doc, table } = noteWith('| <!-- table: freeze 2 rows, 1 column --> Name | Bed  |', '|----------------------------------------------|------|', '| Shed 1                                       | Moss |');
 	assert.deepEqual(freezeChanges(doc, table, freeze(2, 1)), { changes: [], to: table.to });
 });
 
 test('the delimiter stays as it is while no column changes width', () => {
-	const { doc, table } = noteWith('| %%freeze 2 1%% Name | Bed  |', '|---------------------|------|', '| Shed 1              | Moss |');
+	const { doc, table } = noteWith('| <!-- table: freeze 2 rows, 1 column --> Name | Bed  |', '|----------------------------------------------|------|', '| Shed 1                                       | Moss |');
 	const { changes } = write(doc, table, freeze(3, 1));
-	assert.deepEqual(changes.map(({ insert }) => insert), ['| %%freeze 3 1%% Name | Bed  |']);
+	assert.deepEqual(changes.map(({ insert }) => insert), ['| <!-- table: freeze 3 rows, 1 column --> Name | Bed  |']);
 });
 
-test('a mark that filled the last cell of a row with no closing pipe leaves that cell, empty', () => {
+test('settings that filled the last cell of a row with no closing pipe leave that cell, empty', () => {
 	const piped = noteWith('| Name | %%freeze 1 0%%', '| --- | ---', '| Shed | x');
 	assert.equal(apply(piped.doc, write(piped.doc, piped.table, nothing).changes).line(3).text, '| Name | |');
 	const bare = noteWith('Name | Bed | %%freeze 1 0%%', '--- | --- | ---', 'Shed | Moss | x');
 	assert.equal(apply(bare.doc, write(bare.doc, bare.table, nothing).changes).line(3).text, 'Name | Bed | |');
-	const second = noteWith('Name %%freeze 1 0%% | %%freeze 2 2%%', '--- | ---', 'Shed | x');
-	assert.equal(apply(second.doc, write(second.doc, second.table, freeze(3, 1)).changes).line(3).text, 'Name %%freeze 3 1%% | |');
+	const second = noteWith('Name %%freeze 1 0%% | <!-- table: freeze 2 rows -->', '--- | ---', 'Shed | x');
+	assert.equal(apply(second.doc, write(second.doc, second.table, freeze(3, 1)).changes).line(3).text, 'Name <!-- table: freeze 3 rows, 1 column --> | |');
 });
 
-test('a header the mark can\'t go in safely is left alone', () => {
+test('a header the settings can\'t go in safely is left alone', () => {
 	const escaped = noteWith('| Name \\%%freeze 2 1%%| Bed |', '| --- | --- |', '| Shed | Moss |');
 	assert.equal(freezeChanges(escaped.doc, escaped.table, nothing), null, 'taking the mark out would escape the pipe after it');
-	const dashes = noteWith('| %%freeze 3 2%%- |', '| --------------- |', '| a               |');
+	const dashes = noteWith('| <!-- table: freeze 3 rows -->- |', '| ---------------------------- |', '| a                            |');
 	assert.equal(freezeChanges(dashes.doc, dashes.table, nothing), null, 'a header of only dashes isn\'t a row to Obsidian');
 	const code = noteWith('Bob`s | Ann`s', '--- | ---', 'a | b');
 	assert.equal(freezeChanges(code.doc, code.table, freeze(2, 1)), null, 'the mark would land in what reads as code');
 });
 
-test('unfreezing with keep writes a mark of zeros, which reads back as nothing frozen', () => {
-	const { doc, table } = noteWith('| %%freeze 2 1%% Name | Bed  |', '| ------------------- | ---- |', '| Shed 1              | Moss |');
+test('unfreezing with keep writes freeze none, which reads back as nothing frozen', () => {
+	const { doc, table } = noteWith('| <!-- table: freeze 2 rows, 1 column --> Name | Bed  |', '| -------------------------------------------- | ---- |', '| Shed 1                                       | Moss |');
 	const written = freezeChanges(doc, table, nothing, true);
 	assert.ok(written);
 	const header = apply(doc, written.changes).lineAt(table.from).text;
-	assert.ok(header.includes('%%freeze 0 0%%'), header);
+	assert.ok(header.includes('<!-- table: freeze none -->'), header);
 	assert.deepEqual(readFreeze(header), nothing);
 });
 
-test('keep on a table with no mark writes a mark of zeros, and without keep there is nothing to write', () => {
+test('keep on a table with no freeze writes freeze none, and without keep there is nothing to write', () => {
 	const { doc, table } = noteWith(...SHEDS);
 	const kept = freezeChanges(doc, table, nothing, true);
 	assert.ok(kept && kept.changes.length > 0);
-	assert.ok(apply(doc, kept.changes).lineAt(table.from).text.includes('%%freeze 0 0%%'));
+	assert.ok(apply(doc, kept.changes).lineAt(table.from).text.includes('<!-- table: freeze none -->'));
 	assert.deepEqual(freezeChanges(doc, table, nothing)?.changes, []);
 });

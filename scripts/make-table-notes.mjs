@@ -5,8 +5,8 @@
 // multi-select column, whose cells draw as pills (BMT-207), also ignored. Invented text only. The first column counts
 // the rows.
 //   node scripts/make-table-notes.mjs [vault folder]          every note
-//   node scripts/make-table-notes.mjs --if-missing [folder]   only the large ones, and only those that aren't there
-import { existsSync, writeFileSync } from 'node:fs';
+//   node scripts/make-table-notes.mjs --if-missing [folder]   only the large ones, and only those that aren't there, or still hold settings in the form before BMT-218
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const vault = args.find((arg) => !arg.startsWith('--')) ?? 'test-vault/Selectable Tables Test';
@@ -34,9 +34,9 @@ function cell(row, col) {
 const statuses = ['To Do', 'In Progress', 'Done', 'Blocked'];
 const tags = ['Meal', 'Snack', 'Side', 'Vegan', 'Spicy', 'Sweet'];
 const selects = {
-	1: { head: 'Status %%select To Do, In Progress (blue), Done (green), Blocked (red)%%', cell: (r) => statuses[r % statuses.length] },
+	1: { head: 'Status <!-- column: select To Do, In Progress (blue), Done (green), Blocked (red) -->', cell: (r) => statuses[r % statuses.length] },
 	2: {
-		head: `Tags %%multiselect ${tags.join(', ')}%%`,
+		head: `Tags <!-- column: multiselect ${tags.join(', ')} -->`,
 		cell: (r) => [...new Set([tags[r % 6], tags[(r * 5 + 2) % 6], ...(r % 3 ? [] : [tags[(r + 3) % 6]]), ...(r % 97 ? [] : ['Dessert'])])].join(', '),
 	},
 };
@@ -54,9 +54,10 @@ const note = (name, rows, cols, first, mark, columns) => {
 	writeFileSync(`${vault}/${name}.md`, [`# ${name}`, '', ...text(40), '', ...table(rows, cols, mark, columns), '', ...text(40)].join('\n') + '\n');
 };
 
-const missing = (name) => !args.includes('--if-missing') || !existsSync(`${vault}/${name}.md`);
+// A note is written again when it's missing, or still holds settings in the form before BMT-218's labels.
+const missing = (name) => !args.includes('--if-missing') || !existsSync(`${vault}/${name}.md`) || /%%(freeze|select|multiselect) /.test(readFileSync(`${vault}/${name}.md`, 'utf8'));
 if (missing('Table 2000 by 12')) note('Table 2000 by 12', 2000, 12, 81);
-if (missing('Frozen table 2000 by 12')) note('Frozen table 2000 by 12', 2000, 12, 81, '%%freeze 2 1%% ');
+if (missing('Frozen table 2000 by 12')) note('Frozen table 2000 by 12', 2000, 12, 81, '<!-- table: freeze 2 rows, 1 column --> ');
 // Its first three columns freeze, so the frozen columns' copy holds pills too.
-if (missing('Select table 2000 by 12')) note('Select table 2000 by 12', 2000, 12, 81, '%%freeze 2 3%% ', selects);
+if (missing('Select table 2000 by 12')) note('Select table 2000 by 12', 2000, 12, 81, '<!-- table: freeze 2 rows, 3 columns --> ', selects);
 if (!args.includes('--if-missing')) note('Table 50 by 8', 50, 8, 1);

@@ -55,8 +55,9 @@ export interface RangeCopy {
  * A range of a table's cells as Obsidian's range copies it (1.15.1's `getTableString` and `copySelection`): the range's
  * rows, its first row as the header, with an alignment row after it, and each cell at its whole column's width, padded by
  * the column's alignment. `anchor` and `head` are cells as the plugin's table draws them, the header being row 0. A row
- * of only dashes, which the plugin draws and Obsidian drops, isn't copied. The freeze mark belongs to the table, so it's
- * left out, and the widths are worked out without it: the copy is what Obsidian copies from the table without its mark.
+ * of only dashes, which the plugin draws and Obsidian drops, isn't copied. The table's settings belong to the table, so
+ * they're left out, and the widths are worked out without them: the copy is what Obsidian copies from the table without
+ * them. A column's own settings are its header cell's text, and are copied with it.
  */
 export function copyRange(lines: readonly string[], anchor: Cell, head: Cell): RangeCopy {
 	const grid = readTable(lines);

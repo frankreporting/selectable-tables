@@ -222,15 +222,16 @@ export function selectedCells(view: EditorView): { table: Span; own: DrawnTable;
 
 /**
  * Writes one cell's text, as an open cell writes it: only that cell, padded as the table is, a table spaced by hand
- * keeping its spacing. A pipe or a line break stays in the cell, and a header cell's freeze mark stays before the text.
+ * keeping its spacing. A pipe or a line break stays in the cell, and the table's settings in a header cell stay before
+ * the text.
  * The cell stays selected.
  */
 function writeOne(view: EditorView, table: Span, own: DrawnTable, cell: Cell, text: string): void {
 	const { doc } = view.state;
 	const place = cellPlace(doc, table, cell);
 	if (!place) return;
-	// A freeze mark belongs to its table: one in the text is left out, and the header cell's own stays before it. Its
-	// select mark stays after it, unless the text brings one of its own (BMT-207).
+	// A table's settings belong to their table: any in the text are left out, and the header cell's own stay before it.
+	// Its column's stay after it, unless the text brings its own (BMT-207).
 	let source = toCellSource(cell.row === 0 ? withoutMark(text) : text).text;
 	if (cell.row === 0) source = withKeptMarks(place.source, source);
 	const written = writeCell(doc, table, cell, source, paddingFor(doc, table, cell));

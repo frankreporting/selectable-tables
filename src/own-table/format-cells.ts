@@ -1,5 +1,5 @@
 import type { Bounds } from '../editor/decide';
-import { hasMark, markText, readFreeze, withoutMark } from '../editor/freeze-mark';
+import { hasTableMark, tableMarkText, withoutMark } from '../editor/freeze-mark';
 import { type Cell, onlyDashes, segmentsIn } from '../editor/table-text';
 
 /**
@@ -8,11 +8,11 @@ import { type Cell, onlyDashes, segmentsIn } from '../editor/table-text';
  * works the formatting out (formatting.ts); this module only takes the cells out of the table and puts them back.
  */
 
-/** A cell formatting acts on: its Markdown as the note holds it, trimmed, a header cell's freeze mark left out. */
+/** A cell formatting acts on: its Markdown as the note holds it, trimmed, the table's settings left out of a header cell. */
 export interface Target {
 	cell: Cell;
 	text: string;
-	/** The header cell's freeze mark, which stays before the text, or null. */
+	/** The table's settings in the header cell, which stay before the text, or null. */
 	mark: string | null;
 }
 
@@ -25,8 +25,8 @@ export function cellsIn({ top, bottom, left, right }: Bounds): Cell[] {
 
 /**
  * The cells formatting acts on, from a table's lines, in their order: an empty cell is skipped, as Obsidian's range
- * skips it, and so is a row of only dashes, which Obsidian's table doesn't have. A header cell's freeze mark belongs to
- * the table, so formatting acts on the text after it, and the mark stays.
+ * skips it, and so is a row of only dashes, which Obsidian's table doesn't have. The table's settings in a header cell
+ * belong to the table, so formatting acts on the text after them, and they stay.
  */
 export function targetsIn(lines: readonly string[], cells: readonly Cell[]): Target[] {
 	const targets: Target[] = [];
@@ -36,7 +36,7 @@ export function targetsIn(lines: readonly string[], cells: readonly Cell[]): Tar
 		const segment = segmentsIn(line)[cell.column];
 		if (!segment) continue;
 		const source = line.slice(segment.from, segment.to).trim();
-		const mark = cell.row === 0 && hasMark(source) ? markText(readFreeze(source)) : null;
+		const mark = cell.row === 0 ? tableMarkText(source) : null;
 		const text = mark ? withoutMark(source) : source;
 		if (text) targets.push({ cell, text, mark });
 	}
@@ -61,7 +61,7 @@ export interface Stand {
  * The document Obsidian's formatting reads the cells from: the table cut down to the targets' rows and columns, the
  * header and delimiter kept, after a blank line, so Obsidian's own Markdown language reads it as a table, as it reads
  * the cells of its own range. A cell's text at a line's start is then text, as in the note, not a heading, a list or a
- * quote. A header cell's freeze mark is left out, so nothing formatting does can reach it.
+ * quote. The table's settings in a header cell are left out, so nothing formatting does can reach them.
  */
 export function documentOf(lines: readonly string[], targets: readonly Target[]): Stand {
 	// Folded rather than spread: a range can hold more cells than a call takes arguments.
@@ -79,7 +79,7 @@ export function documentOf(lines: readonly string[], targets: readonly Target[])
 			.slice(left, right + 1)
 			.map(({ from, to }) => {
 				const raw = line.slice(from, to);
-				return index === 0 && hasMark(raw) ? ` ${withoutMark(raw)} ` : raw;
+				return index === 0 && hasTableMark(raw) ? ` ${withoutMark(raw)} ` : raw;
 			});
 		const starts: number[] = [];
 		let at = 1;
@@ -121,7 +121,7 @@ export function documentOf(lines: readonly string[], targets: readonly Target[])
 	};
 }
 
-/** A cell's new Markdown, its freeze mark put back before the text. */
+/** A cell's new Markdown, the table's settings put back before the text. */
 export function withMark({ mark }: Target, text: string): string {
 	if (!mark) return text;
 	return text ? `${mark} ${text}` : mark;

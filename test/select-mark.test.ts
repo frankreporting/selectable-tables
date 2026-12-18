@@ -26,7 +26,7 @@ test('a column\'s select setting gives its kind and its values, split on commas 
 	});
 	assert.equal(readSelect('Tags <!-- column: multiselect Meal, Snack -->')?.kind, 'multiselect');
 	assert.equal(readSelect('<!--column:SELECT A--> Status')?.values[0]?.value, 'A');
-	assert.equal(readSelect('Status %%column: select A, B%%')?.values[1]?.value, 'B', 'typed in Obsidian\'s own comment');
+	assert.equal(readSelect('Status %%column: select A, B%%'), null, 'a label in Obsidian\'s own comment isn\'t read');
 });
 
 test('the select setting is one of a column\'s settings, split by semicolons', () => {
@@ -142,10 +142,10 @@ test('typing over or writing a header cell keeps the table\'s settings before th
 	assert.equal(withKeptMarks('Status', 'State'), 'State');
 });
 
-test('settings typed in Obsidian\'s comment, or an old freeze mark, take the plugin\'s form when the cell is written', () => {
-	assert.equal(withKeptMarks('%%freeze 2 1%% Name %%column: select A, B%%', 'Kind'), '<!-- table: freeze 2 rows, 1 column --> Kind <!-- column: select A, B -->');
+test('settings typed loosely, or an old freeze mark, take the plugin\'s form when the cell is written', () => {
+	assert.equal(withKeptMarks('%%freeze 2 1%% Name <!--column:select A, B-->', 'Kind'), '<!-- table: freeze 2 rows, 1 column --> Kind <!-- column: select A, B -->');
 	assert.equal(columnMarkText('Name <!--column:select A;width 100-->'), '<!-- column: select A; width 100 -->');
-	assert.equal(columnMarkText('Name %%column: select A--B%%'), '<!-- column: select A--B -->', 'written as an HTML comment even holding --, which shows it');
+	assert.equal(columnMarkText('Name <!-- column: select A--B -->'), '<!-- column: select A--B -->', 'written as an HTML comment even holding --, which shows it');
 	assert.equal(columnMarkText('Name'), null);
 });
 

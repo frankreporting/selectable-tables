@@ -7,9 +7,10 @@
  *
  * The first column holds both, so the table's width and that column's own could each be set there:
  * `<!-- table: freeze 1 row; width full --> Name <!-- column: width 100 -->`. An HTML comment draws as nothing in almost
- * every Markdown app, GitHub's and Marked 2 included, where Obsidian's own `%%…%%` shows as text; the same labels typed
- * inside `%%…%%`, as Cmd+/ writes a comment, are read too. The plugin writes only HTML comments. The freeze mark the
- * commands wrote before, `%%freeze 2 1%%`, is read as the table's, for good. Settings are part of their cell's text, so
+ * every Markdown app, GitHub's and Marked 2 included, where Obsidian's own `%%…%%` shows as text, so labels are read only
+ * in HTML comments, and the plugin writes only those (Brian, 12/18). The freeze mark the commands wrote before,
+ * `%%freeze 2 1%%`, is still read as the table's, until a later release stops reading it, and takes the new form whenever
+ * the plugin writes that table's settings. Settings are part of their cell's text, so
  * Obsidian writes them back whenever it rewrites the table, and a column's move with it.
  */
 
@@ -54,7 +55,10 @@ function settingsOf(text: string): string[] {
 		.filter((each) => each !== '');
 }
 
-/** The marks in a line of text, in order, outside code spans. Comments without a label aren't marks. */
+/**
+ * The marks in a line of text, in order, outside code spans: HTML comments with a label, and the old freeze mark.
+ * Other comments aren't marks, a label in Obsidian's `%%…%%` included.
+ */
 export function marksIn(text: string): Mark[] {
 	const found: Mark[] = [];
 	for (const match of text.matchAll(TOKENS)) {
@@ -63,7 +67,7 @@ export function marksIn(text: string): Mark[] {
 		const body = html ? match[2]! : match[3]!;
 		const from = match.index;
 		const to = from + match[0].length;
-		const labeled = LABEL.exec(body);
+		const labeled = html ? LABEL.exec(body) : null;
 		if (labeled) {
 			found.push({ from, to, scope: labeled[1]!.toLowerCase() as Scope, settings: settingsOf(labeled[2]!) });
 			continue;

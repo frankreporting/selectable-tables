@@ -31,18 +31,3 @@ The first column holds the table's settings and its own: a freeze of the header 
 | Sow the meadow                                                           | In Progress                                                     | Half done        |
 | Fix the tap                                                              | To Do                                                           |                  |
 | Stack the logs                                                           | Done                                                            | Under cover      |
-
-## Typed with Cmd+/
-
-Settings typed inside Obsidian's own comment are read too: its header row and first column freeze.
-
-| %%table: freeze 1 row, 1 column%% Room | Wall  | Floor | Ceiling |
-| -------------------------------------- | ----- | ----- | ------- |
-| Kitchen                                | Sage  | Tile  | White   |
-| Study                                  | Ochre | Oak   | White   |
-| Hall                                   | Cream | Slate | White   |
-| Attic                                  | White | Pine  | Beams   |
-| Porch                                  | Blue  | Brick | Open    |
-| Bath                                   | Teal  | Tile  | White   |
-| Pantry                                 | Cream | Tile  | White   |
-| Landing                                | Cream | Oak   | White   |

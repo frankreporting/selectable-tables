@@ -29,9 +29,9 @@
 	const settle = () => sleep(120);
 	const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: ok ? undefined : detail });
 	// A table's settings in its header row (BMT-218): the table's, `<!-- table: freeze 2 rows, 1 column -->`, before the
-	// first cell's name, as the plugin writes them, the same typed in `%%…%%`, or the freeze mark written before them,
-	// `%%freeze 2 1%%`, which is read for good. A column's go after its name: `<!-- column: select To Do, Done -->`.
-	const TABLE_MARK = /<!--\s*table\s*:.*?-->|%%\s*table\s*:.*?%%|%%\s*freeze\s+\d+\s+\d+\s*%%/i;
+	// first cell's name, as the plugin writes them, or the freeze mark written before them, `%%freeze 2 1%%`, read until a
+	// later release. A column's go after its name: `<!-- column: select To Do, Done -->`.
+	const TABLE_MARK = /<!--\s*table\s*:.*?-->|%%\s*freeze\s+\d+\s+\d+\s*%%/i;
 	const tableMark = (text) => TABLE_MARK.exec(text ?? '')?.[0] ?? null;
 	/** The freeze in some text's table settings, as rows and columns, '2 1', or null for none. */
 	const frozenAs = (text) => {

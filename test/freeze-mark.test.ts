@@ -4,6 +4,7 @@ import {
 	defaultFreeze,
 	freezeOf,
 	freezeSetting,
+	hasAnyMark,
 	hasOwnFreeze,
 	hasTableMark,
 	markedCells,
@@ -44,9 +45,10 @@ test('a freeze reads loosely: either order, any spacing and capitals, "1 rows", 
 	assert.deepEqual(readFreeze('| <!--  Table :  freeze 2 rows  --> Name |'), freeze(2, 0));
 });
 
-test('the same labels typed in Obsidian\'s own comment are read too', () => {
-	assert.deepEqual(readFreeze('| %%table: freeze 1 row, 1 column%% Name | Age |'), freeze(1, 1));
-	assert.deepEqual(readFreeze('| %% table : freeze 1 row %% Name | Age |'), freeze(1, 0));
+test('labels typed in Obsidian\'s own comment aren\'t read: only HTML comments hold settings', () => {
+	assert.deepEqual(readFreeze('| %%table: freeze 1 row, 1 column%% Name | Age |'), freeze(0, 0));
+	assert.equal(hasOwnFreeze('| %% table : freeze 1 row %% Name | Age |'), false);
+	assert.equal(hasAnyMark('Status %%column: select A, B%%'), false);
 });
 
 test('the old mark, numbers for rows then columns, is read for good', () => {
@@ -158,7 +160,7 @@ test('an escaped pipe stays inside the first cell', () => {
 test('the table\'s settings in the first cell are written over where they are, just their own text', () => {
 	assert.equal(withFreeze('| <!-- table: freeze 2 rows --> Name | Age |', freeze(3, 1)), '| <!-- table: freeze 3 rows, 1 column --> Name | Age |');
 	assert.equal(withFreeze('| Na<!-- table: freeze 2 rows -->me | Age |', freeze(3, 0)), '| Na<!-- table: freeze 3 rows -->me | Age |');
-	assert.equal(withFreeze('| Name %%table: freeze 1 row%%| Age |', freeze(2, 0)), '| Name <!-- table: freeze 2 rows -->| Age |');
+	assert.equal(withFreeze('| Name <!-- table: freeze 1 row -->| Age |', freeze(2, 0)), '| Name <!-- table: freeze 2 rows -->| Age |');
 	assert.equal(withFreeze('Name <!-- table: freeze 1 row --> | Age', freeze(2, 0)), 'Name <!-- table: freeze 2 rows --> | Age');
 });
 
@@ -213,10 +215,10 @@ test('settings shown as code are left as they are', () => {
 test('the table\'s settings are carried in the plugin\'s form: an old mark in words, others as written', () => {
 	assert.equal(tableMarkText('%%freeze 2 1%% Name'), '<!-- table: freeze 2 rows, 1 column -->');
 	assert.equal(tableMarkText('%%freeze 0 0%% Name'), '<!-- table: freeze none -->');
-	assert.equal(tableMarkText('%%table: freeze 1 row%% Name'), '<!-- table: freeze 1 row -->');
+	assert.equal(tableMarkText('%%table: freeze 1 row%% Name'), null);
 	assert.equal(tableMarkText('<!--table:FREEZE 2 Rows;width full--> Name'), '<!-- table: freeze 2 rows; width full -->');
 	assert.equal(tableMarkText('Name <!-- column: width 100 -->'), null);
-	assert.equal(tableMarkText('%%table: note a--b%% Name'), '<!-- table: note a--b -->', 'written as an HTML comment even holding --, which shows it');
+	assert.equal(tableMarkText('<!--table: note a--b--> Name'), '<!-- table: note a--b -->', 'written as an HTML comment even holding --, which shows it');
 });
 
 test('a cell copied without the table\'s settings keeps the rest of its text, its column\'s settings too', () => {

@@ -1,5 +1,5 @@
 import type { Text } from '@codemirror/state';
-import { type Alignment, alignmentOf, CELL_PADDING, type Cell, delimiter, linesWrittenByObsidian, MIN_COLUMN_WIDTH, padded, segmentsIn, type Span } from '../editor/table-text';
+import { type Alignment, alignmentOf, CELL_PADDING, type Cell, linesWrittenByObsidian, MIN_COLUMN_WIDTH, padded, segmentsIn, type Span } from '../editor/table-text';
 
 /**
  * What an open cell writes to the note, worked out from the text alone: the cell's text between its pipes, padded as
@@ -201,13 +201,66 @@ export interface CellText {
 }
 
 /**
- * A table's lines with several cells' new Markdown, written as an open cell writes each (`writeCell`), all at once: a
- * table Obsidian wrote (`obsidian`) has each column holding a new text as wide as its longest text and two spaces, and
- * when that changes, every row's cell in it and the delimiter row padded again; any other table keeps its spacing,
- * and only the cells change. Rows are as the plugin's table draws them, the header being 0. A cell a row lacks is
- * left out: only empty cells are missing, and no write here empties one.
+ * Each column's width, its padding included, in a table Obsidian wrote, or would have but for some of `cells`, whose
+ * text has outgrown its column since: formatting leaves a table so, as typing does (`paddingFor`), and taking the
+ * formatting off lines it up again. Null for a table spaced by hand, or one another row runs long in. To tell, a column
+ * whose text has outgrown it is taken as wide as a row whose cell isn't among `cells`, or as the delimiter row in a
+ * column whose every cell is.
  */
-export function writeCells(lines: readonly string[], texts: readonly CellText[], obsidian: boolean): string[] {
+export function obsidianWidths(lines: readonly string[], cells: readonly Cell[]): number[] | null {
+	const lineOf = (row: number) => (row === 0 ? 0 : row + 1);
+	const byLine = new Map<number, Set<number>>();
+	for (const { row, column } of cells) {
+		const index = lineOf(row);
+		if (index >= lines.length) continue;
+		let columns = byLine.get(index);
+		if (!columns) byLine.set(index, (columns = new Set<number>()));
+		columns.add(column);
+	}
+	const delimiters = segmentsIn(lines[1] ?? '');
+	const aligns = delimiters.map(({ from, to }) => alignmentOf(lines[1]!.slice(from, to)));
+	const widthOf = (column: number) => {
+		for (let index = 0; index < lines.length; index++) {
+			const segment = index === 1 ? undefined : segmentsIn(lines[index]!)[column];
+			if (segment && !byLine.get(index)?.has(column)) return segment.to - segment.from;
+		}
+		const segment = delimiters[column];
+		return segment ? segment.to - segment.from : 0;
+	};
+	const widths = delimiters.map((_, column) => widthOf(column));
+	const fitting = [...lines];
+	for (const [index, columns] of byLine) {
+		const line = lines[index]!;
+		const segments = segmentsIn(line);
+		let out = line;
+		// Last first, so the places of the cells before stay.
+		for (const column of [...columns].sort((a, b) => b - a)) {
+			const segment = segments[column];
+			const width = widths[column] ?? 0;
+			if (!segment || width < MIN_COLUMN_WIDTH) continue;
+			const raw = line.slice(segment.from, segment.to);
+			const text = raw.trim();
+			// A cell whose text runs past its column, one space on each side: the same table with a text that just fits.
+			if (text.length + CELL_PADDING > width && raw === ` ${text} `) {
+				out = out.slice(0, segment.from) + padded('x'.repeat(width - CELL_PADDING), width, aligns[column] ?? null) + out.slice(segment.to);
+			}
+		}
+		fitting[index] = out;
+	}
+	// Every row of a table Obsidian wrote has each column's width, the header too.
+	return linesWrittenByObsidian(fitting) ? segmentsIn(fitting[0] ?? '').map(({ from, to }) => to - from) : null;
+}
+
+/**
+ * A table's lines with several cells' new Markdown, written as an open cell writes each (`writeCell`), all at once: only
+ * the lines of those cells' rows change (BMT-204), as typing changes only its cell's line (BMT-144). In a table Obsidian
+ * wrote, given each column's width (`obsidianWidths`), a new text is padded to its column's width while it fits, so the
+ * pipes stay lined up, and past that its line runs longer than the others, until Tidy table or a row or column edit
+ * writes the table whole; a column never narrows. Any other table (`widths` null) keeps its spacing, and only the cells
+ * change. Rows are as the plugin's table draws them, the header being 0. A cell a row lacks is left out: only empty
+ * cells are missing, and no write here empties one.
+ */
+export function writeCells(lines: readonly string[], texts: readonly CellText[], widths: readonly number[] | null): string[] {
 	const next = [...lines];
 	const lineOf = (row: number) => (row === 0 ? 0 : row + 1);
 	const byLine = new Map<number, Map<number, string>>();
@@ -219,53 +272,22 @@ export function writeCells(lines: readonly string[], texts: readonly CellText[],
 		cells.set(cell.column, text);
 	}
 	const aligns = segmentsIn(lines[1] ?? '').map(({ from, to }) => alignmentOf(lines[1]!.slice(from, to)));
-	/** A line with some of its cells' padded text replaced, last first, so the places of those before stay. */
-	const replaced = (line: string, cells: Map<number, (old: string) => string>) => {
+	for (const [index, cells] of byLine) {
+		const line = lines[index]!;
 		const segments = segmentsIn(line);
 		let out = line;
+		// Last first, so the places of the cells before stay.
 		for (let column = segments.length - 1; column >= 0; column--) {
-			const write = cells.get(column);
+			const text = cells.get(column);
+			if (text === undefined) continue;
 			const { from, to } = segments[column]!;
-			if (write) out = out.slice(0, from) + write(out.slice(from, to)) + out.slice(to);
+			const align = aligns[column] ?? null;
+			const cell = widths
+				? padded(text, Math.max(MIN_COLUMN_WIDTH, widths[column] ?? 0, text.length + CELL_PADDING), align)
+				: respaced(line.slice(from, to), text, align).next;
+			out = out.slice(0, from) + cell + out.slice(to);
 		}
-		return out;
-	};
-	if (!obsidian) {
-		for (const [index, cells] of byLine) {
-			const writes = new Map([...cells].map(([column, text]) => [column, (old: string) => respaced(old, text, aligns[column] ?? null).next] as const));
-			next[index] = replaced(lines[index]!, writes);
-		}
-		return next;
+		next[index] = out;
 	}
-	// Each column holding a new text: its width from every row's text, the new ones included.
-	const header = segmentsIn(lines[0] ?? '');
-	const widths = new Map<number, number>();
-	for (const cells of byLine.values()) for (const column of cells.keys()) widths.set(column, MIN_COLUMN_WIDTH);
-	lines.forEach((line, index) => {
-		if (index === 1) return;
-		const segments = segmentsIn(line);
-		for (const [column, width] of widths) {
-			const segment = segments[column];
-			const text = byLine.get(index)?.get(column) ?? (segment ? line.slice(segment.from, segment.to).trim() : '');
-			widths.set(column, Math.max(width, text.length + CELL_PADDING));
-		}
-	});
-	const widened = [...widths].filter(([column, width]) => width !== (header[column] ? header[column].to - header[column].from : width));
-	lines.forEach((line, index) => {
-		const writes = new Map<number, (old: string) => string>();
-		if (index === 1) {
-			if (!widened.length) return;
-			// The delimiter row written again, as Obsidian writes it once a column's width changes: from the header's widths.
-			const all = header.map(({ from, to }, column) => widths.get(column) ?? to - from);
-			next[1] = `|${all.map((width, column) => delimiter(width, aligns[column] ?? null)).join('|')}|`;
-			return;
-		}
-		for (const [column, width] of widths) {
-			const text = byLine.get(index)?.get(column);
-			const changed = widened.some(([each]) => each === column);
-			if (text !== undefined || changed) writes.set(column, (old) => padded(text ?? old.trim(), width, aligns[column] ?? null));
-		}
-		if (writes.size) next[index] = replaced(line, writes);
-	});
 	return next;
 }

@@ -8522,20 +8522,55 @@
 						const [boldName, commented, cleared] = frozen.header;
 						check('Own 151: Bold, Comment and Clear formatting on a header cell holding the freeze mark change only its text after the mark, and the table stays frozen', frozen.selected && boldName[0] === '%%freeze 2 1%% **Name**' && commented[0] === '%%freeze 2 1%% %%**Name**%%' && /^%%freeze 2 1%% (\*\*)?Name(\*\*)?$/.test(cleared[0]) && frozen.header.every(([, rows, columns, at]) => rows === 2 && columns === 1 && at === '0,0') && frozen.back, frozen);
 
-						// Own 152: columns stay tidy: Bold on Basil keeps Seeds written as Obsidian writes it; Bold on Hoe in Spaced by hand
-						// changes only that cell (step 6).
+						// Own 152: only the formatted cells' rows change (BMT-204, step 6). Bold on Pear's 100 runs its line two characters
+						// past the Count column and changes no other line, and Bold again gives the table back exactly; Clear formatting on
+						// Carrot top, the Seed column's longest text, changes only its line, the column keeping its width; Bold on Count
+						// from Apricot to apple changes only those three lines, apple's 9 fitting its column, and one Undo takes it back with
+						// the range kept. Bold on Hoe in Spaced by hand changes only its cell.
 						view = await open('Table controls');
 						await sleep(300);
 						await scrollTo(view, 'Seeds');
-						const tidy = { basil: await selectCell(view, under(view, 'Seeds'), 4, 0) };
+						const seedsBefore = tableAt(view, 'Seeds');
+						const seedLines = seedsBefore.split('\n');
+						// The indexes of a table's lines that differ, the header being 0 and the delimiter 1.
+						const changedLines = (before, after) => {
+							const was = before.split('\n');
+							const now = after.split('\n');
+							return was.length === now.length ? was.flatMap((line, index) => (line === now[index] ? [] : [index])) : null;
+						};
+						const tidy = { pear: await selectCell(view, under(view, 'Seeds'), 2, 1) };
 						await key('b', meta);
-						const seedLines = tableAt(view, 'Seeds').split('\n');
-						const widths = seedLines.map((line) => line.split('|')[1]?.length);
-						tidy.width = widths;
-						tidy.basilText = cellsAt(view, 'Seeds')[4][0];
-						tidy.longest = Math.max(...cellsOf(tableAt(view, 'Seeds')).map((row) => row[0].length)) + 2;
+						const pearBold = tableAt(view, 'Seeds');
+						tidy.pearLines = changedLines(seedsBefore, pearBold);
+						tidy.pearLine = pearBold.split('\n')[3];
+						tidy.pearLonger = tidy.pearLine.length - seedLines[3].length;
+						await key('b', meta);
+						tidy.pearBack = tableAt(view, 'Seeds') === seedsBefore;
+						tidy.pearKept = where(view);
 						await leave(view);
+						tidy.carrot = await selectCell(view, under(view, 'Seeds'), 6, 0);
+						await run('clear-formatting');
+						const carrotCleared = tableAt(view, 'Seeds');
+						tidy.carrotText = cellsAt(view, 'Seeds')[6][0];
+						tidy.carrotLines = changedLines(seedsBefore, carrotCleared);
+						tidy.seedWidths = carrotCleared.split('\n').map((line) => line.split('|')[1]?.length);
+						tidy.seedWidth = seedLines[0].split('|')[1].length;
 						await undo();
+						tidy.carrotBack = tableAt(view, 'Seeds') === seedsBefore;
+						await leave(view);
+						tidy.range = await selectCell(view, under(view, 'Seeds'), 1, 1);
+						await key('ArrowDown', shift);
+						await key('ArrowDown', shift);
+						tidy.rangeMade = where(view);
+						await key('b', meta);
+						const rangeBold = tableAt(view, 'Seeds');
+						tidy.rangeLines = changedLines(seedsBefore, rangeBold);
+						tidy.rangeCells = column(view, 'Seeds', 1, 1, 3);
+						tidy.rangeLonger = [2, 3, 4].map((index) => rangeBold.split('\n')[index].length - seedLines[index].length);
+						await undo();
+						tidy.rangeBack = tableAt(view, 'Seeds') === seedsBefore;
+						tidy.rangeAfter = where(view);
+						await leave(view);
 						await scrollTo(view, 'Spaced by hand');
 						const handBefore = tableAt(view, 'Spaced by hand');
 						tidy.hoe = await selectCell(view, under(view, 'Spaced by hand'), 2, 0);
@@ -8544,7 +8579,10 @@
 						await leave(view);
 						await undo();
 						tidy.back = view.state.doc.toString() === text;
-						check('Own 152: Bold on Basil keeps the Seed column as wide as its longest text and two spaces on every row; Bold on Hoe in a table spaced by hand changes only its cell', tidy.basil && tidy.basilText === '**Basil**' && widths.every((width) => width === tidy.longest) && tidy.hoe && tidy.hand === handBefore.replace('|Hoe|', '|**Hoe**|') && tidy.back, tidy);
+						check('Own 152: Bold on one cell, a range and a column\'s longest text change only those cells\' rows, Bold again gives the table back exactly, and the column never narrows', tidy.pear && tidy.pearLines?.join() === '3' && tidy.pearLonger === 2 && tidy.pearLine.includes('| **100** |') && tidy.pearBack && tidy.pearKept === '2,1', tidy);
+						check('Own 152: Clear formatting on Carrot top changes only its line, and the Seed column keeps its width on every line', tidy.carrot && tidy.carrotText === 'Carrot top' && tidy.carrotLines?.join() === '7' && tidy.seedWidths.every((width) => width === tidy.seedWidth) && tidy.carrotBack, tidy);
+						check('Own 152: Bold on Count from Apricot to apple changes only those three lines, apple\'s pipes staying in line, and one Undo takes it back with the range kept', tidy.range && tidy.rangeMade === '3,1 from 1,1' && tidy.rangeLines?.join() === '2,3,4' && tidy.rangeCells.join() === '**10**,**100**,**9**' && tidy.rangeLonger.join() === '1,2,0' && tidy.rangeBack && tidy.rangeAfter === '3,1 from 1,1', tidy);
+						check('Own 152: Bold on Hoe in a table spaced by hand changes only its cell', tidy.hoe && tidy.hand === handBefore.replace('|Hoe|', '|**Hoe**|') && tidy.back, tidy);
 
 						// Own 153: commands that would change the whole table still do nothing on a selected cell or a range (step 7).
 						const quiet = {};
@@ -8559,28 +8597,34 @@
 						}
 						check('Own 153: Toggle checkbox, Cmd+L, Toggle bullet list and Insert horizontal rule leave the table\'s text alone on a selected cell and on a range', quiet.cell[0] && quiet.range[0], quiet);
 
-						// Own 154: Table 2000 by 12: Bold on the second column's 1,999 body cells, timed, and one Undo (step 8).
+						// Own 154: Table 2000 by 12: Bold on the second column's 1,999 body cells, timed, and one Undo (step 8); only the body
+						// rows' lines change, the header's and the delimiter's staying (BMT-204). Then Bold on one cell of the second
+						// column near the end, timed, changes only its line.
 						view = await open('Table 2000 by 12');
 						await sleep(1500);
 						const bigText = view.state.doc.toString();
 						const big = () => models(view)[0];
 						const last = big()?.count ?? 0;
 						if (!(await drawTable(view, big))) throw new Error(`Own 154: Table 2000 by 12 wasn't drawn after its start was brought into the pane`);
-						// Shown first, back at its start sideways, and pressed in its first column, whose text holds no link.
+						// Pressed in its first column, whose text holds no link, once it's drawn in the pane and holds still for two
+						// frames, or not at all after about 3 s.
+						const steadyCell = async (row) => {
+							big().showCell({ row, column: 0 });
+							let steady = null;
+							for (let i = 0, last = null; i < 90 && !steady; i++) {
+								const el = big().cellElement({ row, column: 0 });
+								const pane = view.scrollDOM.getBoundingClientRect();
+								const r = el?.isConnected ? el.getBoundingClientRect() : null;
+								const shown = !!r && r.height > 0 && r.top >= pane.top && r.bottom <= pane.bottom;
+								if (shown && last && Math.abs(last.top - r.top) < 0.5 && Math.abs(last.left - r.left) < 0.5) steady = el;
+								last = shown ? r : null;
+								if (!steady) await frames(2);
+							}
+							if (!steady) throw new Error(`Own 154: row ${row} of Table 2000 by 12 wasn't drawn in the pane after 3 s (${where(view)})`);
+						};
+						// Shown first, back at its start sideways.
 						big().scrollSideways(-big().sideways().scroll);
-						big().showCell({ row: 1, column: 0 });
-						// Pressed once it's drawn in the pane and holds still for two frames, or not at all after about 3 s.
-						let steady = null;
-						for (let i = 0, last = null; i < 90 && !steady; i++) {
-							const el = big().cellElement({ row: 1, column: 0 });
-							const pane = view.scrollDOM.getBoundingClientRect();
-							const r = el?.isConnected ? el.getBoundingClientRect() : null;
-							const shown = !!r && r.height > 0 && r.top >= pane.top && r.bottom <= pane.bottom;
-							if (shown && last && Math.abs(last.top - r.top) < 0.5 && Math.abs(last.left - r.left) < 0.5) steady = el;
-							last = shown ? r : null;
-							if (!steady) await frames(2);
-						}
-						if (!steady) throw new Error(`Own 154: row 1 of Table 2000 by 12 wasn't drawn in the pane after 3 s (${where(view)})`);
+						await steadyCell(1);
 						const long = { selected: await selectCell(view, big(), 1, 0) };
 						await key('ArrowRight');
 						long.selected = long.selected && where(view) === '1,1';
@@ -8588,9 +8632,19 @@
 						if (!long.selected) throw new Error(`Own 154: the second column's first cell wasn't selected (${where(view)})`);
 						await key('ArrowDown', { meta: true, shift: true, wait: 600 });
 						long.made = where(view);
+						const bigLines = () => view.state.doc.sliceString(big().from, big().to);
+						const bigBefore = bigLines();
+						const linesChanged = (after) => {
+							const was = bigBefore.split('\n');
+							const now = after.split('\n');
+							return was.length === now.length ? was.flatMap((line, index) => (line === now[index] ? [] : [index])) : null;
+						};
 						timed['Bold on 1,999 cells'] = await changedAfter(view, () => key('b', { meta: true, wait: 400 }));
-						const bolded = cellsOf(view.state.doc.sliceString(big().from, big().to)).slice(1).map((row) => row[1]);
+						const boldText = bigLines();
+						const bolded = cellsOf(boldText).slice(1).map((row) => row[1]);
 						long.bolded = bolded.filter((cell) => /^\*\*.*\*\*$/.test(cell)).length;
+						const changedRows = linesChanged(boldText);
+						long.lines = changedRows ? { changed: changedRows.length, header: changedRows.includes(0), delimiter: changedRows.includes(1) } : null;
 						long.kept = where(view);
 						long.rows = rowsRight(view).length;
 						await undo();
@@ -8598,8 +8652,24 @@
 						long.back = view.state.doc.toString() === bigText;
 						long.after = where(view);
 						await leave(view);
+						const near = last - 9;
+						await steadyCell(near);
+						const single = { selected: await selectCell(view, big(), near, 0) };
+						await key('ArrowRight');
+						single.selected = single.selected && where(view) === `${near},1`;
+						if (!single.selected) throw new Error(`Own 154: row ${near}'s second cell wasn't selected (${where(view)})`);
+						timed['Bold on one cell near the end'] = await changedAfter(view, () => key('b', { meta: true, wait: 200 }));
+						const singleText = bigLines();
+						single.lines = linesChanged(singleText);
+						single.cell = cellsOf(singleText)[near]?.[1];
+						single.kept = where(view);
+						await undo();
+						await sleep(300);
+						single.back = view.state.doc.toString() === bigText;
+						await leave(view);
 						results.push({ name: 'Own 154 times: key or command to new text (ms)', ok: true, detail: timed });
-						check('Own 154: on Table 2000 by 12, Cmd+B on a range over the second column bolds every cell, one Undo takes it back, and the range stays', long.selected && long.made === `${last},1 from 1,1` && long.bolded === last && long.kept === long.made && long.rows === 0 && long.back && long.after === long.made, long);
+						check('Own 154: on Table 2000 by 12, Cmd+B on a range over the second column bolds every cell, changing only the body rows\' lines, one Undo takes it back, and the range stays', long.selected && long.made === `${last},1 from 1,1` && long.bolded === last && long.lines?.changed === last && !long.lines.header && !long.lines.delimiter && long.kept === long.made && long.rows === 0 && long.back && long.after === long.made, long);
+						check('Own 154: Bold on one cell near the end of Table 2000 by 12 changes only its line, and Undo takes it back', single.selected && single.lines?.join() === String(near + 1) && /^\*\*.*\*\*$/.test(single.cell ?? '') && single.kept === `${near},1` && single.back, single);
 						check('Own 154: Bold on 1,999 cells takes at most 1 s, and the other commands at most 100 ms', timed['Bold on 1,999 cells'] !== null && timed['Bold on 1,999 cells'] <= 1000 && Object.entries(timed).filter(([name]) => name !== 'Bold on 1,999 cells').every(([, ms]) => ms !== null && ms <= 100), timed);
 
 						// Own 155: 40 seeded random steps on Seeds and Plants: a range moved by Shift+arrows, a formatting command, Undo or

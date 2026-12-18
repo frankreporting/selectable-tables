@@ -7,9 +7,8 @@ import { editorInfoField, type IconName, MarkdownView, type Menu, Notice } from 
 import { boundsOf } from '../editor/decide';
 import { cellCaret } from '../editor/selected';
 import { openCells } from '../editor/layout';
-import { writtenByObsidian } from '../editor/table-text';
 import { cellFormatter } from './cell-editor';
-import { writeCells } from './cell-write';
+import { obsidianWidths, writeCells } from './cell-write';
 import { cellsIn, documentOf, type Stand, targetsIn, withMark } from './format-cells';
 import { knownLanguages } from './language';
 import { linesOf, selectedCells, submenuOf, writeLines } from './table-commands';
@@ -133,7 +132,9 @@ function formatCells(view: EditorView, editor: object, name: Formatting, args: r
 	}
 	const changed = targets.flatMap((target, index) => (texts[index] === target.text ? [] : [{ cell: target.cell, text: withMark(target, texts[index]!) }]));
 	if (!changed.length) return true;
-	writeLines(view, table, own, writeCells(lines, changed, writtenByObsidian(view.state.doc, table)), cell, anchor);
+	// Only the formatted cells' rows change, padded as an open cell pads its text (BMT-204).
+	const widths = obsidianWidths(lines, targets.map((target) => target.cell));
+	writeLines(view, table, own, writeCells(lines, changed, widths), cell, anchor);
 	return true;
 }
 

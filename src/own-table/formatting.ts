@@ -6,7 +6,8 @@ import type { NodeProp, TreeCursor } from '@lezer/common';
 import { editorInfoField, type IconName, MarkdownView, type Menu, Notice } from 'obsidian';
 import { boundsOf } from '../editor/decide';
 import { cellCaret } from '../editor/selected';
-import { openCells } from '../editor/layout';
+import { type DrawnTable, openCells } from '../editor/layout';
+import type { Cell } from '../editor/table-text';
 import { cellFormatter } from './cell-editor';
 import { obsidianWidths, writeCells } from './cell-write';
 import { cellsIn, documentOf, type Stand, targetsIn, withMark } from './format-cells';
@@ -102,13 +103,16 @@ function parsed(doc: string, language: Language): EditorState | null {
 	return syntaxTree(state).length < state.doc.length ? null : state;
 }
 
+/** The cells formatting acts on: not a select column's, whose text is its values, which formatting would change (BMT-208). */
+const formattable = (own: DrawnTable, cells: readonly Cell[]) => cells.filter((cell) => !own.listAt(cell));
+
 /** Formatting on the note's selected cell or range of the plugin's table: whether there was one to act on. */
 function formatCells(view: EditorView, editor: object, name: Formatting, args: readonly unknown[]): boolean {
 	const found = selectedCells(view);
 	if (!found) return false;
 	const { table, own, cell, anchor } = found;
 	const lines = linesOf(view, table);
-	const targets = targetsIn(lines, anchor ? cellsIn(boundsOf(anchor, cell)) : [cell]);
+	const targets = targetsIn(lines, formattable(own, anchor ? cellsIn(boundsOf(anchor, cell)) : [cell]));
 	if (!targets.length) return true;
 	const method = methodOf(editor, name);
 	// Obsidian's language for notes, which the plugin's copy is made from: it reads a table's cells as Obsidian's range does.
@@ -339,7 +343,7 @@ export function selectedFormats(view: EditorView): Formats {
 	const prop = tokenClassProp;
 	if (!found || !language || !prop) return NO_FORMATS;
 	const lines = linesOf(view, found.table);
-	const targets = targetsIn(lines, cellsIn(boundsOf(found.anchor ?? found.cell, found.cell)));
+	const targets = targetsIn(lines, formattable(found.own, cellsIn(boundsOf(found.anchor ?? found.cell, found.cell))));
 	if (!targets.length) return NO_FORMATS;
 	const read = (some: typeof targets): Formats[] | null => {
 		const stand = documentOf(lines, some);

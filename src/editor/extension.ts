@@ -3,7 +3,7 @@ import { EditorView, KeyBinding, keymap, ViewPlugin } from '@codemirror/view';
 import { type Editor, editorEditorField, editorInfoField, editorLivePreviewField, Platform } from 'obsidian';
 import { cellSelected, cellSelection, TABLE_CLASS, toCell } from './cells';
 import { Action, arrow, backspace, blankLinesAbove, caretInTable, clearCells, Context, copied, deleteForward, Direction, enter, escape, Landing, landing, noCells, noteEnd, option, page, rowEnd, selectedTable, shifted, shiftedRowEnd, stay, stopsEdit, tab, typeBelow, typeOn, typesText, writesCell, composes } from './decide';
-import { openCells, type OwnCell, ownSpans, ownTables, viewLayout } from './layout';
+import { openCells, openLists, type OwnCell, ownSpans, ownTables, viewLayout } from './layout';
 import { cellCaret, selectedRecord, wholeTable } from './selected';
 import type { Cell, Span } from './table-text';
 
@@ -163,7 +163,8 @@ function run(view: EditorView, action: Action | null): boolean {
 			const table = selectedTable(view.state, viewLayout(view));
 			const own = table && view.state.facet(ownTables)?.table(view, table.from);
 			if (!own) return true;
-			view.plugin(cellSelection)?.opening();
+			// A select cell stays selected, with its list of values under it.
+			if (!own.listAt(action.cell)) view.plugin(cellSelection)?.opening();
 			own.openCell(action.cell);
 			return true;
 		}
@@ -187,14 +188,17 @@ function run(view: EditorView, action: Action | null): boolean {
  * Typing on a selected cell: the cell opens emptied, as a spreadsheet's does, and its editor takes
  * the keyboard right away, inside the key's own event, so the browser types the key in the cell (`now`). A cell whose row
  * isn't in the page opens once it's drawn (`later`), and the key is lost. With `focus` false, the editor takes the keyboard
- * later (`handOver`), and the key is lost too. Null with no table selected after all.
+ * later (`handOver`), and the key is lost too. Null with no table selected after all. A select cell opens its list
+ * instead, emptying nothing, and the key goes in the list's filter (BMT-208).
  */
 function typeOver(view: EditorView, cell: Cell, focus = true): 'now' | 'later' | null {
 	const table = selectedTable(view.state, viewLayout(view));
 	const own = table && view.state.facet(ownTables)?.table(view, table.from);
 	if (!own) return null;
-	view.plugin(cellSelection)?.opening();
-	return own.typeOver(cell, focus) && focus && openCells.get(view)?.view.hasFocus ? 'now' : 'later';
+	const lists = own.listAt(cell) !== null;
+	if (!lists) view.plugin(cellSelection)?.opening();
+	const opened = own.typeOver(cell, focus) && focus;
+	return opened && (lists ? openLists.get(view) : openCells.get(view)?.view)?.hasFocus ? 'now' : 'later';
 }
 
 /**
@@ -208,7 +212,7 @@ function letKeyboardGo(view: EditorView): void {
 }
 
 /**
- * Gives the note's open cell the keyboard once the key with `code` comes up, or after a moment without its keyup: an accent
+ * Gives the note's open cell, or the list open under a select cell, the keyboard once the key with `code` comes up, or after a moment without its keyup: an accent
  * key's or an input method's first key is over by then, macOS has dropped what it started with nowhere to put it, and the
  * cell's editor starts with no composition. A cell whose row wasn't drawn opens a frame or two later, so it's waited for.
  */
@@ -218,7 +222,9 @@ function handOver(view: EditorView, code: string): void {
 	let frames = 0;
 	const give = () => {
 		const open = openCells.get(view);
-		if (open?.view.dom.isConnected) {
+		const list = openLists.get(view);
+		if (list) list.focus();
+		else if (open?.view.dom.isConnected) {
 			if (!open.view.hasFocus) open.view.focus();
 		} else if (frames++ < 30) win.requestAnimationFrame(give);
 	};
@@ -449,8 +455,10 @@ const selectedEvents = EditorView.domEventHandlers({
 		if (typed && event.data && typesBelow(view)) {
 			const action = typeOn(context(view));
 			const over = action?.type === 'replace' ? typeOver(view, action.cell) : null;
-			const cell = over === 'now' ? openCells.get(view)?.view : null;
-			if (cell) cell.dispatch({ ...cell.state.replaceSelection(event.data), scrollIntoView: true, userEvent: 'input.type' });
+			const list = over === 'now' ? openLists.get(view) : null;
+			const cell = over === 'now' && !list ? openCells.get(view)?.view : null;
+			if (list) list.type(event.data);
+			else if (cell) cell.dispatch({ ...cell.state.replaceSelection(event.data), scrollIntoView: true, userEvent: 'input.type' });
 			if (over) return true;
 			if (run(view, typeBelow({ state: view.state, layout: viewLayout(view), cells: noCells }))) {
 				view.dispatch({ ...view.state.replaceSelection(event.data), scrollIntoView: true, userEvent: 'input.type' });

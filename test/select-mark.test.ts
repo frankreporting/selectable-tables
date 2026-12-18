@@ -145,7 +145,7 @@ test('typing over or writing a header cell keeps the table\'s settings before th
 test('settings typed in Obsidian\'s comment, or an old freeze mark, take the plugin\'s form when the cell is written', () => {
 	assert.equal(withKeptMarks('%%freeze 2 1%% Name %%column: select A, B%%', 'Kind'), '<!-- table: freeze 2 rows, 1 column --> Kind <!-- column: select A, B -->');
 	assert.equal(columnMarkText('Name <!--column:select A;width 100-->'), '<!-- column: select A; width 100 -->');
-	assert.equal(columnMarkText('Name %%column: select A--B%%'), '%%column: select A--B%%', 'text an HTML comment can\'t hold stays in Obsidian\'s');
+	assert.equal(columnMarkText('Name %%column: select A--B%%'), '<!-- column: select A--B -->', 'written as an HTML comment even holding --, which shows it');
 	assert.equal(columnMarkText('Name'), null);
 });
 

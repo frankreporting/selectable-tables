@@ -216,7 +216,7 @@ test('the table\'s settings are carried in the plugin\'s form: an old mark in wo
 	assert.equal(tableMarkText('%%table: freeze 1 row%% Name'), '<!-- table: freeze 1 row -->');
 	assert.equal(tableMarkText('<!--table:FREEZE 2 Rows;width full--> Name'), '<!-- table: freeze 2 rows; width full -->');
 	assert.equal(tableMarkText('Name <!-- column: width 100 -->'), null);
-	assert.equal(tableMarkText('%%table: note a--b%% Name'), '%%table: note a--b%%', 'text an HTML comment can\'t hold stays in Obsidian\'s');
+	assert.equal(tableMarkText('%%table: note a--b%% Name'), '<!-- table: note a--b -->', 'written as an HTML comment even holding --, which shows it');
 });
 
 test('a cell copied without the table\'s settings keeps the rest of its text, its column\'s settings too', () => {

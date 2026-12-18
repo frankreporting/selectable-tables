@@ -85,12 +85,11 @@ export function nameOf(setting: string): string {
 }
 
 /**
- * A mark as the plugin writes it: `<!-- table: freeze 2 rows; width full -->`. Text holding `--` can't be inside an HTML
- * comment, which would show it, so a mark holding that is written as Obsidian's comment instead, which hides it there.
+ * A mark as the plugin writes it: `<!-- table: freeze 2 rows; width full -->`, always an HTML comment. One holding `--`
+ * shows as text, as it did when typed, so it can be seen and fixed (Brian, 12/18).
  */
 export function markWritten(scope: Scope, settings: readonly string[]): string {
-	const body = `${scope}:${settings.length ? ` ${settings.join('; ')}` : ''}`;
-	return body.includes('--') ? `%%${body}%%` : `<!-- ${body} -->`;
+	return `<!-- ${scope}:${settings.length ? ` ${settings.join('; ')}` : ''} -->`;
 }
 
 /** Whether some text holds a column's settings. */

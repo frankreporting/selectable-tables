@@ -7865,7 +7865,7 @@
 						await key('Escape');
 						await undo();
 						const plantsUndone = view.state.doc.toString() === plantsText;
-						check('Own 140: cells pasted into an open header cell of a frozen table write over the header and the row below, keep the freeze mark, and leave the last cell pasted open', plantsMade === '2,1 from 1,0' && nameOpen === '0,0' && pasteInto.taken && plants[0][0] === `${freezeMark(2, 1)} Plant 1` && plants[0][1] === '**OrchardCloverMoss**' && plants[1][0] === 'Plant 2' && plants[1][1] === '**CloverFernOrchard**' && plantsOpen === '1,1' && /%%freeze 2 1%%/.test(header) && plantsUndone, { plantsMade, nameOpen, plants: plants.slice(0, 2).map((row) => row.slice(0, 2)), plantsOpen, plantsUndone });
+						check('Own 140: cells pasted into an open header cell of a frozen table write over the header and the row below, keep the freeze mark, and leave the last cell pasted open', plantsMade === '2,1 from 1,0' && nameOpen === '0,0' && pasteInto.taken && plants[0][0] === `${freezeMark(2, 1)} Plant 1` && plants[0][1] === '**OrchardCloverMoss**' && plants[1][0] === 'Plant 2' && plants[1][1] === '**CloverFernOrchard**' && plantsOpen === '1,1' && frozenAs(header) === '2 1' && plantsUndone, { plantsMade, nameOpen, plants: plants.slice(0, 2).map((row) => row.slice(0, 2)), plantsOpen, plantsUndone });
 
 						// Own 141: plain text pasted on a range does nothing, and the range stays.
 						await leave(view);
@@ -12082,7 +12082,7 @@
 						// Own 206: Unfreeze table on it writes freeze none, so it stays unfrozen; Undo takes it back.
 						const atOne = await selectCell(view, null, { row: 1, column: 0 });
 						const unfroze = await command('unfreeze-table');
-						const unfrozen = { atOne, unfroze, header: headerAt(view, null).slice(0, 24), frozen: await frozenAt(view, null) };
+						const unfrozen = { atOne, unfroze, header: headerAt(view, null).slice(0, 48), frozen: await frozenAt(view, null) };
 						await undo();
 						unfrozen.undone = { mark: !!tableMark(headerAt(view, null)), frozen: await frozenAt(view, null) };
 						check('Own 206: Unfreeze table on a table the default freezes writes freeze none, which keeps it unfrozen, and Undo takes it back', atOne === '1,0' && unfroze !== false && unfrozen.header.includes(freezeMark(0, 0)) && unfrozen.frozen === '0 0' && !unfrozen.undone.mark && unfrozen.undone.frozen === '2 1', unfrozen);
@@ -12091,7 +12091,7 @@
 						// keeps it when the default changes.
 						const atThree = await selectCell(view, null, { row: 3, column: 0 });
 						await command('freeze-rows');
-						const own = { atThree, header: headerAt(view, null).slice(0, 24), frozen: await frozenAt(view, null) };
+						const own = { atThree, header: headerAt(view, null).slice(0, 48), frozen: await frozenAt(view, null) };
 						await setTo('freezeColumns', '3');
 						own.afterDefault = await frozenAt(view, null);
 						await undo();
@@ -12108,7 +12108,7 @@
 						off.sheds = await frozenAt(view, 'Sheds');
 						off.at = await selectCell(view, 'Plants', { row: 3, column: 1 });
 						await command('unfreeze-table');
-						off.header = headerAt(view, 'Plants').slice(0, 24);
+						off.header = headerAt(view, 'Plants').slice(0, 48);
 						off.unfrozen = await frozenAt(view, 'Plants');
 						await undo();
 						off.undone = await frozenAt(view, 'Plants');

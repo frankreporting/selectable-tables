@@ -11,6 +11,7 @@ import { cellPlace, movedRow, type Padding, paddingFor, writeCell } from './cell
 import { Held, PAUSE, type Stamp } from './held';
 import type { Click, Model } from './model';
 import { timed } from './profile';
+import { openValueList } from './value-list';
 
 /**
  * An open cell of the plugin's table: an editor in the drawn cell, holding the cell's text as Obsidian's own cell holds
@@ -391,7 +392,7 @@ export class OpenCell implements OwnCell {
 	 * and previous cell, each with its text selected, as Obsidian's cell has them (read from 1.15.1). At the table's end, a
 	 * fresh press of Tab or Enter adds a row, as in Obsidian, while the setting *Tab and Enter add a row* is on, its
 	 * default (Brian, 11/26); a held key's repeat stays, so holding Tab to run through the cells never adds one. Shift+Tab in
-	 * the first cell does nothing. Suggestions, while they show, take the keys first.
+	 * the first cell does nothing. Suggestions, while they show, take the keys first. A select cell they go to opens its list.
 	 */
 	private keys(): KeyBinding[] {
 		const live = (run: (view: EditorView) => boolean) => (view: EditorView) => !this.closed && !suggesting(this.setup.app) && run(view);
@@ -448,7 +449,9 @@ export class OpenCell implements OwnCell {
 			else return true;
 		} else if (row < rows) row++;
 		else return this.addRow(false);
-		OpenCell.open(this.setup, this.model, { row, column }, 'all');
+		const cell = { row, column };
+		// A select cell's list opens instead, and closes this cell (BMT-208).
+		if (!openValueList(this.setup.app, this.model, cell, null, true)) OpenCell.open(this.setup, this.model, cell, 'all');
 		return true;
 	}
 

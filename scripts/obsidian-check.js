@@ -225,7 +225,7 @@
 		// window.__checkTypingOnly instead, only the section on typing over a selected cell, with window.__checkLinksOnly instead,
 		// only the section on following links from a cell, with window.__checkDefaultFreezeOnly instead, only the section on
 		// freezing tables by default, with window.__checkOneHeaderOnly instead, only the section on a long table's one
-		// header, with window.__checkSelectsOnly instead, only the section on select columns' pills. With window.__checkEarlierOnly
+		// header, with window.__checkSelectsOnly instead, only the section on select columns' pills and lists. With window.__checkEarlierOnly
 		// instead of __checkCellsOnly, only the sections before the cells'. With
 		// window.__checkFallbackOnly instead, only the last section: Obsidian's own tables where the plugin's doesn't draw.
 		// The note texts are put back as they were, and so is the plugin's table.
@@ -12134,7 +12134,7 @@
 				// body cells draw their values, split on commas, as colored pills, and a value not on the list as a gray pill. In
 				// Select columns and Select table 2000 by 12: the pills match each cell's text after edits, Undo, a moved column and
 				// a freeze command, rows of pills are as tall as estimated, pinned rows deep in the long table draw them, and typing
-				// over the header cell keeps the mark. Alone with window.__checkCellsOnly and __checkSelectsOnly both true.
+				// over the header cell keeps the mark. And the list of values that opens under a select cell (BMT-208). Alone with window.__checkCellsOnly and __checkSelectsOnly both true.
 				if (!window.__checkCellsOnly || window.__checkSelectsOnly) {
 					preview.use(true);
 					await sleep(400);
@@ -12395,6 +12395,236 @@
 						await leave(view);
 						await restore(view, textBefore[note]);
 
+						// The list of values under a select cell (BMT-208), with a click selecting a cell, as it does outside these checks.
+						progress('selects: the list of values');
+						preview.setClickSelects(true);
+						tasks = await show(view, 'Tasks');
+						const middleOf = (el) => {
+							const b = el?.getBoundingClientRect();
+							return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+						};
+						// What the list shows: its filter, its values, `>` before the one Enter picks and `*` after one that's checked, its
+						// cell's values at its top, and how far it is from the cell, under or over it. Null with no list in the page.
+						const listNow = (model, row, column) => {
+							const lists = document.querySelectorAll('.selectable-tables-list');
+							if (!lists.length) return null;
+							const [dom] = lists;
+							const filter = dom.querySelector('input');
+							const box = dom.getBoundingClientRect();
+							const cell = model?.drawnCell({ row, column })?.getBoundingClientRect();
+							return {
+								lists: lists.length,
+								filter: filter.value,
+								keys: document.activeElement === filter,
+								items: Array.from(dom.querySelectorAll('.suggestion-item'), (item) => `${item.classList.contains('is-selected') ? '>' : ''}${item.querySelector('.suggestion-content').textContent}${item.querySelector('.suggestion-flair svg') ? '*' : ''}`).join('|'),
+								top: Array.from(dom.querySelectorAll('.selectable-tables-list-values .multi-select-pill'), (pill) => pill.textContent).join('|'),
+								near: !!cell && Math.abs(box.left - cell.left) < 2 && Math.min(Math.abs(box.top - cell.bottom), Math.abs(cell.top - box.bottom)) < 8,
+								seen: getComputedStyle(dom).opacity === '1' && box.width > 100 && box.height > 40 && box.top >= 0 && box.bottom <= window.innerHeight && box.right <= window.innerWidth,
+							};
+						};
+						const clickCellAt = async (model, row, column, count = 1) => {
+							const at = middleOf(model.drawnCell({ row, column }));
+							if (!at) return;
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+							for (let clickCount = 1; clickCount <= count; clickCount++) {
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', clickCount });
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount });
+							}
+							await sleep(300);
+						};
+						const rowOf = (model, row) => cellsOfLine(view.state.doc.line(view.state.doc.lineAt(model.from).number + 1 + row).text);
+						const undoes = async () => {
+							await key('z', { meta: true });
+							await sleep(250);
+						};
+
+						// Steps 1 and 2: Enter on a Status cell, ↓ to Done, Enter, and Undo.
+						await clickCellAt(tasks, 3, 1);
+						const enter = { picked: where(view) };
+						await key('Enter');
+						enter.list = listNow(tasks, 3, 1);
+						await key('ArrowDown');
+						await key('ArrowDown');
+						enter.down = listNow(tasks, 3, 1)?.items;
+						await key('Enter');
+						await sleep(250);
+						enter.after = { list: listNow(), cell: rowOf(tasks, 3)[1], pill: pillText(tasks.cellElement({ row: 3, column: 1 })), at: where(view), keys: view.hasFocus };
+						await undoes();
+						enter.undone = { cell: rowOf(tasks, 3)[1], at: where(view), same: view.state.doc.toString() === textBefore[note] };
+						check('Selects 18: Enter on a selected Status cell opens the list of its column\'s values by the cell, the current one checked; ↓ to Done and Enter writes it, with the list closed, the cell still selected and the keys in the note, and one Undo puts the old value back', enter.picked === '3,1' && enter.list?.lists === 1 && enter.list.items === '>To Do*|In Progress|Done' && enter.list.keys && enter.list.near && enter.list.seen && enter.down === 'To Do*|In Progress|>Done' && enter.after.list === null && enter.after.cell === 'Done' && enter.after.pill === 'Done' && enter.after.at === '3,1' && enter.after.keys && enter.undone.cell === 'To Do' && enter.undone.at === '3,1' && enter.undone.same, enter);
+
+						// Step 3: typing on a selected cell filters, and Enter picks.
+						await clickCellAt(tasks, 4, 1);
+						await realType('pro');
+						const typing = { list: listNow(tasks, 4, 1), cell: rowOf(tasks, 4)[1] };
+						await key('Enter');
+						await sleep(250);
+						typing.after = { list: listNow(), cell: rowOf(tasks, 4)[1], at: where(view) };
+						await undoes();
+						check('Selects 19: typing pro on a selected Status cell opens the list with pro in its filter, the cell\'s text as it was, In Progress the one value left, over Add "pro"; Enter writes it', typing.list?.filter === 'pro' && typing.list.keys && typing.list.items === '>In Progress|Add "pro"' && typing.cell === 'To Do' && typing.after.list === null && typing.after.cell === 'In Progress' && typing.after.at === '4,1' && view.state.doc.toString() === textBefore[note], typing);
+
+						// Steps 4 and 5: a multi-select cell, with a value picked, one taken off by its ×, and one added.
+						recipesNow = await show(view, 'Recipes');
+						await clickCellAt(recipesNow, 1, 1);
+						await key('Enter');
+						const multi = { list: listNow(recipesNow, 1, 1) };
+						const itemOf = (text) => Array.from(document.querySelectorAll('.selectable-tables-list .suggestion-item')).find((item) => item.querySelector('.suggestion-content').textContent === text);
+						const spicy = middleOf(itemOf('Spicy'));
+						if (spicy) await pointAt(spicy);
+						multi.picked = { list: listNow(recipesNow, 1, 1), cell: rowOf(recipesNow, 1)[1], pills: pillText(recipesNow.cellElement({ row: 1, column: 1 })) };
+						const cross = middleOf(document.querySelector('.selectable-tables-list .multi-select-pill-remove-button'));
+						if (cross) await pointAt(cross);
+						multi.crossed = { list: listNow(recipesNow, 1, 1), cell: rowOf(recipesNow, 1)[1] };
+						await key('Escape');
+						multi.after = { list: listNow(), cell: rowOf(recipesNow, 1)[1], at: where(view), keys: view.hasFocus, pills: pillsWrong(view), heights: heightsWrong(view) };
+						check('Selects 20: in a Tags cell\'s list its values are pills at the top; Spicy clicked is added and the list stays open, a pill\'s × takes its value out, and Escape closes it with the values left in the cell, commas between them', multi.list?.top === 'Meal|Vegan' && multi.list.items === 'Meal*|Snack|Side|Vegan*|Vegetarian|Spicy' && multi.list.near && multi.list.seen && multi.picked.cell === 'Meal, Vegan, Spicy' && multi.picked.pills === 'Meal,Vegan,Spicy' && multi.picked.list?.top === 'Meal|Vegan|Spicy' && multi.picked.list.keys && multi.crossed.cell === 'Vegan, Spicy' && multi.crossed.list?.top === 'Vegan|Spicy' && multi.after.list === null && multi.after.cell === 'Vegan, Spicy' && multi.after.at === '1,1' && multi.after.keys && multi.after.pills.count === 0 && multi.after.heights.count === 0, multi);
+						const beforeAdd = view.state.doc.toString();
+						await key('Enter');
+						await realType('Picnic');
+						const adds = { list: listNow(recipesNow, 1, 1)?.items };
+						await key('Enter');
+						await sleep(300);
+						recipesNow = under(view, 'Recipes');
+						adds.after = { list: listNow(recipesNow, 1, 1), cell: rowOf(recipesNow, 1)[1], on: listOf(headerCell(view, recipesNow, 1))?.join('|'), pills: pillText(recipesNow.cellElement({ row: 1, column: 1 })), right: pillsWrong(view) };
+						await key('Escape');
+						await undoes();
+						adds.undone = view.state.doc.toString() === beforeAdd;
+						// A value that would end the header's comment is written escaped, and reads back.
+						await key('Enter');
+						await realType('A--B');
+						await key('Enter');
+						await sleep(300);
+						recipesNow = under(view, 'Recipes');
+						adds.dashes = { header: headerCell(view, recipesNow, 1), cell: rowOf(recipesNow, 1)[1], list: listNow(recipesNow, 1, 1)?.items, headerDrawn: recipesNow.cellElement({ row: 0, column: 1 })?.textContent.trim() };
+						await key('Escape');
+						await undoes();
+						check('Selects 21: Picnic typed in the list offers Add "Picnic", and Enter puts it in the cell and on the header\'s list, its pill in a color, with one Undo for both; A--B is written on the list as A\\-\\-B, and the header still reads Tags', adds.list === '>Add "Picnic"' && adds.after.cell === 'Vegan, Spicy, Picnic' && adds.after.on === 'Meal|Snack|Side|Vegan|Vegetarian|Spicy|Picnic' && adds.after.pills === 'Vegan,Spicy,Picnic' && adds.after.right.count === 0 && adds.after.list?.top === 'Vegan|Spicy|Picnic' && adds.undone && adds.dashes.header.includes('Spicy, A\\-\\-B -->') && adds.dashes.cell === 'Vegan, Spicy, A--B' && !!adds.dashes.list?.endsWith('A--B*') && adds.dashes.headerDrawn === 'Tags' && view.state.doc.toString() === beforeAdd, adds);
+						await leave(view);
+						await restore(view, textBefore[note]);
+
+						// Step 7: clearing, pasting and formatting; and a header cell and a plain cell, which open for editing.
+						tasks = await show(view, 'Tasks');
+						await clickCellAt(tasks, 1, 1);
+						await key('Backspace');
+						await sleep(250);
+						const others = { cleared: rowOf(tasks, 1)[1], list: listNow() };
+						await undoes();
+						await clickCellAt(tasks, 3, 1);
+						const pasting = new DataTransfer();
+						pasting.setData('text/plain', 'Done');
+						document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasting, bubbles: true, cancelable: true }));
+						await sleep(300);
+						others.pasted = { cell: rowOf(tasks, 3)[1], pill: pillText(tasks.cellElement({ row: 3, column: 1 })) };
+						await undoes();
+						await clickCellAt(tasks, 2, 1);
+						const beforeBold = view.state.doc.toString();
+						await key('b', { meta: true });
+						await sleep(200);
+						others.bold = view.state.doc.toString() === beforeBold;
+						await clickCellAt(tasks, 0, 1);
+						await key('Enter');
+						others.header = { open: preview.openCell(view)?.cell ?? null, list: listNow() };
+						await key('Escape');
+						await clickCellAt(tasks, 2, 2);
+						await key('Enter');
+						others.plain = { open: preview.openCell(view)?.cell ?? null, list: listNow() };
+						check('Selects 22: Backspace empties a selected Status cell, Done pasted into one draws its pill, and Cmd+B on one changes nothing; Enter on the column\'s header cell, and on a cell of a plain column, opens it for editing, with no list', others.cleared === '' && others.list === null && others.pasted.cell === 'Done' && others.pasted.pill === 'Done' && others.bold && others.header.open?.row === 0 && others.header.list === null && others.plain.open?.column === 2 && others.plain.list === null && view.state.doc.toString() === textBefore[note], others);
+
+						// Clicks, and Tab: from an open cell into a select cell, and out of the list.
+						await key('Tab', { shift: true });
+						await sleep(200);
+						const ways = { tabIn: { list: listNow(tasks, 2, 1), open: preview.openCell(view)?.cell ?? null, at: where(view) } };
+						await realType('don');
+						await key('Tab');
+						await sleep(250);
+						ways.tabOut = { list: listNow(), at: where(view), cell: rowOf(tasks, 2)[1], keys: view.hasFocus };
+						await undoes();
+						await leave(view);
+						await clickCellAt(tasks, 2, 1);
+						ways.first = { list: listNow(), at: where(view) };
+						await sleep(500);
+						await clickCellAt(tasks, 2, 1);
+						ways.second = listNow(tasks, 2, 1);
+						await sleep(500);
+						await clickCellAt(tasks, 2, 1);
+						ways.third = { list: listNow(), at: where(view) };
+						await leave(view);
+						await sleep(500);
+						await clickCellAt(tasks, 2, 1, 2);
+						ways.double = listNow(tasks, 2, 1);
+						await clickCellAt(tasks, 2, 0);
+						ways.elsewhere = { list: listNow(), at: where(view) };
+						check('Selects 23: Shift+Tab from an open Notes cell opens the Status cell\'s list, and don then Tab writes Done and selects the next cell; a click selects a Status cell, a second opens its list, a third closes it, a double-click opens it, and a press on another cell closes it and selects that cell', ways.tabIn.list?.keys && ways.tabIn.open === null && ways.tabIn.at === '2,1' && ways.tabOut.list === null && ways.tabOut.at === '2,2' && ways.tabOut.cell === 'Done' && ways.tabOut.keys && ways.first.list === null && ways.first.at === '2,1' && ways.second?.lists === 1 && ways.second.items === 'To Do|>In Progress*|Done' && ways.third.list === null && ways.third.at === '2,1' && ways.double?.lists === 1 && ways.elsewhere.list === null && ways.elsewhere.at === '2,0' && view.state.doc.toString() === textBefore[note], ways);
+
+						// The list goes with what it belongs to, and takes its key scope and what it listens for with it.
+						// What the window listens for, by type, listener and phase, as removeEventListener matches them; `mine` holds
+						// what opening the list added.
+						const heard = new Set();
+						let mine = new Set();
+						const add = window.addEventListener;
+						const remove = window.removeEventListener;
+						const gone = {};
+						// Obsidian keeps a key scope per window (1.16: `getWindowStack`), the one on top being the window's `scope`.
+						const scopeNow = () => (app.keymap.getWindowStack?.(window) ?? app.keymap).scope;
+						const scopeWas = scopeNow();
+						const capture = (options) => (typeof options === 'boolean' ? options : !!options?.capture);
+						window.addEventListener = function (type, run, options) {
+							if (![...heard].some((each) => each.type === type && each.run === run && each.capture === capture(options))) heard.add({ type, run, capture: capture(options) });
+							return add.call(this, type, run, options);
+						};
+						window.removeEventListener = function (type, run, options) {
+							for (const each of heard) if (each.type === type && each.run === run && each.capture === capture(options)) heard.delete(each);
+							return remove.call(this, type, run, options);
+						};
+						try {
+							const opensAgain = async () => {
+								tasks = await show(view, 'Tasks');
+								await leave(view);
+								await clickCellAt(tasks, 2, 1);
+								heard.clear();
+								await key('Enter');
+								mine = new Set(heard);
+								return listNow(tasks, 2, 1)?.lists === 1 && mine.size > 0 && scopeNow() !== scopeWas;
+							};
+							const left = () => ({ lists: document.querySelectorAll('.selectable-tables-list').length, heard: [...mine].filter((each) => heard.has(each)).map((each) => each.type).join(), scope: scopeNow() === scopeWas });
+							// Past the edit guard, as Sync or another pane's edit comes in.
+							const rowAt = () => view.state.doc.line(view.state.doc.lineAt(tasks.from).number + 3).from;
+							gone.opened = [await opensAgain()];
+							view.dispatch({ changes: { from: rowAt(), insert: '| A new row | Done | |\n' }, filter: false });
+							await sleep(300);
+							gone.row = left();
+							await restore(view, textBefore[note]);
+							gone.opened.push(await opensAgain());
+							view.dispatch({ changes: { from: tasks.from, to: tasks.to }, filter: false });
+							await sleep(300);
+							gone.table = left();
+							await restore(view, textBefore[note]);
+							gone.opened.push(await opensAgain());
+							view.scrollDOM.scrollTop = view.lineBlockAt(tasks.to).bottom + 40;
+							await sleep(400);
+							gone.scrolled = { ...left(), by: Math.round(view.scrollDOM.scrollTop) };
+							gone.opened.push(await opensAgain());
+							preview.use(false);
+							await sleep(400);
+							gone.off = left();
+							preview.use(true);
+							await sleep(500);
+							view = await open(note);
+							gone.opened.push(await opensAgain());
+							view = await open('Cell moves');
+							await sleep(300);
+							gone.note = left();
+							view = await open(note);
+						} finally {
+							window.addEventListener = add;
+							window.removeEventListener = remove;
+						}
+						const nothingLeft = (each) => each?.lists === 0 && each.heard === '' && each.scope;
+						check('Selects 24: the list closes, with its key scope and every listener it added, when a row is put in above its cell, its table is deleted, its cell scrolls out of view, the plugin stops drawing, or another note opens in the tab', gone.opened.length === 5 && gone.opened.every(Boolean) && [gone.row, gone.table, gone.scrolled, gone.off, gone.note].every(nothingLeft) && crashed(view) === 0, gone);
+						preview.setClickSelects(false);
+						await leave(view);
+						await restore(view, textBefore[note]);
+
 						progress('selects: Select table 2000 by 12');
 						view = await open(bigNote);
 						// The table starts below 40 lines of text, past what the parser reads when the note opens: it's scrolled to first.
@@ -12605,7 +12835,7 @@
 						await leave(view);
 						check('Selects 15: with Find on a Tags value, its match comes in during a fast scroll as plain words, and once the pills arrive it\'s marked on its pill', !!found && found.plainFrames > 0 && found.plainLeft === 0 && found.changed.length === 0 && matchPlain && marked?.drawn && marked.onPill && !marked.plain && marked.pills > 0, { matchRow, found, matchPlain, marked });
 
-						// A Tags cell double-clicked just after a fast scroll stops opens where it is, and shows its pills after Escape.
+						// A Tags cell double-clicked just after a fast scroll stops opens its list where it is, and shows its pills.
 						await toRow(400);
 						let target = null;
 						const quick = await watch(async () => {
@@ -12629,15 +12859,15 @@
 								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount });
 							}
 						});
-						const opened = preview.openCell(view);
+						const opened = { open: preview.openCell(view)?.cell ?? null, list: target ? listNow(models(view)[0], target.row + 1, 2) : null, at: where(view) };
 						const openedTd = target ? models(view)[0]?.cellElement({ row: target.row + 1, column: 2 }) : null;
-						const openedAt = { cell: opened?.cell ?? null, moved: openedTd && target ? Math.round((openedTd.getBoundingClientRect().top - target.top) * 100) / 100 : null };
-						if (opened) await key('Escape');
+						const openedAt = { ...opened, moved: openedTd && target ? Math.round((openedTd.getBoundingClientRect().top - target.top) * 100) / 100 : null };
+						if (opened.list) await key('Escape');
 						await sleep(400);
 						const closedTd = target ? models(view)[0]?.cellElement({ row: target.row + 1, column: 2 }) : null;
 						const closed = { at: where(view), pills: closedTd?.querySelectorAll('.selectable-tables-pill').length ?? 0, plain: closedTd?.querySelectorAll(PLAIN).length ?? 0, want: target ? valuesOf(cellsOfLine(view.state.doc.line(view.state.doc.lineAt(models(view)[0].from).number + 2 + target.row).text)[2] ?? '').length : -1 };
 						await leave(view);
-						check('Selects 16: a Tags cell double-clicked 50 ms after a fast scroll stops opens where it is, and after Escape it\'s selected and shows its pills', !!target && opened?.cell?.row === target.row + 1 && opened?.cell?.column === 2 && openedAt.moved !== null && Math.abs(openedAt.moved) < 1 && closed.at === `${target.row + 1},2` && closed.pills === closed.want && closed.plain === 0 && crashed(view) === 0, { quick, target, openedAt, closed });
+						check('Selects 16: a Tags cell double-clicked 50 ms after a fast scroll stops opens its list where it is, and after Escape it\'s selected and shows its pills', !!target && opened.list?.lists === 1 && opened.list.near && opened.list.seen && opened.open === null && opened.at === `${target.row + 1},2` && openedAt.moved !== null && Math.abs(openedAt.moved) < 1 && closed.at === `${target.row + 1},2` && closed.pills === closed.want && closed.plain === 0 && crashed(view) === 0, { quick, target, openedAt, closed });
 
 						// A drag of the note's scrollbar is the person's own scroll too (BMT-215): fast, it brings rows in as plain
 						// words, and pills once it stops. On a Mac the scrollbar lies over the note's right edge and shows once the note
@@ -12675,6 +12905,50 @@
 						const released = preview.pressState(view);
 						const barMoved = Math.round(bar.scrollTop - dragFrom);
 						check('Selects 17: a fast drag of the note\'s scrollbar brings rows in as plain words and shows their pills within 0.2 s of the stop, each row as tall either way, and once it\'s let go nothing listens for the press', barMoved > 4000 && fastRight(dragged) && pressedMid?.pressed === true && released?.pressed === false && released?.listening === false && crashed(view) === 0, { barMoved, dragged, pressedMid, released, thumb: Math.round(thumb), perPx: Math.round(perPx) });
+
+						// Step 6: the list deep in the long table, by its cell and by a pinned row's, following the cell as the note
+						// scrolls; and how long it takes to show, from the key to the end of the frame that draws it (BMT-208).
+						progress('selects: the list deep in the long table');
+						preview.setClickSelects(true);
+						await toRow(1000);
+						await leave(view);
+						await toRow(1000);
+						const deepPane = view.scrollDOM.getBoundingClientRect();
+						const deepRow = big.drawnRows().find(({ tr }) => tr.isConnected && tr.getBoundingClientRect().top > deepPane.top + deepPane.height / 3)?.row ?? -2;
+						const deep = { row: deepRow + 1, opens: {} };
+						for (const column of [1, 2]) {
+							await clickCellAt(big, deep.row, column);
+							const times = [];
+							for (let n = 0; n < 12; n++) {
+								times.push(
+									await new Promise((resolve) => {
+										const from = performance.now();
+										view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+										requestAnimationFrame(() => {
+											const { port1, port2 } = new MessageChannel();
+											port1.onmessage = () => resolve(listNow(big, deep.row, column)?.seen ? Math.round((performance.now() - from) * 10) / 10 : Infinity);
+											port2.postMessage(0);
+										});
+									}),
+								);
+								if (n === 0) deep[column] = listNow(big, deep.row, column);
+								await key('Escape');
+							}
+							deep.opens[column] = times;
+						}
+						await key('Enter');
+						view.scrollDOM.scrollTop += 40;
+						await sleep(200);
+						deep.followed = listNow(big, deep.row, 2);
+						await key('Escape');
+						const pinnedTop = view.scrollDOM.scrollTop;
+						await clickCellAt(big, 1, 1);
+						await key('Enter');
+						deep.pinned = { list: listNow(big, 1, 1), at: where(view), moved: Math.round(view.scrollDOM.scrollTop - pinnedTop) };
+						await key('Escape');
+						preview.setClickSelects(false);
+						const slowest = Math.max(...Object.values(deep.opens).flat());
+						check('Selects 25: around row 1,000 of Select table 2000 by 12, a Status cell\'s list and a Tags cell\'s open by the cell within 100 ms, and follow it as the note scrolls; a pinned row\'s opens by its pinned cell, the note still', deep[1]?.near && deep[1].seen && deep[2]?.near && deep[2].seen && slowest < 100 && deep.followed?.near && deep.pinned.list?.near && deep.pinned.list.seen && deep.pinned.at === '1,1' && deep.pinned.moved === 0 && crashed(view) === 0, deep);
 
 						await leave(view);
 						const bigText = await app.vault.read(app.vault.getAbstractFileByPath(`${bigNote}.md`));

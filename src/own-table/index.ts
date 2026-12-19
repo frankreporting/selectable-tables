@@ -25,6 +25,7 @@ import { linesOf } from './shape';
 import { lineClassProp, treeRows } from './tree-rows';
 import { FIND_CLASS, FLASH_CLASS, type Match } from './matches';
 import { type CellSetup, holdFor, OpenCell } from './open-cell';
+import { openValueList, valueLists } from './value-list';
 import { forcePlain, missingPiece, plainBecause, resetFallback } from './cell-editor';
 
 /**
@@ -184,7 +185,8 @@ function retire(models: Iterable<Model>): void {
 /** The tables field, the editor plugin and the rest, for one copy of the plugin. */
 export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, 'app'>) {
 	const setup: CellSetup = { app, ...cells, draws: (note, model) => !!note.state.field(tables, false)?.models.includes(model) };
-	const open = (model: Model, cell: Cell, at: Click | 'replace' | null, focus = true) => OpenCell.open(setup, model, cell, at ?? 'end', focus) !== null;
+	// A select column's body cell opens its list of values under it (BMT-208); any other opens for editing.
+	const open = (model: Model, cell: Cell, at: Click | 'replace' | null, focus = true) => openValueList(app, model, cell, at, focus) || OpenCell.open(setup, model, cell, at ?? 'end', focus) !== null;
 	const select = (model: Model) => {
 		const view = model.view;
 		if (!view) return;
@@ -701,7 +703,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 	});
 
 	return {
-		extension: (boxes ? [Prec.highest(tables), languageCopy(failed), ViewPlugin.fromClass(Editor), attributes, forKeys, Prec.highest(tableEvents), cellCommands, afterScrolls] : unsupported) as Extension,
+		extension: (boxes ? [Prec.highest(tables), languageCopy(failed), ViewPlugin.fromClass(Editor), valueLists, attributes, forKeys, Prec.highest(tableEvents), cellCommands, afterScrolls] : unsupported) as Extension,
 		/**
 		 * Obsidian's `css-change`, a new theme, font or snippet, or a font that finished loading: every table is laid
 		 * out again, with text measured anew, since a font that loads measures differently under the same name.

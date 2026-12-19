@@ -1,5 +1,5 @@
-import { OBSIDIAN_COLORS, pillsOf, type SelectList } from '../editor/select-mark';
-import { domOf } from './dom';
+import { OBSIDIAN_COLORS, type Pill, pillsOf, type SelectList } from '../editor/select-mark';
+import { type DomHelpers, domOf } from './dom';
 
 /** A select column's body cell, which keeps its line as a length for its pills or plain words (styles.css). */
 export const SELECT_CELL_CLASS = 'selectable-tables-select-cell';
@@ -16,6 +16,14 @@ const NAMED = new Map<string, string>(OBSIDIAN_COLORS.map((name) => [`var(--colo
 /** How many lines a cell's pills take, set on its plain words when more than one, which keep that height (styles.css). */
 const LINES_VARIABLE = '--selectable-tables-pill-lines';
 
+/** A value's pill, in its color, or gray with none: in a cell, or in its column's list (value-list.ts). */
+export function makePill(dom: DomHelpers, { text, color }: Pill): HTMLSpanElement {
+	const named = color === null ? UNLISTED_CLASS : NAMED.get(color);
+	const pill = dom.createSpan({ cls: named ? ['multi-select-pill', PILL_CLASS, named] : ['multi-select-pill', PILL_CLASS], text });
+	if (color !== null && !named) pill.setCssProps({ '--selectable-tables-pill-color': color });
+	return pill;
+}
+
 /**
  * Draws a select cell's values as pills in its box, in place of what's there (BMT-207). Each takes its value's color
  * from the column's list, and one that isn't on it draws gray, so nothing in the note is hidden. A cell with no values
@@ -30,12 +38,7 @@ export function fillPills(box: HTMLElement, list: SelectList, text: string): voi
 	const pills = pillsOf(list, text);
 	if (!pills.length) return;
 	const dom = domOf(box);
-	const made = pills.map(({ text: value, color }) => {
-		const named = color === null ? UNLISTED_CLASS : NAMED.get(color);
-		const pill = dom.createSpan({ cls: named ? ['multi-select-pill', PILL_CLASS, named] : ['multi-select-pill', PILL_CLASS], text: value });
-		if (color !== null && !named) pill.setCssProps({ '--selectable-tables-pill-color': color });
-		return pill;
-	});
+	const made = pills.map((pill) => makePill(dom, pill));
 	box.empty();
 	if (box.hasClass(PLAIN_CLASS)) {
 		box.removeClass(PLAIN_CLASS);

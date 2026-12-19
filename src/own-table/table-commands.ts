@@ -142,6 +142,8 @@ interface Commit {
 	kind: 'rows' | 'cells';
 	/** Where a range of cells that stays selected starts, its cell moved to last being the edit's cell. */
 	anchor?: Cell | null;
+	/** The keyboard stays where it is, in the list of values that made the edit, or nowhere after a tap. */
+	keepsKeys?: true;
 	/** The edit's cell's row or column selected whole afterwards, the cell being its first, as a handle selects it. */
 	whole?: 'row' | 'column';
 }
@@ -192,7 +194,7 @@ function write(view: EditorView, table: Span, own: DrawnTable, changes: readonly
 	const annotations = [writesTable.of(end.kind), isolateHistory.of('full')];
 	if (changes.length) view.dispatch({ changes, selection: selecting.selection, effects: [selecting.effects, back], annotations, scrollIntoView: false });
 	// The keys go to the note, as they do after a menu's edit: a + button or a handle leaves them where they were.
-	if (!view.hasFocus) view.focus();
+	if (!view.hasFocus && !end.keepsKeys) view.focus();
 	const now = changes.length ? ownTable(view, { from: table.from, to }) : own;
 	const finish = () => {
 		const cells = view.plugin(cellSelection);
@@ -238,6 +240,22 @@ function writeOne(view: EditorView, table: Span, own: DrawnTable, cell: Cell, te
 	if (!written) return;
 	const to = ChangeSet.of(written.changes, doc.length).mapPos(table.to, 1);
 	write(view, table, own, written.changes, to, cell, { opens: false, kind: 'cells' });
+}
+
+/**
+ * Writes what was picked from a select cell's list (BMT-208): the cell's new Markdown, escaped as a cell's, and with a
+ * value added to the list, the header cell's too, in one step that Undo takes back alone. Each is written as an open cell
+ * writes it, only its own line changing. `to` is the cell selected afterwards. The keyboard stays where it is.
+ */
+export function writePick(view: EditorView, table: Span, own: DrawnTable, cell: Cell, { text, header, to }: { text: string; header: string | null; to: Cell }): void {
+	const { doc } = view.state;
+	const head = { row: 0, column: cell.column };
+	const added = header === null ? null : writeCell(doc, table, head, header, paddingFor(doc, table, head));
+	const written = writeCell(doc, table, cell, toCellSource(text).text, paddingFor(doc, table, cell));
+	if (!written || (header !== null && !added)) return;
+	const changes = [...(added?.changes ?? []), ...written.changes];
+	const end = ChangeSet.of(changes, doc.length).mapPos(table.to, 1);
+	write(view, table, own, changes, end, to, { opens: false, kind: 'cells', keepsKeys: true });
 }
 
 /**

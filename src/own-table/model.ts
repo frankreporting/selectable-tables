@@ -143,6 +143,8 @@ export interface Click {
 	x: number;
 	y: number;
 	visible: number | null;
+	/** How many quick clicks it is: 2 for a double-click's second. */
+	count: number;
 }
 
 type Caret = { offsetNode: Node; offset: number } | null;
@@ -805,7 +807,11 @@ export class Model implements Span, DrawnTable, DragTable {
 		return true;
 	}
 
-	/** Opens a cell for editing, with the caret at the end of its text: Enter on the selected cell. */
+	listAt({ row, column }: Cell): SelectList | null {
+		return row > 0 && row <= this.count ? (this.selects[column] ?? null) : null;
+	}
+
+	/** Opens a cell for editing, with the caret at the end of its text, or a select cell's list: Enter on the selected cell. */
 	openCell(cell: Cell): void {
 		this.open(this, cell, null);
 	}
@@ -1943,7 +1949,7 @@ export class Model implements Span, DrawnTable, DragTable {
 			}
 			event.preventDefault();
 			if (tableControls()?.clickCell(this, event, cell, touched)) return;
-			this.open(this, cell, { x: event.clientX, y: event.clientY, visible: visibleAt(el as HTMLTableCellElement, event.clientX, event.clientY) });
+			this.open(this, cell, { x: event.clientX, y: event.clientY, visible: visibleAt(el as HTMLTableCellElement, event.clientX, event.clientY), count: event.detail });
 		});
 		// A row's handle comes into the row the pointer is over, and leaves with the pointer (BMT-152). In a table of more
 		// blocks the box around them hears these instead, since the space beside the rows is its padding (`placeBox`).

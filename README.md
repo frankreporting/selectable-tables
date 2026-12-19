@@ -59,7 +59,7 @@ With a screen reader, a long table's rows past those near the screen aren't in t
 | Page Up, Page Down, Cmd+↑, Cmd+↓ | The top or bottom cell of the column. |
 | Tab, Shift+Tab | The next or previous cell, wrapping between rows. It stops on the last and first cells, and adds no rows. |
 | Shift with an arrow | Grows a range of cells. Shift with any of the jumps above stretches it to the table's edge. On Windows and Linux, so does Ctrl+Shift with an arrow. |
-| Enter | Opens the cell, with the caret at the end of its text. |
+| Enter | Opens the cell, with the caret at the end of its text. In a [select column](#select-columns), opens the list of values. |
 | Typing | Replaces the cell's text, as in a spreadsheet. An accent key, such as Option+E, or an input method's first key only opens the cell, emptied: type it again there. |
 | Backspace, Delete | Empty the cell, or every cell of a range. A range across whole rows or columns deletes them. |
 | Cut, Copy, Paste | Copy puts a range on the clipboard as a table, as Obsidian's own table copies one. Paste writes text into the cell, or fills cells copied from a table in from the selected one, adding rows and columns to fit. |
@@ -121,7 +121,10 @@ A column can hold values from a list, such as a status or a recipe's tags, and s
 ```
 
 - `select …` is for one value per cell, and `multiselect …` for several, written in the cell with commas between them: `Meal, Vegan`.
-- The first column can hold the table's settings and its own: `<!-- table: freeze 1 row --> Name <!-- column: select A, B -->`. Settings in one comment are split by semicolons, so a value can't hold `;`, nor `--`, which would show the comment.
+- The first column can hold the table's settings and its own: `<!-- table: freeze 1 row --> Name <!-- column: select A, B -->`. Settings in one comment are split by semicolons, so a value can't hold `;`. A value that holds `--` is written `\-\-` in the list, or the comment would show; *Add* does that for you.
+- **To pick a value,** select a cell and press Enter, click it again, double-click it, or start typing. The column's values open in a list by the cell, and typing finds one. ↑ and ↓ move, and Enter or a click picks. In a `select` column the list closes; in a `multiselect` column it stays open, a pick turns a value on or off, and the cell's values show at the top, each with an × to take it out. Escape closes the list, and Tab goes on to the next cell.
+- **To add a value,** type it and pick *Add "…"*. It goes in the cell and on the column's list, and one Undo takes back both.
+- Backspace, Cut and Paste work on a select cell as on any other, and formatting leaves it alone. To edit the cell's text itself, switch to Source mode.
 - A color goes in parentheses after a value: one of Obsidian's colors (red, orange, yellow, green, cyan, blue, purple, pink), any color name your browser knows, or a hex value such as `#3b82f6`. Values without one take Obsidian's colors in list order.
 - A value that isn't on the list shows as a gray pill, so nothing in the cell is hidden.
 - The cells keep their plain words, so the note reads fine without the plugin, in Reading view and in Source mode. Typing over the header cell keeps the list, and so do the freeze commands.

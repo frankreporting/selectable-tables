@@ -12557,29 +12557,36 @@
 						check('Selects 23: Shift+Tab from an open Notes cell opens the Status cell\'s list, and don then Tab writes Done and selects the next cell; a click selects a Status cell, a second opens its list, a third closes it, a double-click opens it, and a press on another cell closes it and selects that cell', ways.tabIn.list?.keys && ways.tabIn.open === null && ways.tabIn.at === '2,1' && ways.tabOut.list === null && ways.tabOut.at === '2,2' && ways.tabOut.cell === 'Done' && ways.tabOut.keys && ways.first.list === null && ways.first.at === '2,1' && ways.second?.lists === 1 && ways.second.items === 'To Do|>In Progress*|Done' && ways.third.list === null && ways.third.at === '2,1' && ways.double?.lists === 1 && ways.elsewhere.list === null && ways.elsewhere.at === '2,0' && view.state.doc.toString() === textBefore[note], ways);
 
 						// The list goes with what it belongs to, and takes its key scope and what it listens for with it.
-						const heard = new Map();
+						// What the window listens for, by type, listener and phase, as removeEventListener matches them; `mine` holds
+						// what opening the list added.
+						const heard = new Set();
+						let mine = new Set();
 						const add = window.addEventListener;
 						const remove = window.removeEventListener;
 						const gone = {};
-						const scopeWas = app.keymap.scope;
+						// Obsidian keeps a key scope per window (1.16: `getWindowStack`), the one on top being the window's `scope`.
+						const scopeNow = () => (app.keymap.getWindowStack?.(window) ?? app.keymap).scope;
+						const scopeWas = scopeNow();
+						const capture = (options) => (typeof options === 'boolean' ? options : !!options?.capture);
 						window.addEventListener = function (type, run, options) {
-							heard.set(run, type);
+							if (![...heard].some((each) => each.type === type && each.run === run && each.capture === capture(options))) heard.add({ type, run, capture: capture(options) });
 							return add.call(this, type, run, options);
 						};
 						window.removeEventListener = function (type, run, options) {
-							heard.delete(run);
+							for (const each of heard) if (each.type === type && each.run === run && each.capture === capture(options)) heard.delete(each);
 							return remove.call(this, type, run, options);
 						};
 						try {
 							const opensAgain = async () => {
 								tasks = await show(view, 'Tasks');
 								await leave(view);
-								heard.clear();
 								await clickCellAt(tasks, 2, 1);
+								heard.clear();
 								await key('Enter');
-								return listNow(tasks, 2, 1)?.lists === 1 && heard.size > 0 && app.keymap.scope !== scopeWas;
+								mine = new Set(heard);
+								return listNow(tasks, 2, 1)?.lists === 1 && mine.size > 0 && scopeNow() !== scopeWas;
 							};
-							const left = () => ({ lists: document.querySelectorAll('.selectable-tables-list').length, heard: [...heard.values()].join(), scope: app.keymap.scope === scopeWas });
+							const left = () => ({ lists: document.querySelectorAll('.selectable-tables-list').length, heard: [...mine].filter((each) => heard.has(each)).map((each) => each.type).join(), scope: scopeNow() === scopeWas });
 							// Past the edit guard, as Sync or another pane's edit comes in.
 							const rowAt = () => view.state.doc.line(view.state.doc.lineAt(tasks.from).number + 3).from;
 							gone.opened = [await opensAgain()];

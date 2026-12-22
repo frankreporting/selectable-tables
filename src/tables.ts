@@ -5,14 +5,15 @@ import { selectedRecord } from './editor/selected';
 import { setTableItems, tableMenus } from './editor/freeze-commands';
 import { breakCopy } from './own-table/language';
 import { setDefaultFreeze } from './editor/freeze-mark';
+import { OBSIDIAN_COLORS } from './editor/select-mark';
 import { cellFormatter, stopAnsweringAll } from './own-table/cell-editor';
 import { ownTables } from './own-table';
-import { addAtEnd, addRowFrom, clearCells, gripItems, pasteCells, pasteIntoCell, tableCommands, tableItems } from './own-table/table-commands';
+import { addAtEnd, addRowFrom, clearCells, gripItems, pasteCells, pasteIntoCell, selectCommands, tableCommands, tableItems } from './own-table/table-commands';
 import { tidyCommand } from './own-table/tidy-table';
 import { startDrag } from './own-table/drag';
 import { clickCell, clickSelectsCells, pressCell, selectEvery, setClickSelects } from './own-table/cell-drag';
 import { setTableControls } from './own-table/grips';
-import { formattingOnCells, giveBackAll, HIGHLIGHTS, swatchIcon } from './own-table/formatting';
+import { formattingOnCells, giveBackAll, swatchIcon } from './own-table/formatting';
 import { rangeItems, selectionItems } from './own-table/range-menu';
 import { followLinks } from './own-table/links';
 
@@ -195,16 +196,17 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 	plugin.register(() => setCellEdits(null));
 	// Obsidian's table controls on the plugin's table: its Row, Column and Sort items, before the freeze items in a cell's
 	// right-click menu, and its table commands, which act only on the plugin's table.
-	// A range of cells has its own menu, with Obsidian's highlight colors as swatches, which the plugin adds as icons.
+	// A range of cells has its own menu, with Obsidian's highlight colors as swatches, which the plugin adds as icons, and the
+	// window for a column's select list has all eight of Obsidian's colors.
 	setTableItems((menu, view, place, kind) => {
 		if (kind === 'range') return rangeItems(menu, view);
 		if (kind === 'row' || kind === 'column') return gripItems(menu, view, place, kind);
 		if (kind === 'cell') selectionItems(menu, view);
 		tableItems(menu, view, place);
 	});
-	for (const { color } of HIGHLIGHTS) addIcon(swatchIcon(color), `<circle cx="50" cy="50" r="38" style="fill: var(--color-${color}); stroke: none" />`);
+	for (const color of OBSIDIAN_COLORS) addIcon(swatchIcon(color), `<circle cx="50" cy="50" r="38" style="fill: var(--color-${color}); stroke: none" />`);
 	plugin.register(() => {
-		for (const { color } of HIGHLIGHTS) removeIcon(swatchIcon(color));
+		for (const color of OBSIDIAN_COLORS) removeIcon(swatchIcon(color));
 	});
 	plugin.register(() => setTableItems(null));
 	// The drag handles and the + buttons, and drags across cells, on the plugin's table.
@@ -226,7 +228,7 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 	plugin.register(() => setDefaultFreeze(null));
 	plugin.addSettingTab(new Settings(app, plugin, saved, () => plugin.saveData(saved), () => own.freezeChanged()));
 	plugin.register(() => setTableControls(null));
-	for (const command of tableCommands()) plugin.addCommand(command);
+	for (const command of [...tableCommands(), ...selectCommands()]) plugin.addCommand(command);
 	plugin.addCommand(tidyCommand());
 	// The note's editors answer for an open cell while it's open; their own answers come back as the plugin unloads.
 	plugin.register(stopAnsweringAll);

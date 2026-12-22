@@ -163,11 +163,15 @@ export function linesWrittenByObsidian(lines: string[]): boolean {
  * didn't write, which keeps its own spacing, or a header with another number of cells.
  */
 export function rewrittenWith(doc: Text, table: Span, header: string): string[] | null {
-	if (!writtenByObsidian(doc, table)) return null;
 	const lines = linesOf(doc, table);
+	return linesRewritten(lines, [header, ...lines.slice(1)]);
+}
+
+/** The same, for a table's lines, `next` being those lines with any of its cells' text changed. */
+export function linesRewritten(lines: string[], next: string[]): string[] | null {
+	if (!linesWrittenByObsidian(lines)) return null;
 	const before = shapeOf(lines);
-	lines[0] = header;
-	const after = shapeOf(lines);
+	const after = shapeOf(next);
 	if (!before || !after) return null;
 	const rewritten = written(after);
 	// Obsidian ignores the delimiter's dashes, so it stays as it is until a column's width changes.

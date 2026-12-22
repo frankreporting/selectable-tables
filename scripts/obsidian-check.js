@@ -50,7 +50,9 @@
 	// Obsidian 1.16's Reset column alignment, which the plugin's menus have on every version (BMT-200): where a check
 	// compares with Obsidian's own menu and Obsidian's has no such item, as 1.15's hasn't, the plugin's is the one extra.
 	const RESET = 'Reset column alignment';
-	const resetAside = (on, off) => (off.some((each) => each.includes(RESET)) ? on : on.filter((each) => !each.includes(RESET)));
+	// The Column items of the plugin's own, after Obsidian's: a column's select list (BMT-209).
+	const LIST_ITEMS = /(?:Make a|Edit|Remove) select list/;
+	const resetAside = (on, off) => on.filter((each) => !LIST_ITEMS.test(each) && (off.some((other) => other.includes(RESET)) || !each.includes(RESET)));
 
 	async function open(name) {
 		progress(`opening ${name}`);
@@ -4106,7 +4108,7 @@
 						check('Own 74: a right-click on a cell that isn\'t open shows Cut, Copy, Paste and Format, then Row, Column and the two sorts, as Obsidian\'s own table does, then the freeze items', onMenus.closed.top.join() === [...selectionTop, ...tableTop].join() && offMenus.closed.top.join() === tableTop.slice(0, 4).join(), { on: onMenus.closed.top, off: offMenus.closed.top });
 						check('Own 74: the right-clicked cell is selected as its menu shows', onMenus.selected?.row === 2 && onMenus.selected?.column === 0, onMenus.selected);
 						const columnOn = onMenus.closed.Column ?? [];
-						check('Own 74: its Row and Column submenus hold Obsidian\'s items, worded and ordered as in Obsidian\'s, with Reset column alignment under Align right', JSON.stringify([onMenus.closed.Row, resetAside(columnOn, offMenus.closed.Column ?? [])]) === JSON.stringify([offMenus.closed.Row, offMenus.closed.Column]) && onMenus.closed.Row?.length === 6 && columnOn.length === 9 && columnOn[columnOn.indexOf('Align right') + 1] === RESET, { on: [onMenus.closed.Row, onMenus.closed.Column], off: [offMenus.closed.Row, offMenus.closed.Column] });
+						check('Own 74: its Row and Column submenus hold Obsidian\'s items, worded and ordered as in Obsidian\'s, with Reset column alignment under Align right', JSON.stringify([onMenus.closed.Row, resetAside(columnOn, offMenus.closed.Column ?? [])]) === JSON.stringify([offMenus.closed.Row, offMenus.closed.Column]) && onMenus.closed.Row?.length === 6 && columnOn.length === 10 && columnOn.at(-1) === 'Make a select list…' && columnOn[columnOn.indexOf('Align right') + 1] === RESET, { on: [onMenus.closed.Row, onMenus.closed.Column], off: [offMenus.closed.Row, offMenus.closed.Column] });
 						// Obsidian's open cell puts the freeze items, from editor-menu, before its own table items; the plugin's cell puts
 						// the table items first, then the freeze items, as on a cell that isn't open.
 						const textItems = (titles) => titles.filter((title) => !tableTop.includes(title));
@@ -12134,7 +12136,8 @@
 				// body cells draw their values, split on commas, as colored pills, and a value not on the list as a gray pill. In
 				// Select columns and Select table 2000 by 12: the pills match each cell's text after edits, Undo, a moved column and
 				// a freeze command, rows of pills are as tall as estimated, pinned rows deep in the long table draw them, and typing
-				// over the header cell keeps the mark. And the list of values that opens under a select cell (BMT-208). Alone with window.__checkCellsOnly and __checkSelectsOnly both true.
+				// over the header cell keeps the mark. And the list of values that opens under a select cell (BMT-208), and the
+				// window that makes and edits a column's list (BMT-209). Alone with window.__checkCellsOnly and __checkSelectsOnly both true.
 				if (!window.__checkCellsOnly || window.__checkSelectsOnly) {
 					preview.use(true);
 					await sleep(400);
@@ -12626,9 +12629,171 @@
 						}
 						const nothingLeft = (each) => each?.lists === 0 && each.heard === '' && each.scope;
 						check('Selects 24: the list closes, with its key scope and every listener it added, when a row is put in above its cell, its table is deleted, its cell scrolls out of view, the plugin stops drawing, or another note opens in the tab', gone.opened.length === 5 && gone.opened.every(Boolean) && [gone.row, gone.table, gone.scrolled, gone.off, gone.note].every(nothingLeft) && crashed(view) === 0, gone);
-						preview.setClickSelects(false);
 						await leave(view);
 						await restore(view, textBefore[note]);
+
+						// The window that makes and edits a column's list (BMT-209), from the right-click menu, with real presses and keys.
+						progress('selects: the select list window');
+						const menusShown = () => Array.from(document.querySelectorAll('.menu'));
+						const titlesOf = (menu) => Array.from(menu?.querySelectorAll('.menu-item') ?? [], (el) => el.querySelector('.menu-item-title')?.textContent ?? '');
+						const menuItem = (menu, title) => Array.from(menu?.querySelectorAll('.menu-item') ?? []).find((el) => el.querySelector('.menu-item-title')?.textContent === title) ?? null;
+						const pressOn = async (el, button = 'left') => {
+							const at = middleOf(el);
+							if (!at) return false;
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, clickCount: 1 });
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, clickCount: 1 });
+							await sleep(300);
+							return true;
+						};
+						const closeMenus = async () => {
+							for (let i = 0; i < 4 && menusShown().length; i++) {
+								menusShown().pop().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+								await sleep(150);
+							}
+						};
+						// A cell's Column submenu, the pointer resting on Column, as a hand opens it.
+						const columnMenu = async (model, row, column) => {
+							await pressOn(model.drawnCell({ row, column }), 'right');
+							const item = menuItem(menusShown()[0], 'Column');
+							if (!item) return [];
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...middleOf(item) });
+							for (let i = 0; i < 20 && menusShown().length < 2; i++) await sleep(100);
+							await sleep(150);
+							return menusShown().length > 1 ? titlesOf(menusShown().at(-1)) : [];
+						};
+						const chooseColumn = async (model, row, column, title) => {
+							const titles = await columnMenu(model, row, column);
+							await pressOn(menuItem(menusShown().at(-1), title));
+							await sleep(300);
+							return titles;
+						};
+						const listWindow = () => document.querySelector('.selectable-tables-select-window');
+						const rowsOfWindow = () => Array.from(listWindow()?.querySelectorAll('.selectable-tables-value') ?? []);
+						// Each value in the window, with its color, and what it says is wrong.
+						const windowNow = () =>
+							listWindow() && {
+								title: listWindow().querySelector('.modal-title')?.textContent,
+								kind: listWindow().querySelector('select')?.value,
+								values: rowsOfWindow()
+									.map((row) => `${row.querySelector('input').value}=${row.querySelector('.selectable-tables-swatch').getAttribute('aria-label').replace('Color: ', '')}`)
+									.join('|'),
+								problems: rowsOfWindow().map((row) => row.querySelector('.selectable-tables-value-problem').textContent).filter(Boolean),
+							};
+						const windowButton = (text) => Array.from(listWindow()?.querySelectorAll('button') ?? []).find((el) => el.textContent === text) ?? null;
+						const inRow = (value, selector) => rowsOfWindow().find((row) => row.querySelector('input').value === value)?.querySelector(selector) ?? null;
+						// A value typed over: its field pressed, all of it selected, and the new text typed.
+						const retype = async (value, text) => {
+							const field = inRow(value, 'input');
+							await pressOn(field);
+							field?.select();
+							await realType(text);
+						};
+						const columnCells = (model, column) => Array.from({ length: model.count }, (_, row) => rowOf(model, row + 1)[column]).join('|');
+						const columnPills = (model, column) => Array.from({ length: model.count }, (_, row) => pillText(model.cellElement({ row: row + 1, column }))).join('|');
+						const noteIs = (text) => view.state.doc.toString() === text;
+
+						// Steps 1 and 2: Rooms' plain Room column, made a multi-select list; Escape first, which writes nothing.
+						let rooms = await show(view, 'Rooms');
+						const made = { menu: await chooseColumn(rooms, 2, 0, 'Make a select list…') };
+						made.window = windowNow();
+						await key('Escape');
+						await sleep(200);
+						made.escaped = { window: !!listWindow(), same: noteIs(textBefore[note]), at: where(view), keys: view.hasFocus };
+						await chooseColumn(rooms, 2, 0, 'Make a select list…');
+						const type = listWindow()?.querySelector('select');
+						if (type) {
+							type.value = 'multiselect';
+							type.dispatchEvent(new Event('change', { bubbles: true }));
+						}
+						await pressOn(windowButton('OK'));
+						await sleep(300);
+						rooms = under(view, 'Rooms');
+						made.after = { window: !!listWindow(), header: headerCell(view, rooms, 0), pills: columnPills(rooms, 0), right: pillsWrong(view), at: where(view), keys: view.hasFocus, padded: new Set(view.state.doc.sliceString(rooms.from, rooms.to).split('\n').map((line) => line.length)).size === 1 };
+						await undoes();
+						made.undone = { same: noteIs(textBefore[note]), at: where(view) };
+						const grip = (await show(view, 'Rooms')).drawnCell({ row: 0, column: 0 })?.querySelector('.table-col-drag-handle');
+						await pressOn(grip, 'right');
+						made.grip = titlesOf(menusShown()[0]).at(-1);
+						await closeMenus();
+						await leave(view);
+						check('Selects 26: Make a select list… comes last under Column and in a column\'s grip menu; its window lists Rooms\' four rooms, each with a color; Escape writes nothing; Multi-select and OK write the list after Room, draw pills, keep the cell selected and pad the table again, and one Undo takes it all back', made.menu.at(-1) === 'Make a select list…' && made.menu.at(-2) === 'Delete column' && !made.menu.includes('Edit select list…') && made.window?.title === 'Make a select list' && made.window.kind === 'select' && made.window.values === 'Kitchen=red|Study=orange|Hall=yellow|Attic=green' && !made.escaped.window && made.escaped.same && made.escaped.at === '2,0' && made.escaped.keys && !made.after.window && made.after.header === 'Room <!-- column: multiselect Kitchen, Study, Hall, Attic -->' && made.after.pills === 'Kitchen|Study|Hall|Attic' && made.after.right.count === 0 && made.after.at === '2,0' && made.after.keys && made.after.padded && made.undone.same && made.undone.at === '2,0' && made.grip === 'Make a select list…', made);
+
+						// Step 3: To Do renamed, with Enter for OK, and one Undo.
+						tasks = await show(view, 'Tasks');
+						const renamed = { menu: (await chooseColumn(tasks, 3, 1, 'Edit select list…')).slice(-2) };
+						renamed.window = windowNow();
+						await retype('To Do', 'Not started');
+						await key('Enter');
+						await sleep(300);
+						tasks = under(view, 'Tasks');
+						renamed.after = { window: !!listWindow(), header: headerCell(view, tasks, 1), cells: columnCells(tasks, 1), right: pillsWrong(view), at: where(view) };
+						const renamedText = view.state.doc.toString();
+						await undoes();
+						renamed.undone = noteIs(textBefore[note]);
+						await key('z', { meta: true, shift: true });
+						await sleep(300);
+						renamed.redone = noteIs(renamedText);
+						check('Selects 27: Edit select list… and Remove select list are the select column\'s items; To Do renamed Not started changes the list and both cells that held it, and one Undo takes back both', renamed.menu.join() === 'Edit select list…,Remove select list' && renamed.window?.title === 'Edit select list' && renamed.window.values === 'To Do=red|In Progress=orange|Done=green' && !renamed.after.window && renamed.after.header === 'Status <!-- column: select Not started, In Progress, Done (green) -->' && renamed.after.cells === 'Done|In Progress|Not started|Not started|Done' && renamed.after.right.count === 0 && renamed.after.at === '3,1' && renamed.undone && renamed.redone, renamed);
+
+						// Steps 4 and 5: In Progress removed; then Done purple, and moved to the top.
+						tasks = await show(view, 'Tasks');
+						await chooseColumn(tasks, 3, 1, 'Edit select list…');
+						await pressOn(inRow('In Progress', '[aria-label="Remove"]'));
+						await pressOn(windowButton('OK'));
+						await sleep(300);
+						tasks = under(view, 'Tasks');
+						const shaped = { removed: { header: headerCell(view, tasks, 1), pills: columnPills(tasks, 1), right: pillsWrong(view) } };
+						await chooseColumn(tasks, 3, 1, 'Edit select list…');
+						await pressOn(inRow('Done', '.selectable-tables-swatch'));
+						shaped.colors = titlesOf(menusShown().at(-1)).join();
+						await pressOn(menuItem(menusShown().at(-1), 'Purple'));
+						await pressOn(inRow('Done', '[aria-label="Move up"]'));
+						shaped.focus = document.activeElement?.closest('.selectable-tables-value')?.querySelector('input').value;
+						shaped.window = windowNow();
+						await pressOn(windowButton('OK'));
+						await sleep(300);
+						tasks = under(view, 'Tasks');
+						shaped.moved = { header: headerCell(view, tasks, 1), purple: tasks.cellElement({ row: 1, column: 1 })?.querySelector('.selectable-tables-pill')?.classList.contains('selectable-tables-pill-purple'), right: pillsWrong(view) };
+						check('Selects 28: In Progress removed leaves its cell\'s text, a gray pill; Done given Purple from its color\'s menu and moved up is first on the list with its color, its pill purple and To Do\'s still red', shaped.removed.header === 'Status <!-- column: select Not started, Done (green) -->' && shaped.removed.pills === 'Done|In Progress gray|Not started|Not started|Done' && shaped.removed.right.count === 0 && shaped.colors === 'Red,Orange,Yellow,Green,Cyan,Blue,Purple,Pink,Other color…' && shaped.focus === 'Done' && shaped.window?.values === 'Done=purple|Not started=red' && shaped.moved.header === 'Status <!-- column: select Done (purple), Not started (red) -->' && shaped.moved.purple && shaped.moved.right.count === 0, shaped);
+
+						// Step 6: the list removed; then what the window won't take, a color typed, and the table changed under it.
+						await chooseColumn(tasks, 3, 1, 'Remove select list');
+						tasks = under(view, 'Tasks');
+						const off = { header: headerCell(view, tasks, 1), pills: pillsIn(tasks), text: tasks.cellElement({ row: 1, column: 1 })?.textContent.trim(), window: !!listWindow() };
+						await leave(view);
+						await restore(view, textBefore[note]);
+						tasks = await show(view, 'Tasks');
+						await chooseColumn(tasks, 3, 1, 'Edit select list…');
+						await retype('To Do', 'a, b');
+						await pressOn(windowButton('OK'));
+						off.comma = { window: windowNow(), same: noteIs(textBefore[note]) };
+						await retype('a, b', 'To Do');
+						await pressOn(windowButton('Add value'));
+						await realType('Waiting');
+						await pressOn(inRow('Waiting', '.selectable-tables-swatch'));
+						await pressOn(menuItem(menusShown().at(-1), 'Other color…'));
+						await realType('teal');
+						off.typed = windowNow();
+						const headLine = view.state.doc.lineAt(tasks.from);
+						const nameAt = headLine.from + headLine.text.indexOf('Status') + 'Status'.length;
+						view.dispatch({ changes: { from: nameAt, insert: 'es' }, filter: false });
+						await sleep(300);
+						const changedText = view.state.doc.toString();
+						await pressOn(windowButton('OK'));
+						off.changed = { window: !!listWindow(), same: noteIs(changedText), said: Array.from(document.querySelectorAll('.notice')).some((el) => el.textContent.includes('has changed since this window opened')) };
+						view.dispatch({ changes: { from: nameAt, to: nameAt + 2 }, filter: false });
+						await sleep(300);
+						await pressOn(windowButton('OK'));
+						await sleep(300);
+						off.added = { window: !!listWindow(), header: headerCell(view, under(view, 'Tasks'), 1) };
+						await closeMenus();
+						listWindow()?.closest('.modal-container')?.querySelector('.modal-close-button')?.click();
+						await leave(view);
+						await restore(view, textBefore[note]);
+						check('Selects 29: Remove select list takes the list out and leaves plain text; the window says a value can\'t hold a comma and stays open, writes nothing while the header has changed since it opened, and takes a value added with a typed color, teal', off.header === 'Status' && off.pills === 0 && off.text === 'Done' && !off.window && off.comma.window?.problems.length === 1 && off.comma.same && off.typed?.values === 'To Do=red|In Progress=orange|Done=green|Waiting=teal' && off.typed.problems.length === 0 && off.changed.window && off.changed.same && off.changed.said && !off.added.window && off.added.header === 'Status <!-- column: select To Do, In Progress, Done (green), Waiting (teal) -->' && crashed(view) === 0 && noteIs(textBefore[note]), off);
+
+						preview.setClickSelects(false);
 
 						progress('selects: Select table 2000 by 12');
 						view = await open(bigNote);

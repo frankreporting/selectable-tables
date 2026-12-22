@@ -148,7 +148,7 @@ export function withKeptMarks(old: string, text: string): string {
 }
 
 /** Takes a mark out of a line, with the spaces after it, or else the spaces before it. */
-function withoutOne(text: string, { from, to }: Mark): string {
+export function withoutOne(text: string, { from, to }: Mark): string {
 	let start = from;
 	let end = to;
 	while (end < text.length && space.test(text.charAt(end))) end++;

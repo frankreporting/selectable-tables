@@ -286,6 +286,68 @@
 }
 
 /*
+ * The window that makes and edits a column's select list (BMT-209), an Obsidian window: a row for each value, with its
+ * color, its name and its buttons. A long list scrolls by itself, so the window's buttons stay in view.
+ */
+.selectable-tables-select-window .selectable-tables-values {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-2);
+	max-height: 45vh;
+
+	/* Room for a focused field's outline, which the scrolling box would cut off. */
+	margin-inline: calc(-1 * var(--size-4-1));
+	padding: var(--size-4-1);
+	overflow-y: auto;
+}
+
+.selectable-tables-select-window .selectable-tables-value-line {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-1);
+}
+
+.selectable-tables-select-window .selectable-tables-value-line input {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.selectable-tables-select-window .selectable-tables-value-line input.selectable-tables-value-color {
+	flex: 0 1 8em;
+}
+
+.selectable-tables-select-window .selectable-tables-value-line .clickable-icon {
+	flex: none;
+}
+
+.selectable-tables-select-window .selectable-tables-value-line .clickable-icon.is-disabled {
+	opacity: 0.3;
+}
+
+.selectable-tables-select-window .selectable-tables-swatch::before {
+	content: "";
+	width: var(--icon-size);
+	height: var(--icon-size);
+	border: var(--border-width) solid var(--background-modifier-border-hover);
+	border-radius: 50%;
+	background: var(--selectable-tables-swatch-color);
+}
+
+.selectable-tables-select-window .selectable-tables-value-problem {
+	padding-top: var(--size-2-1);
+	color: var(--text-error);
+	font-size: var(--font-ui-smaller);
+}
+
+.selectable-tables-select-window .selectable-tables-value-problem:empty {
+	display: none;
+}
+
+.selectable-tables-select-window .selectable-tables-values-add {
+	padding-top: var(--size-4-2);
+}
+
+/*
  * Collapsed borders repaint the whole table for every row it adds, and they belong to the table, so they'd stay
  * behind when pinned cells move. So when a theme collapses them, the table's box is marked and its cells draw their
  * own, with Obsidian's variables, to look the same. A theme with separate borders already has its cells draw them,

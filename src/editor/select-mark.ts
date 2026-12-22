@@ -70,14 +70,21 @@ const dashed = (text: string) => text.replace(/\\-/g, '-');
 /** The color a value with none of its own takes, by its place in its list. */
 const placeColor = (index: number) => `var(--color-${OBSIDIAN_COLORS[index % OBSIDIAN_COLORS.length]!})`;
 
+/** A list's value with its color as written after it, in lower case, or null for one that takes its color from its place. */
+export interface WrittenValue extends SelectValue {
+	own: string | null;
+	/** The color's place among Obsidian's eight, for a value with none of its own. */
+	place: number;
+}
+
 /**
  * A list's values, split on commas as Obsidian splits a list property, each trimmed. A color in parentheses at a
  * value's end is its color; parentheses that don't hold one stay part of the value, as in `Done (old)`. Values
  * without a color take Obsidian's colors by their place in the list, so giving one value a color changes no other's.
  * A value written twice counts once.
  */
-function listOf(kind: SelectKind, text: string): SelectList {
-	const values: SelectValue[] = [];
+export function writtenValues(text: string): WrittenValue[] {
+	const values: WrittenValue[] = [];
 	const seen = new Set<string>();
 	splitValues(text).forEach((part, index) => {
 		const colored = /^(.*?)\s*\(([^()]*)\)$/.exec(part);
@@ -85,9 +92,13 @@ function listOf(kind: SelectKind, text: string): SelectList {
 		const value = dashed(color ? colored![1]! : part);
 		if (seen.has(value)) return;
 		seen.add(value);
-		values.push({ value, color: color ?? placeColor(index) });
+		values.push({ value, color: color ?? placeColor(index), own: color ? colored![2]!.trim().toLowerCase() : null, place: index % OBSIDIAN_COLORS.length });
 	});
-	return { kind, values };
+	return values;
+}
+
+function listOf(kind: SelectKind, text: string): SelectList {
+	return { kind, values: writtenValues(text).map(({ value, color }) => ({ value, color })) };
 }
 
 /**
@@ -95,15 +106,21 @@ function listOf(kind: SelectKind, text: string): SelectList {
  * values, or null for an ordinary column.
  */
 export function readSelect(cell: string): SelectList | null {
+	const found = selectSetting(cell);
+	return found && listOf(found.kind, found.text);
+}
+
+/** The setting `readSelect` reads: its kind, and its values as written. */
+export function selectSetting(cell: string): { kind: SelectKind; text: string } | null {
 	for (const setting of scopedMarks(cell, 'column')[0]?.settings ?? []) {
 		const kind = kindOf(setting);
-		if (kind) return listOf(kind, setting.slice(kind.length));
+		if (kind) return { kind, text: setting.slice(kind.length) };
 	}
 	return null;
 }
 
 /** Which kind of list a setting makes, or null for another setting. */
-function kindOf(setting: string): SelectKind | null {
+export function kindOf(setting: string): SelectKind | null {
 	const name = nameOf(setting);
 	return name === 'select' || name === 'multiselect' ? name : null;
 }

@@ -4,6 +4,8 @@ paths:
   - "src/editor/header-marks.ts"
   - "src/own-table/pills.ts"
   - "src/own-table/value-list.ts"
+  - "src/own-table/select-edit.ts"
+  - "src/own-table/select-window.ts"
   - "src/own-table/estimate.ts"
   - "src/own-table/metrics.ts"
 ---
@@ -44,6 +46,17 @@ On a body cell of a select column, everything that opens an ordinary cell opens 
 - **It closes** with Escape, a pick in a single-select column, a press elsewhere, the keyboard going elsewhere, another cell selected, the column's list taken away, a row put in above the cell (`line`, mapped through the changes, no longer the cell's line), the cell scrolled out of view, the plugin no longer drawing the table, and the note's editor ending (`valueLists`). `close` takes off every listener and the key scope, and gives the note the keyboard back if the list had it.
 - **Formatting commands skip a select cell** (`formattable` in `formatting.ts`), so bold can't stop a value matching its list.
 
+## The window that edits the list (BMT-209)
+
+In the right-click menu, Column ends with *Make a select list…* on an ordinary column, and *Edit select list…* and *Remove select list* on a select column; a column's drag handle's menu ends with them too, a range's has none, and each is a command (`selectCommands`). `runSelect` in `table-commands.ts` runs them on the selected cell's column, an open cell closing first.
+
+- **The window** (`SelectWindow` in `select-window.ts`) is an Obsidian `Modal`: single or multi-select, and a row for each value with its color, its name, and buttons to move and remove it. A color is one of Obsidian's eight, from a menu under its swatch, or typed. Enter in a field is OK. Nothing is written until OK, and what a value can't hold (`problemWith`: a comma, a semicolon, a name twice, `%%`) is said under its row, and OK waits.
+- **What it starts with** (`startEdit` in `select-edit.ts`): the column's list, or the different values its cells hold in the order they come, at most 100 (`MOST_VALUES`), as multi-select when a cell holds several.
+- **What it writes** (`withEdit`): the header cell's list, the comment's other settings kept, and each renamed value in the cells that hold it, all names at once, so two can swap; a cell's comments stay, and it holds a value once. A table Obsidian wrote is padded again (`linesRewritten`), as the freeze commands do; any other keeps its spacing. A value's color is written when it's its own, or isn't the one its place gives it, so moving or removing a value changes no other's color. Null when the header can't take the list or it wouldn't read back, which gets a notice.
+- **One step of Undo,** through `writeLines`, after the window has closed, since closing gives the note its selection back. The table is read again at OK: a changed header cell or a table that's gone gets a notice, and nothing is written; a cell changed meanwhile is kept.
+
 ## How the check script notices
+
+*Selects 26* to *29* are the window's (BMT-209): from the menu, a list made, edited, its value renamed, removed, colored and moved, and the list removed, with Undo; what the window refuses; and a header changed while it's open.
 
 *Selects 1* to *Selects 25*, in the `selects` section (`--only selects`), on *Select columns* and *Select table 2000 by 12*: pills against the text after edits, Undo, a moved column, a freeze command and the mark taken out and put back; each select cell as many lines as estimated; pinned rows and the frozen columns' copy deep in the long table, which freezes its first three columns (a copy is drawn only while a table slides, and the sample tables don't); typing over the header cell. *Selects 12* to *16* (BMT-215) scroll the long table with real input (`Input.synthesizeScrollGesture`): plain words mid-scroll at 8,000 px/s and pills within 0.2 s of the stop, each row as tall as with plain words; none at 1,000 px/s, with ↓ held, after Cmd+↓ or after a jump by CodeMirror's scroll into view; the frozen columns' copy and the pinned rows slid sideways; Find's current match, the only one Obsidian marks, brought in as plain words and marked on its pill once they arrive; a double-click just after a scroll stops, which opens the cell's list where it is; a fast drag of the scrollbar, and nothing left listening once it's let go (*Selects 17*). *Selects 10* reads the rows the moment the long note opens at its table, so it fails if a jump draws plain words. *Selects 18* to *25* are the list's (BMT-208), with real keys and presses and a click selecting a cell: Enter, ↓ and a pick; typing; a multi-select cell's picks, a checked value picked again, and Backspace in its empty filter; a value added, and one holding `--`; Backspace, Paste and Cmd+B on a select cell, and the cells that still open for editing; every click, and Tab in and out; the list, its listeners and its key scope gone with its row, its table, its cell's place on screen, the plugin's drawing and its note; and around row 1,000 of the long table, where it has to show within 100 ms, and by a pinned row.

@@ -1,7 +1,7 @@
 import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, EditorSelection } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { type Command, editorInfoField, htmlToMarkdown, type IconName, Menu, type MenuItem, Platform } from 'obsidian';
+import { type Command, editorInfoField, htmlToMarkdown, type IconName, Menu, type MenuItem, Notice, Platform } from 'obsidian';
 import { cellSelection } from '../editor/cells';
 import { selectedTable } from '../editor/decide';
 import { type Bounds, boundsOf, type Grid, sameCell, wholeEnd, writesTable } from '../editor/decide';
@@ -9,9 +9,12 @@ import { escapeCell, noteView } from '../editor/extension';
 import { type Place, selectAt, targetIn } from '../editor/freeze-commands';
 import { withKeptMarks, withoutMark } from '../editor/freeze-mark';
 import { type DrawnTable, openCells, type OwnCell, ownTables, viewLayout } from '../editor/layout';
+import { startEdit, withEdit } from './select-edit';
+import { readSelect } from '../editor/select-mark';
 import { byCell, cellsBack, type Picked, selectedRecord, sideOf, wholeTable } from '../editor/selected';
 import { alignmentOf, type Cell, caretAt, rowCells, type Span, toCellSource } from '../editor/table-text';
 import { cellPlace, difference, paddingFor, writeCell } from './cell-write';
+import { SelectWindow } from './select-window';
 import { ADDS, editCells, type Edited, editTable, type LineChange, lineChanges, readTableData, shownText, type TableEdit } from './table-edits';
 
 /**
@@ -457,6 +460,80 @@ export function selectWhole(view: EditorView, table: Span & { readonly grid: Gri
 	view.plugin(cellSelection)?.selectRange(wholeEnd(table.grid, first, what), first, undefined, false);
 }
 
+// A column's select list: made, edited and removed (BMT-209) -------------------------------------------------------------
+
+type SelectAction = 'make' | 'edit' | 'remove';
+
+/** The Column items after Obsidian's own: the first for an ordinary column, the others for a select column. */
+const SELECT_ITEMS: { action: SelectAction; name: string; icon: IconName }[] = [
+	{ action: 'make', name: 'Make a select list…', icon: 'lucide-list-plus' },
+	{ action: 'edit', name: 'Edit select list…', icon: 'lucide-list' },
+	{ action: 'remove', name: 'Remove select list', icon: 'lucide-list-x' },
+];
+
+const SELECT_SECTION = 'table-select';
+
+const headerCell = (lines: readonly string[], column: number) => rowCells(lines[0] ?? '')[column];
+
+/** The items a column offers, by whether its header cell holds a list. */
+function selectItemsAt(view: EditorView, table: Span, column: number): typeof SELECT_ITEMS {
+	const listed = readSelect(headerCell([view.state.doc.lineAt(table.from).text], column) ?? '') !== null;
+	return SELECT_ITEMS.filter(({ action }) => (action === 'make') !== listed);
+}
+
+/**
+ * Makes, edits or removes the select list of the selected or open cell's column, an open cell closing first, as Escape
+ * closes it. The list, and the cells a new name changes, are written in one step that Undo takes back alone, and the cell
+ * stays selected. The window reads the table as it opens; if the column's header cell or its table has changed by OK, from
+ * another pane or Sync, it says so and writes nothing. A cell changed meanwhile is read again, so it's kept.
+ */
+function runSelect(view: EditorView, action: SelectAction): void {
+	const found = targetIn(view);
+	if (!found || (found.open && !escapeCell(found.open))) return;
+	const app = view.state.field(editorInfoField, false)?.app;
+	const target = targetIn(view);
+	if (!target || !app) return;
+	const { column } = target.cell;
+	const lines = linesOf(view, target.table);
+	const header = headerCell(lines, column);
+	/** The write, from the table as it is now, or null, saying why. */
+	const writes = (edit: Parameters<typeof withEdit>[2]): (() => void) | null => {
+		const now = targetIn(view);
+		const own = now && ownTable(view, now.table);
+		if (!now || now.open || !own || now.cell.column !== column || headerCell(linesOf(view, now.table), column) !== header) {
+			new Notice('The table has changed since this window opened. Close it and open it again.');
+			return null;
+		}
+		const next = withEdit(linesOf(view, now.table), column, edit);
+		if (!next) {
+			new Notice("This table's header row can't take the list where it is. Edit the column's settings by hand.");
+			return null;
+		}
+		return () => writeLines(view, now.table, own, next, now.cell, null);
+	};
+	if (action === 'remove') {
+		writes(null)?.();
+		return;
+	}
+	new SelectWindow(app, { title: action === 'make' ? 'Make a select list' : 'Edit select list', ...startEdit(lines, column), save: writes }).open();
+}
+
+/** The same three as commands, offered as the menu offers them, with a cell of the plugin's table selected or open. */
+export function selectCommands(): Command[] {
+	return SELECT_ITEMS.map((each) => ({
+		id: `${each.action}-select-list`,
+		name: each.name.replace('…', ''),
+		icon: each.icon,
+		editorCheckCallback(checking, editor) {
+			const view = noteView(editor);
+			const target = view && targetIn(view);
+			if (!view || !target || !ownTable(view, target.table) || !selectItemsAt(view, target.table, target.cell.column).includes(each)) return false;
+			if (!checking) runSelect(view, each.action);
+			return true;
+		},
+	}));
+}
+
 /** Whether a cell is the note's open cell. */
 function isOpen(view: EditorView, { row, column }: Cell): boolean {
 	const open = openCells.get(view);
@@ -473,7 +550,7 @@ export function submenuOf(item: MenuItem): Menu | null {
  * A group of items under a title, as Obsidian's table menu has *Row* and *Column*: a submenu, which only Obsidian's
  * private `setSubmenu` makes. Without it, the items follow a heading in the menu itself.
  */
-function group(menu: Menu, title: string, key: string): (item: Item, add: (item: MenuItem) => void) => void {
+function group(menu: Menu, title: string, key: string): (item: Pick<Item, 'section'>, add: (item: MenuItem) => void) => void {
 	const sub: { menu: Menu | null } = { menu: null };
 	menu.addItem((item) => {
 		sub.menu = submenuOf(item);
@@ -486,7 +563,8 @@ function group(menu: Menu, title: string, key: string): (item: Item, add: (item:
 /**
  * The Row and Column submenus and Sort, for a right-clicked cell of the plugin's table, before the freeze items. A drag
  * handle's menu is its row's items, or Sort and its column's items, in the menu itself, as Obsidian's handles have them
- * (`makeRowMenu`, then `makeSortMenu` and `makeColMenu`), with no freeze items.
+ * (`makeRowMenu`, then `makeSortMenu` and `makeColMenu`), with no freeze items. A column's items end with those for its
+ * select list (BMT-209).
  */
 export function tableItems(menu: Menu, view: EditorView, place: Place, grip?: 'row' | 'column'): void {
 	const table = place.table();
@@ -506,12 +584,26 @@ export function tableItems(menu: Menu, view: EditorView, place: Place, grip?: 'r
 	const flat = (items: Item[]) => {
 		for (const each of items) if (offered(each)) menu.addItem((entry) => item(each)(entry.setSection(each.section)));
 	};
+	// Obsidian's items first, then the column's select list, in a section of its own.
+	const selects = selectItemsAt(view, table, cell.column).map((each) => (entry: MenuItem) =>
+		entry
+			.setTitle(each.name)
+			.setIcon(each.icon)
+			.onClick(() => {
+				if (selectAt(view, place)) runSelect(view, each.action);
+			}),
+	);
 	if (grip === 'row') return flat(ROW_ITEMS);
-	if (grip === 'column') return flat([...SORT_ITEMS, ...COLUMN_ITEMS]);
+	if (grip === 'column') {
+		flat([...SORT_ITEMS, ...COLUMN_ITEMS]);
+		for (const add of selects) menu.addItem((entry) => add(entry.setSection(SELECT_SECTION)));
+		return;
+	}
 	const rows = group(menu, 'Row', 'row');
 	for (const each of ROW_ITEMS) if (offered(each)) rows(each, item(each));
 	const columns = group(menu, 'Column', 'column');
 	for (const each of COLUMN_ITEMS) if (offered(each)) columns(each, item(each));
+	for (const add of selects) columns({ section: SELECT_SECTION }, add);
 	flat(SORT_ITEMS);
 }
 

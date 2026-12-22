@@ -248,6 +248,7 @@ export class OpenCell implements OwnCell {
 			return open;
 		}
 		open?.close();
+		model.fillNow();
 		const element = model.cellElement(cell);
 		if (!element?.isConnected) {
 			model.whenDrawn(cell, () => OpenCell.open(setup, model, cell, at, focus));

@@ -89,8 +89,8 @@
  * one. Text stays the theme's normal color, which reads on the tint in light and dark, and keeps the pills apart from
  * tags, which take the accent color.
  *
- * The select cell's line is kept as a length on the cell, so pills, and plain words, in their smaller font still take
- * the cell's line.
+ * The select cell's line is kept as a length on the cell, so pills in their smaller font still take the cell's
+ * line.
  */
 @property --selectable-tables-pill-line {
 	syntax: "<length>";
@@ -102,8 +102,7 @@
 	--selectable-tables-pill-line: 1lh;
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .table-cell-wrapper.selectable-tables-pills,
-.markdown-source-view.mod-cm6 .cm-table-widget .table-cell-wrapper.selectable-tables-plain-pills {
+.markdown-source-view.mod-cm6 .cm-table-widget .table-cell-wrapper.selectable-tables-pills {
 	/* How far a pill reaches above and below its line, as a tag does. Lines of pills get the room between them (estimate.ts). */
 	--selectable-tables-pill-reach: var(--size-2-1);
 	--selectable-tables-pill-row-gap: calc(2 * var(--selectable-tables-pill-reach) + var(--size-2-2));
@@ -126,18 +125,142 @@
 }
 
 /*
- * While a long table scrolls fast, rows that come in show a select cell's values as plain words (BMT-215), in the
- * pills' font, on the cell's line, as tall as its pills will be: they never take more lines than the pills, and a cell
- * whose pills take more lines is held to their height, so nothing moves when the pills arrive. Its padding goes
- * outside that height, as the pills' box has it around them.
+ * While a long table scrolls fast, rows that come in show gray bars in place of their contents (BMT-217): one for each
+ * line of a cell's text, about as long as it, on the line, painted as the cell's background, so a cell holds nothing.
+ * The first picture is the last line's bar, and the second the lines' above it. The classes give the lengths, in
+ * eighths of the cell's room, and the number of lines (bars.ts). The bars are a faint tint of the text's color.
+ * What the strip's copies are painted with goes under the bars (below), so the lists run on for it.
  */
-.markdown-source-view.mod-cm6 .cm-table-widget .table-cell-wrapper.selectable-tables-plain-pills {
-	box-sizing: content-box;
-	height: auto;
-	min-height: calc(var(--selectable-tables-pill-lines, 1) * var(--selectable-tables-pill-line) + (var(--selectable-tables-pill-lines, 1) - 1) * var(--selectable-tables-pill-row-gap));
-	font-size: var(--tag-size);
-	font-weight: var(--pill-weight);
-	line-height: var(--selectable-tables-pill-line);
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars {
+	--selectable-tables-bars-lines: 1;
+	--selectable-tables-bars-last-part: 8;
+	--selectable-tables-bars-wide-part: 8;
+	--selectable-tables-bars-start: var(--selectable-tables-bars-left);
+	--selectable-tables-bars-end: var(--selectable-tables-bars-right);
+	--selectable-tables-bars-room: (100% - var(--selectable-tables-bars-start) - var(--selectable-tables-bars-end));
+	--selectable-tables-bars-pitch: 1lh;
+	--selectable-tables-bars-above: ((var(--selectable-tables-bars-lines) - 1) * var(--selectable-tables-bars-pitch));
+	--selectable-tables-bars-place: var(--selectable-tables-bars-start);
+	--selectable-tables-bars-color: color-mix(in srgb, var(--text-normal) 11%, transparent);
+	--selectable-tables-bars-line: transparent 0 0.27lh, var(--selectable-tables-bars-color) 0.27lh 0.77lh, transparent 0.77lh;
+	--selectable-tables-bars-images: linear-gradient(var(--selectable-tables-bars-line)), repeating-linear-gradient(var(--selectable-tables-bars-line) calc(var(--selectable-tables-bars-pitch)));
+
+	background-image: var(--selectable-tables-bars-images);
+	background-origin: padding-box;
+	background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, repeat, repeat, repeat, repeat, repeat;
+	background-position:
+		calc(var(--selectable-tables-bars-place)) calc(var(--selectable-tables-bars-top) + var(--selectable-tables-bars-above)),
+		calc(var(--selectable-tables-bars-place)) var(--selectable-tables-bars-top),
+		0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0;
+	background-size:
+		calc(var(--selectable-tables-bars-last-part) / 8 * var(--selectable-tables-bars-room)) 1lh,
+		calc(var(--selectable-tables-bars-wide-part) / 8 * var(--selectable-tables-bars-room)) calc(var(--selectable-tables-bars-above)),
+		auto, auto, auto, auto, auto, auto, auto, auto;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars:first-child {
+	--selectable-tables-bars-start: var(--selectable-tables-bars-first);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars:last-child {
+	--selectable-tables-bars-end: var(--selectable-tables-bars-last);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-center {
+	--selectable-tables-bars-place: 50% + (var(--selectable-tables-bars-start) - var(--selectable-tables-bars-end)) / 2;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-right {
+	--selectable-tables-bars-place: 100% - var(--selectable-tables-bars-end);
+}
+
+/* Lines of pills have room between them. */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-pills {
+	--selectable-tables-bars-pitch: (1lh + 2 * var(--size-2-1) + var(--size-2-2));
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-last-1 {
+	--selectable-tables-bars-last-part: 1;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-last-2 {
+	--selectable-tables-bars-last-part: 2;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-last-3 {
+	--selectable-tables-bars-last-part: 3;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-last-4 {
+	--selectable-tables-bars-last-part: 4;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-last-5 {
+	--selectable-tables-bars-last-part: 5;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-last-6 {
+	--selectable-tables-bars-last-part: 6;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-last-7 {
+	--selectable-tables-bars-last-part: 7;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-wide-1 {
+	--selectable-tables-bars-wide-part: 1;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-wide-2 {
+	--selectable-tables-bars-wide-part: 2;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-wide-3 {
+	--selectable-tables-bars-wide-part: 3;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-wide-4 {
+	--selectable-tables-bars-wide-part: 4;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-wide-5 {
+	--selectable-tables-bars-wide-part: 5;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-wide-6 {
+	--selectable-tables-bars-wide-part: 6;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-wide-7 {
+	--selectable-tables-bars-wide-part: 7;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-lines-2 {
+	--selectable-tables-bars-lines: 2;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-lines-3 {
+	--selectable-tables-bars-lines: 3;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-lines-4 {
+	--selectable-tables-bars-lines: 4;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-lines-5 {
+	--selectable-tables-bars-lines: 5;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-lines-6 {
+	--selectable-tables-bars-lines: 6;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-lines-7 {
+	--selectable-tables-bars-lines: 7;
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own td.selectable-tables-bars.selectable-tables-bars-lines-8 {
+	--selectable-tables-bars-lines: 8;
 }
 
 .markdown-source-view.mod-cm6 .cm-table-widget .multi-select-pill.selectable-tables-pill,
@@ -784,6 +907,18 @@ body {
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-pins :is(tr.selectable-tables-pinned-row, thead.selectable-tables-pinned-row > tr, tr.selectable-tables-carried) > :is(th, td):nth-child(even),
 .markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-pins tr.selectable-tables-lifted-row > .selectable-tables-lifted:nth-child(even) {
 	background-image: var(--selectable-tables-even-cell, none);
+}
+
+/*
+ * The strip's copies of rows showing bars (BMT-217) draw them over what the cell is painted with, which covers the cell:
+ * its pictures follow the bars', at their own size.
+ */
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins :is(.selectable-tables-strip, .selectable-tables-copy) tr:not(.selectable-tables-spacer) > td.selectable-tables-bars {
+	background-image: var(--selectable-tables-bars-images), var(--selectable-tables-odd-cell, none);
+}
+
+.markdown-source-view.mod-cm6 .cm-table-widget.selectable-tables-own.selectable-tables-pins :is(.selectable-tables-strip, .selectable-tables-copy) tr:not(.selectable-tables-spacer) > td.selectable-tables-bars:nth-child(even) {
+	background-image: var(--selectable-tables-bars-images), var(--selectable-tables-even-cell, none);
 }
 
 /*

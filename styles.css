@@ -239,11 +239,15 @@
 	border-bottom: var(--border-width) solid var(--background-modifier-border);
 }
 
-/* Room at its sides keeps the caret off the box's edge, which cut it to a sliver (Brian, 12/22). */
+/*
+ * The caret is as tall as the font allows only with room around it: with none at its start it was cut to a sliver, and
+ * in a box just the text's height it came out no taller than a capital (Brian, 12/22). So the box is the text's height
+ * plus 2 px on every side.
+ */
 .suggestion-container.selectable-tables-list input.selectable-tables-list-filter {
 	width: 100%;
 	height: auto;
-	padding: 0 var(--size-2-1);
+	padding: var(--size-2-1);
 	border: none;
 	background: transparent;
 	box-shadow: none;

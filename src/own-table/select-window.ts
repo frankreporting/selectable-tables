@@ -85,7 +85,7 @@ export class SelectWindow extends Modal {
 		new Setting(contentEl)
 			.setName('Values')
 			.setDesc(
-				`Renaming a value also changes its cells. Removing one leaves it in them, in gray.${left ? ` This column holds ${left} more ${left === 1 ? 'value' : 'values'} than fit here, also shown in gray.` : ''}`,
+				`Renaming a value also changes the cells that hold it. Removing one leaves it there, in gray.${left ? ` This column holds ${left} more ${left === 1 ? 'value' : 'values'} than fit here, also shown in gray.` : ''}`,
 			);
 		this.listEl = contentEl.createDiv({ cls: 'selectable-tables-values' });
 		this.add = new ButtonComponent(contentEl.createDiv({ cls: 'selectable-tables-values-add' })).setButtonText('Add value').onClick(() => {

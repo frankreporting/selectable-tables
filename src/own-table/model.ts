@@ -2632,8 +2632,9 @@ export class Model implements Span, DrawnTable, DragTable {
 	}
 
 	/**
-	 * Whether rows drawn now show bars (BMT-217): while a table of more than `WHOLE` rows scrolls fast (`Speed`). A draw something else asks for keeps the pace as it is, so a fast scroll stays
-	 * fast until a slower draw, or until it stops for `SETTLE`, when its rows get their contents.
+	 * Whether rows drawn now show bars (BMT-217): while a table of more than `WHOLE` rows scrolls fast (`Speed`). A draw
+	 * something else asks for keeps the pace as it is, so a fast scroll stays fast until a slower draw, or until it stops
+	 * for `SETTLE`, when its rows get their contents.
 	 */
 	private pace(top: number): boolean {
 		const scrolled = this.byScroll;

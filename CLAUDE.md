@@ -28,6 +28,7 @@ How the plugin works, and what it relies on in Obsidian, is in `.claude/rules/`,
 - `own-table-cell-editing.md`: editing a cell, clearing, cutting and pasting cells, formatting.
 - `own-table-frozen.md`: its frozen rows and columns, the cells of a frozen table, the freeze mark and its space, and a theme's colors.
 - `own-table-edits.md`: editing rows and columns, drag handles and + buttons, dragging across cells, a range's menu.
+- `own-table-bars.md`: the gray bars a long table shows while it scrolls fast.
 - `own-table-selects.md`: select columns: the mark in a header cell, and their cells drawn as pills.
 
 ## Before every push

@@ -1,6 +1,7 @@
 import { type EditorState, Facet } from '@codemirror/state';
-import { BlockInfo, BlockType, EditorView } from '@codemirror/view';
+import { BlockInfo, BlockType, EditorView, type ViewUpdate } from '@codemirror/view';
 import type { Grid } from './decide';
+import type { SelectList } from './select-mark';
 import type { Cell, Span } from './table-text';
 
 /** What the decisions need to know about how the note is drawn. */
@@ -37,12 +38,15 @@ export interface DrawnTable {
 	 * a link command reads the cell's links from, and puts its menu under.
 	 */
 	drawnCell(cell: Cell): HTMLElement | null;
-	/** Opens a cell for editing, with the caret at the end of its text. */
+	/** The list of values a body cell of a select column takes one from (BMT-208), or null for a cell that opens for editing. */
+	listAt(cell: Cell): SelectList | null;
+	/** Opens a cell for editing, with the caret at the end of its text, or a select cell's list of values under it. */
 	openCell(cell: Cell): void;
 	/**
 	 * Opens a cell emptied for typing over, a header cell keeping its settings, with the caret at the end: typing on the
 	 * selected cell. Its editor takes the keyboard unless `focus` is false. Says whether it opened now, inside the key's
-	 * event; a cell whose row isn't in the page opens once it's drawn.
+	 * event; a cell whose row isn't in the page opens once it's drawn. A select cell keeps its text: its list opens, and
+	 * what's typed goes in the list's filter.
 	 */
 	typeOver(cell: Cell, focus?: boolean): boolean;
 	/** Runs `run` once a cell's row is drawn again, after an edit that changed the table's rows, without scrolling first. */
@@ -75,6 +79,24 @@ export interface OwnCell {
 
 /** The open cell of each note's editor, and of each cell's editor. */
 export const openCells = new WeakMap<EditorView, OwnCell>();
+
+/** The list of values open under a select cell of the plugin's own table (BMT-208, src/own-table/value-list.ts). */
+export interface OpenList {
+	/** Whether the list's filter has the keyboard, and gives it the keyboard. */
+	readonly hasFocus: boolean;
+	focus(): void;
+	/** Puts text in the filter, as typing it there does. */
+	type(text: string): void;
+	/** The note's selected cell changed, or was drawn again: the list closes unless it's still its cell. */
+	check(): void;
+	/** The note's editor updated. */
+	updated(update: ViewUpdate): void;
+	/** Closes the list, giving the note the keyboard with `back`, if the list had it. */
+	close(back?: boolean): void;
+}
+
+/** The list open under a cell of each note's editor, one at most. */
+export const openLists = new WeakMap<EditorView, OpenList>();
 
 /** The plugin's own tables, in an editor that draws them: the plugin's renderer gives these (src/own-table). */
 export interface OwnTables {

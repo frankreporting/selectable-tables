@@ -1,7 +1,7 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView, PluginValue, ViewPlugin, ViewUpdate } from '@codemirror/view';
 import { Cells, Grid, noCells, sameCell, selectedTable, wholeEnd } from './decide';
-import { type DrawnTable, ownTables, viewLayout } from './layout';
+import { type DrawnTable, openLists, ownTables, viewLayout } from './layout';
 import { byCell, cellCaret, type CellsBack, cellsBack, type Picked, type Selecting, selectedRecord, sideOf, wholeTable } from './selected';
 import { type Cell, caretAt, cellAt, type Span } from './table-text';
 
@@ -94,6 +94,7 @@ class CellSelection implements PluginValue, Cells {
 		this.side = null;
 		this.waiting = null;
 		statesWithCell.add(view.state);
+		openLists.get(view)?.check();
 		const own = this.ownTable();
 		if (!own || !this.draw(own)) return;
 		this.follow();
@@ -116,6 +117,7 @@ class CellSelection implements PluginValue, Cells {
 		this.side = null;
 		this.waiting = null;
 		statesWithCell.add(view.state);
+		openLists.get(view)?.check();
 		if (!this.draw(own)) return;
 		this.follow();
 		if (show) own.showCell(cell, toward);
@@ -290,6 +292,7 @@ class CellSelection implements PluginValue, Cells {
 	};
 
 	private deselect() {
+		openLists.get(this.view)?.check();
 		this.selected = null;
 		this.anchor = null;
 		statesWithCell.delete(this.view.state);

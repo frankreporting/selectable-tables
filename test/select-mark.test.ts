@@ -4,8 +4,8 @@ import { Text } from '@codemirror/state';
 import { boundsOf } from '../src/editor/decide';
 import { keptMarks, markedCells, readFreeze, withFreeze, withKeptMarks, withoutMark } from '../src/editor/freeze-mark';
 import { freezeChanges } from '../src/editor/freeze-write';
-import { columnMarkText, hasColumnMark } from '../src/editor/header-marks';
-import { colorOf, pillsOf, readSelect, selectsOf, splitValues } from '../src/editor/select-mark';
+import { columnMarkText, hasColumnMark, HIDDEN } from '../src/editor/header-marks';
+import { afterPick, choicesOf, colorOf, pillsOf, readSelect, selectsOf, splitValues, typedValue, withValue, withValues } from '../src/editor/select-mark';
 import { linesAt, measurePills, type Metrics, rowHeight, type Words } from '../src/own-table/estimate';
 import { markdownOf } from '../src/own-table/shape';
 import { editCells } from '../src/own-table/table-edits';
@@ -228,4 +228,96 @@ test('a row holding lines of pills is as tall as the lines with the room between
 test('the renderer gets a select column\'s body cells empty, and its header as it is', () => {
 	const markdown = markdownOf('| Task | Status <!-- column: select A --> |', ['| Pot | A |'], 2, [null, null], [false, true]);
 	assert.equal(markdown, '| Task | Status <!-- column: select A --> |\n| - | - |\n| Pot |  |');
+});
+
+// Picking a value (BMT-208) ----------------------------------------------------------------------------------------------
+
+test('in a list, an escaped dash is a dash, and in a cell it stays as written', () => {
+	assert.deepEqual(readSelect('<!-- column: select A\\-\\-B, C (green) -->')?.values, [
+		{ value: 'A--B', color: red },
+		{ value: 'C', color: green },
+	]);
+	assert.deepEqual(splitValues('A\\-B'), ['A\\-B']);
+});
+
+test('typed text becomes a value: trimmed, commas and semicolons as spaces, pipes and double dashes escaped', () => {
+	assert.deepEqual(typedValue('  Picnic '), { value: 'Picnic', written: 'Picnic' });
+	assert.deepEqual(typedValue('On hold; later, maybe'), { value: 'On hold later maybe', written: 'On hold later maybe' });
+	assert.deepEqual(typedValue('To-do'), { value: 'To-do', written: 'To-do' });
+	assert.deepEqual(typedValue('A--B-C'), { value: 'A--B-C', written: 'A\\-\\-B\\-C' });
+	assert.deepEqual(typedValue('A|B'), { value: 'A|B', written: 'A\\|B' });
+	assert.deepEqual(typedValue('Later (green)'), { value: 'Later', written: 'Later (green)' });
+	assert.deepEqual(typedValue('Done (old)'), { value: 'Done (old)', written: 'Done (old)' });
+	for (const text of ['', '  ', ',', ';;', '%%draft%%', '<!-- x -->']) assert.equal(typedValue(text), null, text);
+});
+
+test('a value is added at the end of its column\'s list, and everything else in the comment stays', () => {
+	const add = (cell: string, text: string) => withValue(cell, typedValue(text)!);
+	assert.equal(add('Status <!-- column: select To Do, Done (green) -->', 'Later'), 'Status <!-- column: select To Do, Done (green), Later -->');
+	assert.equal(add('Tags <!-- column: multiselect Meal; width 100 -->', 'Picnic'), 'Tags <!-- column: multiselect Meal, Picnic; width 100 -->');
+	assert.equal(add('<!-- table: freeze 1 row --> Tags <!-- column: width 100; select A --> x', 'B'), '<!-- table: freeze 1 row --> Tags <!-- column: width 100; select A, B --> x');
+	assert.equal(add('Status <!-- column: select -->', 'Later'), 'Status <!-- column: select Later -->');
+	assert.equal(add('Status <!--column:SELECT A, -->', 'B'), 'Status <!-- column: SELECT A, B -->');
+	assert.equal(add('Status <!-- column: select A -->', 'Later (green)'), 'Status <!-- column: select A, Later (green) -->');
+	assert.equal(add('Status <!-- column: width 100 -->', 'Later'), null);
+	assert.equal(add('Status', 'Later'), null);
+});
+
+test('a value holding two dashes keeps the list\'s comment hidden, and reads back as typed', () => {
+	for (const text of ['A--B', '---', '--', 'x -->', '<!-- x', 'a - b -- c']) {
+		const cell = withValue('Status <!-- column: select To Do -->', typedValue(text)!)!;
+		assert.ok(hasColumnMark(cell), cell);
+		assert.equal(cell.replace(HIDDEN, ''), 'Status ', cell);
+		assert.deepEqual(readSelect(cell)?.values.map((each) => each.value), ['To Do', text], cell);
+	}
+});
+
+test('a value that wouldn\'t read back from the header cell isn\'t added', () => {
+	// The backtick in the name would pair with the value's and make the comment's start code.
+	assert.equal(withValue('Sta`tus <!-- column: select A -->', typedValue('b`')!), null);
+});
+
+test('a cell\'s new values are written with commas, and a comment in it stays', () => {
+	assert.equal(withValues('Meal', ['Meal', 'Spicy']), 'Meal, Spicy');
+	assert.equal(withValues('Meal, <!-- ask, Ana --> Vegan', ['Meal']), 'Meal <!-- ask, Ana -->');
+	assert.equal(withValues('Meal', []), '');
+	assert.equal(withValues('', ['Meal']), 'Meal');
+});
+
+const status = 'Status <!-- column: select To Do, In Progress, Done (green) -->';
+const tags = 'Tags <!-- column: multiselect Meal, Snack, Spicy -->';
+const names = (choices: ReturnType<typeof choicesOf>) => choices.items.map(({ value, header }) => (header === null ? value : `+${value}`));
+
+test('a list opens with every value, the cell\'s on, and Enter on it changes nothing', () => {
+	const open = choicesOf(status, ['In Progress'], '');
+	assert.deepEqual(names(open), ['To Do', 'In Progress', 'Done']);
+	assert.deepEqual(open.items.map(({ on }) => on), [false, true, false]);
+	assert.equal(open.at, 1);
+	assert.equal(choicesOf(status, [], '').at, 0);
+	assert.equal(choicesOf(status, ['Blocked'], '').at, 0);
+	assert.equal(choicesOf(tags, ['Meal'], ' ').at, -1, 'a multi-select list has nothing to pick until an arrow key');
+	assert.deepEqual(choicesOf('<!-- column: select -->', [], ''), { items: [], at: -1 });
+});
+
+test('typing keeps the values holding the text, and adds it last when the list has no such value', () => {
+	assert.deepEqual(names(choicesOf(status, [], 'pro')), ['In Progress', '+pro']);
+	assert.equal(choicesOf(status, [], 'pro').at, 0);
+	assert.deepEqual(names(choicesOf(status, [], 'done')), ['Done']);
+	assert.deepEqual(names(choicesOf(tags, [], 'Picnic')), ['+Picnic']);
+	assert.equal(choicesOf(tags, [], 'Picnic (red)').items[0]?.header, 'Tags <!-- column: multiselect Meal, Snack, Spicy, Picnic (red) -->');
+	assert.deepEqual(choicesOf(tags, [], '%%x%%'), { items: [], at: -1 });
+	// The value typed in full is the one Enter picks, wherever it is in the list.
+	const near = '<!-- column: select Not done, Done -->';
+	assert.equal(choicesOf(near, [], 'done').at, 1);
+	assert.equal(choicesOf(status, [], 'Done (red)').items.some(({ header }) => header !== null), false, 'on the list already, whatever its color');
+});
+
+test('a pick replaces a single-select cell\'s value, and turns a multi-select one on or off', () => {
+	const pick = (header: string, values: string[], typed: string, at = 0) => afterPick(readSelect(header)!.kind, values, choicesOf(header, values, typed).items[at]!);
+	assert.deepEqual(pick(status, ['To Do'], '', 2), ['Done']);
+	assert.deepEqual(pick(status, ['To Do', 'Done'], '', 0), ['To Do']);
+	assert.deepEqual(pick(tags, ['Meal'], 'spi'), ['Meal', 'Spicy']);
+	assert.deepEqual(pick(tags, ['Meal', 'Dessert', 'Spicy'], 'spi'), ['Meal', 'Dessert']);
+	assert.deepEqual(pick(tags, ['Meal'], 'Picnic'), ['Meal', 'Picnic']);
+	assert.deepEqual(pick(tags, ['Dessert'], 'Dessert'), ['Dessert'], 'a gray value added to the list stays in its cell');
 });

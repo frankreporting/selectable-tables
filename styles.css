@@ -140,7 +140,8 @@
 	line-height: var(--selectable-tables-pill-line);
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .multi-select-pill.selectable-tables-pill {
+.markdown-source-view.mod-cm6 .cm-table-widget .multi-select-pill.selectable-tables-pill,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill {
 	--selectable-tables-pill-color: var(--color-base-50);
 	--selectable-tables-pill-tint: 18%;
 	--pill-background: color-mix(in srgb, var(--selectable-tables-pill-color) var(--selectable-tables-pill-tint), transparent);
@@ -167,41 +168,121 @@
 	cursor: inherit;
 }
 
-.theme-dark .markdown-source-view.mod-cm6 .cm-table-widget .multi-select-pill.selectable-tables-pill {
+.theme-dark .markdown-source-view.mod-cm6 .cm-table-widget .multi-select-pill.selectable-tables-pill,
+.theme-dark .selectable-tables-list .multi-select-pill.selectable-tables-pill {
 	--selectable-tables-pill-tint: 28%;
 }
 
 /* Obsidian's eight colors, by class, so pills of a color share their styles (pills.ts). */
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-red {
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-red,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill-red {
 	--selectable-tables-pill-color: var(--color-red);
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-orange {
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-orange,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill-orange {
 	--selectable-tables-pill-color: var(--color-orange);
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-yellow {
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-yellow,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill-yellow {
 	--selectable-tables-pill-color: var(--color-yellow);
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-green {
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-green,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill-green {
 	--selectable-tables-pill-color: var(--color-green);
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-cyan {
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-cyan,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill-cyan {
 	--selectable-tables-pill-color: var(--color-cyan);
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-blue {
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-blue,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill-blue {
 	--selectable-tables-pill-color: var(--color-blue);
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-purple {
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-purple,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill-purple {
 	--selectable-tables-pill-color: var(--color-purple);
 }
 
-.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-pink {
+.markdown-source-view.mod-cm6 .cm-table-widget .selectable-tables-pill.selectable-tables-pill-pink,
+.selectable-tables-list .multi-select-pill.selectable-tables-pill-pink {
 	--selectable-tables-pill-color: var(--color-pink);
+}
+
+/*
+ * The list of a select column's values under one of its cells (BMT-208), on Obsidian's classes for a suggestion list, so
+ * its look and a theme's land on it, with pills as in the cells. Its filter sits at its top, over a line, without a box
+ * of its own.
+ */
+.suggestion-container.selectable-tables-list {
+	--selectable-tables-pill-line: 1lh;
+	--selectable-tables-pill-reach: var(--size-2-1);
+
+	font-size: var(--font-ui-small);
+	line-height: var(--line-height-tight);
+}
+
+.suggestion-container.selectable-tables-list.is-waiting {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.selectable-tables-list .selectable-tables-list-top {
+	display: flex;
+	flex: none;
+	padding: var(--size-4-2) var(--size-4-3);
+	border-bottom: var(--border-width) solid var(--background-modifier-border);
+}
+
+/*
+ * The caret is as tall as the font allows only with room around it: with none at its start it was cut to a sliver, and
+ * in a box just the text's height it came out no taller than a capital (Brian, 12/22). So the box is the text's height
+ * plus 2 px on every side.
+ */
+.suggestion-container.selectable-tables-list input.selectable-tables-list-filter {
+	width: 100%;
+	height: auto;
+	padding: var(--size-2-1);
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	font-size: inherit;
+}
+
+.selectable-tables-list .suggestion-item.mod-complex {
+	align-items: center;
+	padding-block: var(--size-4-1);
+	font-size: inherit;
+}
+
+/* A pill's margins are negative, so its edges reach past the text's box, which would cut them off. */
+.selectable-tables-list .suggestion-item.mod-complex .suggestion-content {
+	display: block;
+	overflow: visible;
+	overflow-wrap: anywhere;
+}
+
+.selectable-tables-list .suggestion-item .multi-select-pill.selectable-tables-pill {
+	display: inline-flex;
+}
+
+/* A value too long for the list wraps inside its pill here, so all of it can be read. */
+.selectable-tables-list .multi-select-pill.selectable-tables-pill {
+	height: auto;
+	min-height: calc(var(--selectable-tables-pill-line) + 2 * var(--selectable-tables-pill-reach));
+	max-width: 100%;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.selectable-tables-list .suggestion-empty {
+	padding: var(--size-4-2);
+	font-size: inherit;
 }
 
 /*

@@ -12788,7 +12788,7 @@
 						await sleep(300);
 						off.added = { window: !!listWindow(), header: headerCell(view, under(view, 'Tasks'), 1) };
 						await closeMenus();
-						listWindow()?.closest('.modal-container')?.querySelector('.modal-close-button')?.click();
+						windowButton('Cancel')?.click();
 						await leave(view);
 						await restore(view, textBefore[note]);
 						check('Selects 29: Remove select list takes the list out and leaves plain text; the window says a value can\'t hold a comma and stays open, writes nothing while the header has changed since it opened, and takes a value added with a typed color, teal', off.header === 'Status' && off.pills === 0 && off.text === 'Done' && !off.window && off.comma.window?.problems.length === 1 && off.comma.same && off.typed?.values === 'To Do=red|In Progress=orange|Done=green|Waiting=teal' && off.typed.problems.length === 0 && off.changed.window && off.changed.same && off.changed.said && !off.added.window && off.added.header === 'Status <!-- column: select To Do, In Progress, Done (green), Waiting (teal) -->' && crashed(view) === 0 && noteIs(textBefore[note]), off);

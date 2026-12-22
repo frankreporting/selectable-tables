@@ -324,6 +324,12 @@
 	opacity: 0.3;
 }
 
+/* The color lines up with the text above it: its button's own room lies outside the row. */
+.selectable-tables-select-window .selectable-tables-swatch {
+	margin-inline-start: calc(-1 * var(--size-4-1));
+	padding-inline: var(--size-4-1);
+}
+
 .selectable-tables-select-window .selectable-tables-swatch::before {
 	content: "";
 	width: var(--icon-size);

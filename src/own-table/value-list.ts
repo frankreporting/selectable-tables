@@ -5,7 +5,7 @@ import { cellSelection } from '../editor/cells';
 import { composes, sameCell, tab } from '../editor/decide';
 import { selectAt } from '../editor/freeze-commands';
 import { type OpenList, openLists, ownTables, viewLayout } from '../editor/layout';
-import { afterPick, type Choice, type Choices, choicesOf, pillsOf, type SelectList, splitValues, withValues } from '../editor/select-mark';
+import { afterPick, type Choice, type Choices, choicesOf, type SelectList, splitValues, withValues } from '../editor/select-mark';
 import type { Cell } from '../editor/table-text';
 import { cellPlace } from './cell-write';
 import { domOf } from './dom';
@@ -17,7 +17,7 @@ import { writePick } from './table-commands';
 /**
  * The list of a select column's values under one of its cells (BMT-208), which opens where an ordinary cell would open
  * for editing: Enter, a click on the selected cell, a double-click, or typing, whose key goes in the list's filter. A
- * pick writes the cell; in a multi-select column the list stays open, with the cell's values at its top. Typed text that
+ * pick writes the cell; in a multi-select column the list stays open, the cell's values checked. Typed text that
  * isn't on the list can be added to it, the cell and the header cell written in one step of Undo.
  *
  * The cell stays selected, and isn't open: the list is a box of its own in the window's body, with Obsidian's classes for
@@ -63,7 +63,6 @@ interface Spot {
 
 class ValueList implements OpenList {
 	private readonly dom: HTMLDivElement;
-	private readonly values: HTMLDivElement;
 	private readonly input: HTMLInputElement;
 	private readonly box: HTMLDivElement;
 	private readonly scope: Scope;
@@ -95,7 +94,6 @@ class ValueList implements OpenList {
 		this.page = view.dom.ownerDocument;
 		this.dom = this.page.body.createDiv({ cls: ['suggestion-container', CLASS, WAITING] });
 		const top = this.dom.createDiv(`${CLASS}-top`);
-		this.values = top.createDiv(`${CLASS}-values`);
 		this.input = top.createEl('input', {
 			type: 'text',
 			cls: `${CLASS}-filter`,
@@ -214,20 +212,13 @@ class ValueList implements OpenList {
 
 	// What it shows -----------------------------------------------------------------------------------------------------
 
-	/** Draws the cell's values at the top of a multi-select list, and the values the typed text leaves. */
+	/**
+	 * Draws the values the typed text leaves, the cell's own checked. The cell shows its values, so the list doesn't show
+	 * them again above its filter (Brian, 12/22): a multi-select list is a single-select one with more than one checked.
+	 */
 	private render(): void {
-		const { list, header, source, values } = this.now;
+		const { header, values } = this.now;
 		const dom = domOf(this.page);
-		this.values.empty();
-		if (list.kind === 'multiselect') {
-			for (const { text, color } of pillsOf(list, source)) {
-				const pill = makePill(dom, { text, color });
-				this.values.append(pill);
-				const remove = pill.createSpan({ cls: 'multi-select-pill-remove-button', attr: { 'aria-label': `Remove ${text}` } });
-				setIcon(remove, 'lucide-x');
-				remove.addEventListener('click', () => this.write(values.filter((each) => each !== text)));
-			}
-		}
 		this.choices = choicesOf(header, values, this.input.value);
 		this.box.empty();
 		this.choices.items.forEach((choice, index) => {
@@ -310,11 +301,6 @@ class ValueList implements OpenList {
 			case 'Tab':
 				done();
 				this.leave(!event.shiftKey);
-				return;
-			case 'Backspace':
-				if (typed || event.repeat || this.now.list.kind !== 'multiselect' || !this.now.values.length) return;
-				done();
-				this.write(this.now.values.slice(0, -1));
 				return;
 			case 'Escape':
 				done();

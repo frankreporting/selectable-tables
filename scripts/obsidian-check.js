@@ -12417,7 +12417,8 @@
 								filter: filter.value,
 								keys: document.activeElement === filter,
 								items: Array.from(dom.querySelectorAll('.suggestion-item'), (item) => `${item.classList.contains('is-selected') ? '>' : ''}${item.querySelector('.suggestion-content').textContent}${item.querySelector('.suggestion-flair svg') ? '*' : ''}`).join('|'),
-								top: Array.from(dom.querySelectorAll('.selectable-tables-list-values .multi-select-pill'), (pill) => pill.textContent).join('|'),
+								// Pills above the filter, which the list no longer draws (Brian, 12/22): the cell shows its values.
+								top: dom.querySelectorAll('.selectable-tables-list-top .multi-select-pill').length,
 								near: !!cell && Math.abs(box.left - cell.left) < 2 && Math.min(Math.abs(box.top - cell.bottom), Math.abs(cell.top - box.bottom)) < 8,
 								seen: getComputedStyle(dom).opacity === '1' && box.width > 100 && box.height > 40 && box.top >= 0 && box.bottom <= window.innerHeight && box.right <= window.innerWidth,
 							};
@@ -12463,7 +12464,7 @@
 						await undoes();
 						check('Selects 19: typing pro on a selected Status cell opens the list with pro in its filter, the cell\'s text as it was, In Progress the one value left, over Add "pro"; Enter writes it', typing.list?.filter === 'pro' && typing.list.keys && typing.list.items === '>In Progress|Add "pro"' && typing.cell === 'To Do' && typing.after.list === null && typing.after.cell === 'In Progress' && typing.after.at === '4,1' && view.state.doc.toString() === textBefore[note], typing);
 
-						// Steps 4 and 5: a multi-select cell, with a value picked, one taken off by its ×, and one added.
+						// Steps 4 and 5: a multi-select cell, with a value picked, a checked one picked again to take it off, and one added.
 						recipesNow = await show(view, 'Recipes');
 						await clickCellAt(recipesNow, 1, 1);
 						await key('Enter');
@@ -12472,12 +12473,16 @@
 						const spicy = middleOf(itemOf('Spicy'));
 						if (spicy) await pointAt(spicy);
 						multi.picked = { list: listNow(recipesNow, 1, 1), cell: rowOf(recipesNow, 1)[1], pills: pillText(recipesNow.cellElement({ row: 1, column: 1 })) };
-						const cross = middleOf(document.querySelector('.selectable-tables-list .multi-select-pill-remove-button'));
-						if (cross) await pointAt(cross);
+						const meal = middleOf(itemOf('Meal'));
+						if (meal) await pointAt(meal);
 						multi.crossed = { list: listNow(recipesNow, 1, 1), cell: rowOf(recipesNow, 1)[1] };
+						// Backspace in the empty filter takes nothing out.
+						await key('Backspace');
+						await sleep(150);
+						multi.backspace = { list: listNow(recipesNow, 1, 1), cell: rowOf(recipesNow, 1)[1] };
 						await key('Escape');
 						multi.after = { list: listNow(), cell: rowOf(recipesNow, 1)[1], at: where(view), keys: view.hasFocus, pills: pillsWrong(view), heights: heightsWrong(view) };
-						check('Selects 20: in a Tags cell\'s list its values are pills at the top; Spicy clicked is added and the list stays open, a pill\'s × takes its value out, and Escape closes it with the values left in the cell, commas between them', multi.list?.top === 'Meal|Vegan' && multi.list.items === 'Meal*|Snack|Side|Vegan*|Vegetarian|Spicy' && multi.list.near && multi.list.seen && multi.picked.cell === 'Meal, Vegan, Spicy' && multi.picked.pills === 'Meal,Vegan,Spicy' && multi.picked.list?.top === 'Meal|Vegan|Spicy' && multi.picked.list.keys && multi.crossed.cell === 'Vegan, Spicy' && multi.crossed.list?.top === 'Vegan|Spicy' && multi.after.list === null && multi.after.cell === 'Vegan, Spicy' && multi.after.at === '1,1' && multi.after.keys && multi.after.pills.count === 0 && multi.after.heights.count === 0, multi);
+						check('Selects 20: in a Tags cell\'s list its values are checked, with no pills above the filter; Spicy clicked is added and checked and the list stays open, Meal clicked again is taken out, Backspace in the empty filter takes nothing out, and Escape closes it with the values left in the cell, commas between them', multi.list?.top === 0 && multi.list.items === 'Meal*|Snack|Side|Vegan*|Vegetarian|Spicy' && multi.list.near && multi.list.seen && multi.picked.cell === 'Meal, Vegan, Spicy' && multi.picked.pills === 'Meal,Vegan,Spicy' && multi.picked.list?.items.replace(/>/g, '') === 'Meal*|Snack|Side|Vegan*|Vegetarian|Spicy*' && multi.picked.list.top === 0 && multi.picked.list.keys && multi.crossed.cell === 'Vegan, Spicy' && multi.crossed.list?.items.replace(/>/g, '') === 'Meal|Snack|Side|Vegan*|Vegetarian|Spicy*' && multi.backspace.list?.lists === 1 && multi.backspace.cell === 'Vegan, Spicy' && multi.after.list === null && multi.after.cell === 'Vegan, Spicy' && multi.after.at === '1,1' && multi.after.keys && multi.after.pills.count === 0 && multi.after.heights.count === 0, multi);
 						const beforeAdd = view.state.doc.toString();
 						await key('Enter');
 						await realType('Picnic');

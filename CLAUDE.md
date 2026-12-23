@@ -18,7 +18,7 @@ These are Obsidian behaviors, not calls, so any Obsidian update can change them.
 
 **A build runs only the sections its change touches (Brian, 11/28),** since a full run takes about 50 minutes and the plugin's issues build one at a time. The plan names them, as `--only <sections>`, with their minutes from the last run's `check-results.json`, and the build adds any other section whose checks read what it changed. A change to what every section relies on, such as how rows are drawn or how a table is selected, still takes the full run. The full run, `--only own`, is otherwise made once before each release, on master, before the version bump. Each miss there is fixed before the release goes out, or filed as an issue (Brian, 12/22).
 
-**The summary a run ends with** lists new misses first, then those `scripts/known-misses.json` says master has too, each with its issue. A miss goes on that list only when master's build has it and it has an issue, with the date, plugin commit and Obsidian version it was last seen on, and the PR that fixes it takes it off. A known miss still counts as one.
+**The summary a run ends with** lists new misses first, in full, then those `scripts/known-misses.json` says master has too, grouped by the issue that will fix them, with what's wrong in plain words. A miss goes on that list only when master's build has it and it has an issue, with the date, plugin commit and Obsidian version it was last seen on, and the PR that fixes it takes it off. A known miss still counts as one.
 
 ## How the code works: `.claude/rules/`
 

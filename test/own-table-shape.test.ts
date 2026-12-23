@@ -12,6 +12,7 @@ const metrics: Metrics = {
 	pillGap: 6,
 	pillLineGap: 8,
 	side: { first: 20, middle: 20, last: 20, only: 20 },
+	inset: { left: 8, right: 8, top: 4, first: 8, last: 8 },
 	padY: 8,
 	border: 1,
 	tableBorder: 0,

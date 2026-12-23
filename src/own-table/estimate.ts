@@ -23,9 +23,11 @@ export interface Metrics {
 	pillLineGap: number;
 	/** Room a cell takes beside its text, by where its column sits: its padding, and half its side borders. */
 	side: { first: number; middle: number; last: number; only: number };
+	/** Where a cell's text starts from its borders, for the bars that stand in for it: `first` and `last` are the outer columns'. */
+	inset: { left: number; right: number; top: number; first: number; last: number };
 	/** Padding above and below a cell's text. */
 	padY: number;
-	/** A border's width. */
+	/** The line between two rows: what a row's height holds beside its text and padding. */
 	border: number;
 	/** The table's own borders, at its start and end, which a theme may draw beside its cells'. */
 	tableBorder: number;
@@ -187,18 +189,27 @@ const EMBED_WIDTH = 40;
 /** Lines added for something that loads later. */
 const EMBED_LINES = 2;
 
-/** How many lines a cell's text takes at a width, wrapping at spaces. */
-export function linesAt(words: Words, width: number): number {
+/** How a cell's text sits in its lines: how many, the widest one's width, and the last one's. */
+export interface TextLines {
+	count: number;
+	widest: number;
+	last: number;
+}
+
+/** Wraps a cell's text at spaces, at a width, telling `each` every line's width, and says how many lines it takes. */
+function wrap(words: Words, width: number, each?: (width: number) => void): number {
 	let lines = 0;
 	let used = 0;
 	let wrapped = 1;
 	let space = 0;
 	const { runs, keep } = words;
-	const slack = words.exact ? 0 : 0.5;
+	// Widths are the page's to a few hundredths of a pixel; half a pixel's leave took a line too few now and then (BMT-217).
+	const slack = words.exact ? 0 : 0.1;
 	for (let i = 0; i < runs.length; i += 2) {
 		const w = runs[i]!;
 		if (Number.isNaN(w)) {
 			lines += wrapped;
+			each?.(used);
 			used = 0;
 			wrapped = 1;
 			i--;
@@ -208,11 +219,31 @@ export function linesAt(words: Words, width: number): number {
 		const need = w + (keep && !Number.isNaN(runs[i + 2]!) ? runs[i + 1]! : 0);
 		if (used && used + space + need > width + slack) {
 			wrapped++;
+			each?.(used);
 			used = w;
 		} else used += (used ? space : 0) + w;
 		space = runs[i + 1]!;
 	}
 	return Math.max(1, lines) + (words.embed ? EMBED_LINES : 0);
+}
+
+/** How many lines a cell's text takes at a width, wrapping at spaces. */
+export function linesAt(words: Words, width: number): number {
+	return wrap(words, width);
+}
+
+/** A cell's lines at a width, for the bars that stand in for them (BMT-217), or null for a cell that shows nothing. */
+export function textLines(words: Words, width: number): TextLines | null {
+	if (!(words.max > 0)) return null;
+	let widest = 0;
+	let last = 0;
+	const count = wrap(words, width, (line) => {
+		widest = Math.max(widest, line);
+		last = line;
+	});
+	// Something that loads later counts as wide as it's taken to be.
+	if (words.embed) widest = last = Math.max(widest, words.min);
+	return { count, widest, last };
 }
 
 /** The room a column's cells take beside their text. */

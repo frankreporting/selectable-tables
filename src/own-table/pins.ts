@@ -6,6 +6,7 @@ import { type Freeze, freezeOf } from '../editor/freeze-mark';
 import type { Cell } from '../editor/table-text';
 import { type Paint, readPaint } from '../editor/theme-paint';
 import { EMPTY_EVEN, EMPTY_ODD } from './empty-rows';
+import { fillBars, showsBars } from './bars';
 import { SLIDE_VARIABLE, SLIDES_CLASS, TIMELINE_VARIABLE, usesBars } from './bar';
 import { MOVING_GRIP_CLASS } from './grips';
 import { Header, type HeadPlace } from './header';
@@ -865,7 +866,7 @@ export class Pins {
 			const parts = block ? this.parts.get(block) : null;
 			if (!block || !parts) continue;
 			const copy = parts.strip && real ? this.stripCopy(block, real) : null;
-			if (copy) paintMatches(copy, line, matches, this.freeze.columns);
+			if (copy && !showsBars(copy)) paintMatches(copy, line, matches, this.freeze.columns);
 		}
 	}
 
@@ -950,23 +951,6 @@ export class Pins {
 			if (rect.width) return rtl ? rect.left : rect.right;
 		}
 		return null;
-	}
-
-	/**
-	 * Drawn rows' cells were drawn again in place, as a select cell's pills arriving after a fast scroll (BMT-215): their
-	 * copies in the strip are made anew when the rows are next put in order.
-	 */
-	redrawn(rows: readonly HTMLTableRowElement[]): void {
-		for (const block of this.host.pinBlocks) {
-			const strip = block ? this.parts.get(block)?.strip : null;
-			if (!strip) continue;
-			for (const tr of rows) {
-				const mirror = strip.mirrors.get(tr);
-				if (!mirror) continue;
-				strip.mirrors.delete(tr);
-				strip.real.delete(mirror.tr);
-			}
-		}
 	}
 
 	/** The block's rows were put in order: the strip's copies follow, in the same order. */
@@ -1432,7 +1416,14 @@ export class Pins {
 			let mirror = strip.mirrors.get(tr);
 			// A row whose frozen cells read the same keeps its copy, as when a cell past them is typed in, or the column
 			// padded again; and so does the open cell's row while its copy hides, until the cell closes and it's drawn anew.
-			if (mirror && !spacer && mirror.text !== text && tr !== lifted) {
+			if (mirror && !spacer && showsBars(mirror.tr) && !showsBars(tr)) {
+				// The row's contents came in where its bars were (BMT-217): the copy takes them in place too, as a press may be on it.
+				fillBars(mirror.tr, rowCopy(tr, columns, null));
+				mirror.text = text;
+				mirror.cells = text === undefined ? undefined : cellsOf(text, this.host.columns).slice(0, columns).join('\u0000');
+				made = true;
+				this.copyMatches(tr, mirror.tr, columns);
+			} else if (mirror && !spacer && mirror.text !== text && tr !== lifted) {
 				const cells = text === undefined ? undefined : cellsOf(text, this.host.columns).slice(0, columns).join('\u0000');
 				if (cells === mirror.cells) mirror.text = text;
 				else mirror = undefined;
@@ -1444,12 +1435,7 @@ export class Pins {
 				strip.real.set(mirror.tr, tr);
 				if (!spacer) {
 					made = true;
-					const row = this.host.matchedRow(tr);
-					const found = row === null ? null : this.host.matchesOf(row);
-					if (found && row !== null) {
-						paintMatches(mirror.tr, found.line, found.matches, columns);
-						this.matchedCopies.add(row);
-					}
+					this.copyMatches(tr, mirror.tr, columns);
 				}
 			}
 			if (spacer) {
@@ -1474,6 +1460,15 @@ export class Pins {
 			else strip.tbody.insertBefore(tr, at);
 		}
 		return made;
+	}
+
+	/** Draws a row's matches of Find's on its copy in the strip. */
+	private copyMatches(tr: HTMLTableRowElement, copy: HTMLTableRowElement, columns: number): void {
+		const row = this.host.matchedRow(tr);
+		const found = row === null ? null : this.host.matchesOf(row);
+		if (!found || row === null) return;
+		paintMatches(copy, found.line, found.matches, columns);
+		this.matchedCopies.add(row);
 	}
 
 	/** Takes everything off every block. */

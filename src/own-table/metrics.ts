@@ -55,7 +55,9 @@ function probeTable(): HTMLElement {
 	cell(row, 'td');
 	const single = wrapper.createEl('table', { cls: 'table-editor' });
 	cell(single.createEl('thead').createEl('tr'), 'th');
-	cell(single.createEl('tbody').createEl('tr'), 'td');
+	// Three rows, for the height of one between two others.
+	const rows = single.createEl('tbody');
+	for (let r = 0; r < 3; r++) cell(rows.createEl('tr'), 'td');
 	return probe;
 }
 
@@ -128,6 +130,7 @@ function read(view: EditorView): Metrics {
 			return px(a.paddingLeft) + px(a.paddingRight) + px(b.paddingLeft) + px(b.paddingRight) + (px(a.borderLeftWidth) + px(a.borderRightWidth)) / (collapsed ? 2 : 1);
 		};
 		const across = (s: CSSStyleDeclaration) => px(s.paddingLeft) + px(s.paddingRight) + px(s.borderLeftWidth) + px(s.borderRightWidth);
+		const inset = (cell: Element | undefined, edge: 'paddingLeft' | 'paddingRight' | 'paddingTop') => (cell ? px(style(cell)[edge]) + px(style(cell.firstElementChild)[edge]) : 0);
 		const tdStyle = style(td);
 		const first = style(tds[0] ?? null);
 		const last = style(tds[2] ?? null);
@@ -150,6 +153,10 @@ function read(view: EditorView): Metrics {
 			bold: fontOf(style(probe.querySelector('strong'))),
 			pill: fontOf(pillStyle),
 		};
+		// The line between two rows, as a row between two others is laid out: a theme may draw it on the row or its cells, on
+		// one side only, for all but the last row, or not at all.
+		const text = (px(tdStyle.lineHeight) || px(tdStyle.fontSize) * 1.3) + px(wrapStyle.paddingTop) + px(wrapStyle.paddingBottom) + px(tdStyle.paddingTop) + px(tdStyle.paddingBottom);
+		const line = (tds[4]?.parentElement?.getBoundingClientRect().height ?? 0) - text;
 		const metrics: Metrics = {
 			fonts,
 			extra: {
@@ -162,8 +169,10 @@ function read(view: EditorView): Metrics {
 			pillGap: px(pillsStyle.columnGap),
 			pillLineGap: px(pillsStyle.rowGap),
 			side: { first: sideOf(tds[0]), middle: sideOf(tds[1]), last: sideOf(tds[2]), only: sideOf(tds[3]) },
+			inset: { left: inset(tds[1], 'paddingLeft'), right: inset(tds[1], 'paddingRight'), top: inset(tds[1], 'paddingTop'), first: inset(tds[0], 'paddingLeft'), last: inset(tds[2], 'paddingRight') },
 			padY: px(wrapStyle.paddingTop) + px(wrapStyle.paddingBottom) + px(tdStyle.paddingTop) + px(tdStyle.paddingBottom),
-			border: px(tdStyle.borderLeftWidth) || 1,
+			// Rounded down to nothing by a hair at some sizes. A height that makes no sense is a row the theme restyles.
+			border: line > -0.5 && line < 8 ? Math.max(0, Math.round(line * 10) / 10) : px(tdStyle.borderLeftWidth) || 1,
 			tableBorder: px(tableStyle.borderLeftWidth) + px(tableStyle.borderRightWidth),
 			// Joined, the wider of the table's and the outer cell's border wins, and half of it lies outside the columns.
 			outer: (Math.max(px(tableStyle.borderLeftWidth), px(first.borderLeftWidth)) + Math.max(px(tableStyle.borderRightWidth), px(last.borderRightWidth))) / 2,

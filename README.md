@@ -134,7 +134,6 @@ The list is kept in the column's settings, a comment after the column's name in 
 - A color goes in parentheses after a value: one of Obsidian's colors (red, orange, yellow, green, cyan, blue, purple, pink), any color name your browser knows, or a hex value such as `#3b82f6`. Values without one take Obsidian's colors in list order.
 - A value that isn't on the list shows as a gray pill, so nothing in the cell is hidden.
 - The cells keep their plain words, so the note reads fine without the plugin, in Reading view and in Source mode. Typing over the header cell keeps the list, and so do the freeze commands.
-- In a table of more than 100 rows, rows that come in while you scroll fast show their values as plain words, and turn into pills as the scroll slows or stops, so a long table scrolls as smoothly as one without select columns.
 
 ## Themes
 
@@ -162,7 +161,8 @@ Obsidian gives plugins no way to draw tables in its place, so the plugin changes
 - Tables inside callouts or list items aren't drawn as tables in the editor, as without the plugin.
 - Other plugins that work with the tables Obsidian draws in Live Preview won't find them in a note, since the plugin draws its own there.
 - On phones and tablets, frozen rows and columns don't pin yet.
-- A very fast flick or a free-spinning mouse wheel through a long table can run past the rows drawn: the table shows empty rows there, with its lines and stripes, until their text fills in, and in the fastest moments a blank strip beyond them.
+- While you scroll through a table of more than 100 rows too fast for its text to keep up, rows that come in show gray bars in place of it, and their contents come in together as the scroll slows or stops. A table with select columns shows them sooner, since pills take longer to draw.
+- A very fast flick or a free-spinning mouse wheel can run past the rows drawn: the table shows empty rows there, with its lines and stripes, until they fill in, and in the fastest moments a blank strip beyond them.
 - Typing an accent or an input method's first key on a selected cell only opens it.
 
 ## Roadmap

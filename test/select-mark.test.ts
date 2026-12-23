@@ -211,9 +211,10 @@ test('a select cell measures each value as a pill, which never breaks inside, wi
 	assert.equal(linesAt(words, 56 + 6 + 66), 2);
 	assert.equal(linesAt(words, 66), 3);
 	assert.deepEqual(measurePills([], metrics, measure), { runs: [NaN], keep: false, embed: false, min: 0, max: 0, gap: 8, exact: true });
-	// Pills wrap the moment they're wider than the room, as a flex box does; text gets half a pixel.
+	// Pills wrap the moment they're wider than the room, as a flex box does; text gets a tenth of a pixel.
 	assert.equal(linesAt(words, words.max - 0.25), 2);
-	assert.equal(linesAt({ ...words, exact: false }, words.max - 0.25), 1);
+	assert.equal(linesAt({ ...words, exact: false }, words.max - 0.05), 1);
+	assert.equal(linesAt({ ...words, exact: false }, words.max - 0.25), 2);
 });
 
 test('a row holding lines of pills is as tall as the lines with the room between them, and text lines take none', () => {

@@ -35,6 +35,13 @@ test('an error that ended a section is known by the check it names, and says the
 	assert.match(lines[2] ?? '', /^known {2}Own 144 {4}row 1000 was not drawn \(BMT-2\); it ended the cells section/);
 });
 
+test('an error that names no check is known only in the section it is listed for', () => {
+	const list: KnownMiss[] = [{ name: 'Own 115: a click', error: 'TypeError: null', section: 'ranges', issue: 'BMT-5', seen }];
+	const ended = (section: string): Result => ({ name: 'the check script itself', ok: false, section, detail: 'TypeError: null' });
+	const summary = summarize([ended('ranges'), ended('cells')], list, '');
+	assert.deepEqual([summary.known.length, summary.new.length], [1, 1]);
+});
+
 test('a known miss that passes can come off the list, unless it misses only sometimes or part of it still misses', () => {
 	const passes = (...results: Result[]) => summarize(results, known, '').passes.map((each) => each.issue);
 	assert.deepEqual(passes(pass('Own 89: a right-click on a link')), ['BMT-1']);
@@ -56,6 +63,7 @@ test('every known miss names its issue, when it was seen, and a check the script
 		assert.match(entry.issue, /^BMT-\d+$/, entry.name);
 		assert.ok(entry.seen.date && entry.seen.plugin && entry.seen.obsidian, entry.name);
 		assert.ok(script.includes(entry.name), `no check starts with: ${entry.name}`);
-		if (entry.error) assert.ok(script.includes(entry.error), `no error starts with: ${entry.error}`);
+		// An error that doesn't name its check could come from anywhere, so it's known in one section only.
+		if (entry.error) assert.ok(/^Own \d+: /.test(entry.error) || entry.section, `no check or section for: ${entry.error}`);
 	}
 });

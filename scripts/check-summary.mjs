@@ -1,9 +1,10 @@
 // The end of a check run in short: which misses are new, and which master's build has too, from known-misses.json.
 // Nothing here touches Obsidian, so test/check-summary.test.ts tests it.
 //
-// A known miss is { name, error?, themes?, issue, sometimes?, seen }:
+// A known miss is { name, error?, section?, themes?, issue, sometimes?, seen }:
 //   name       how the check's name starts, far enough to tell it from others with the same number
 //   error      how the error starts that the check stops its section with, when it can
+//   section    the section that error ends, for an error that doesn't name its check
 //   themes     the themes it misses under, '' for Obsidian's own; without it, every theme
 //   issue      the Linear issue that will fix it; the pull request that does takes it off the list
 //   sometimes  true when it passes in some runs, so a pass says nothing
@@ -27,7 +28,7 @@ export function summarize(results, known, theme) {
 	for (const result of results) {
 		if (result.ok) continue;
 		const error = errorOf(result);
-		const entry = here.find((each) => (error === null ? String(result.name).startsWith(each.name) : !!each.error && error.startsWith(each.error)));
+		const entry = here.find((each) => (error === null ? String(result.name).startsWith(each.name) : !!each.error && error.startsWith(each.error) && (!each.section || each.section === result.section)));
 		const miss = { name: error ?? String(result.name), section: result.section, ended: error !== null };
 		if (entry) summary.known.push({ ...miss, issue: entry.issue });
 		else summary.new.push(miss);

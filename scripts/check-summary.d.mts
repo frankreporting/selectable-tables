@@ -7,6 +7,7 @@ export interface Result {
 export interface KnownMiss {
 	name: string;
 	error?: string;
+	section?: string;
 	themes?: string[];
 	issue: string;
 	sometimes?: boolean;

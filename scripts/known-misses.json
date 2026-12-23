@@ -1,0 +1,13 @@
+[
+	{
+		"name": "Own 89: a right-click on a web link",
+		"issue": "BMT-211",
+		"seen": { "date": "2026-12-22", "plugin": "a9734f0", "obsidian": "1.16.1" }
+	},
+	{
+		"name": "Own 144: on Table 2000 by 12, Backspace on 1,000 whole rows",
+		"error": "Own 144: ",
+		"issue": "BMT-195",
+		"seen": { "date": "2026-12-22", "plugin": "a9734f0", "obsidian": "1.16.1" }
+	}
+]

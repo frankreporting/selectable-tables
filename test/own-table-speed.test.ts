@@ -62,17 +62,17 @@ test('a scroll slowing down reads slow once it has slowed', () => {
 	assert.ok(reads.slice(slow).every((read) => read === false));
 });
 
-test('a table of text turns fast past 7,000 px/s, read over 150 ms (BMT-217)', () => {
+test('a table of text turns fast past 7,000 px/s, read over 250 ms (BMT-217)', () => {
 	const read = (speed: number) => {
 		const pace = new Speed();
 		return Array.from({ length: 40 }, (_, i) => pace.read(i * 16, (speed * i * 16) / 1000, FAST_TEXT, FAST_TEXT_SPAN));
 	};
 	assert.ok(read(6500).every((fast) => fast === false));
 	const fast = read(8000);
-	assert.ok(fast.slice(0, 10).every((one) => one === false), 'nothing under 150 ms');
-	assert.ok(fast.slice(11).every((one) => one === true));
+	assert.ok(fast.slice(0, 16).every((one) => one === false), 'nothing under 250 ms');
+	assert.ok(fast.slice(17).every((one) => one === true));
 	// One long jump, as after a slow frame, doesn't pass for a fast scroll.
 	const pace = new Speed();
-	const tops = [0, 72, 144, 216, 288, 360, 432, 504, 576, 648, 720, 1100, 1172];
+	const tops = Array.from({ length: 30 }, (_, i) => i * 88 + (i > 20 ? 300 : 0));
 	assert.ok(tops.every((top, i) => pace.read(i * 16, top, FAST_TEXT, FAST_TEXT_SPAN) === false));
 });

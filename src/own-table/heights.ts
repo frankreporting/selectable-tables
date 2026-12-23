@@ -162,8 +162,8 @@ export const FAST = 3000;
  * stays fast until it slows to `FAST`, so a scroll near the line doesn't swap bars and text back and forth.
  */
 export const FAST_TEXT = 7000;
-/** That speed is read over at least this many ms: read over less, a scroll at 4,500 px/s passed it now and then. */
-export const FAST_TEXT_SPAN = 150;
+/** That speed is read over at least this many ms: read over 150, one late frame put a scroll at 5,500 px/s past it. */
+export const FAST_TEXT_SPAN = 250;
 /**
  * A scroll's speed is read against its draws since it started, of the last this many ms at most. A pause is a frame in
  * which the note didn't scroll, not a long frame: a fast scroll's frames can take a few hundred ms on a busy computer,

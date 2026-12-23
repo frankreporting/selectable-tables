@@ -407,7 +407,7 @@ export function ownTables(app: App, failed: () => void, cells: Omit<CellSetup, '
 		}
 
 		private readonly onScroll = () => {
-			if (this.pressed) this.onInput();
+			if (this.pressed) for (const model of this.models) if (model.view === this.view) model.input(true);
 			this.follow(true);
 		};
 

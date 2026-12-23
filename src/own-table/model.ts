@@ -102,6 +102,12 @@ const SETTLE = 120;
  * draws bars, so a jump made by a key, a link or CodeMirror's own scroll into view always draws the rows' contents.
  */
 const INPUT_LEAD = 200;
+/**
+ * While a press is held, as on the scrollbar, the scroll pauses only once the note has stood still this long, in ms. In a
+ * long table the scrollbar moves the note 150 to 200 px for each of its own, so a steady drag stands still for a frame
+ * or two between steps, up to 57 ms, and a pause at each had the bars come and go, or never come (BMT-217).
+ */
+const HELD_PAUSE = 100;
 
 /** On each of the plugin's table's blocks, beside Obsidian's own classes for its table. */
 export const OWN_CLASS = 'selectable-tables-own';
@@ -459,6 +465,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	private inputAt = 0;
 	/** The scroll going on now began with the person's input, or took it on, since the note was last at rest. */
 	private byInput = false;
+	/** The scroll going on now is by a held press, a drag of the scrollbar (`HELD_PAUSE`). */
+	private byPress = false;
 	/** The note scrolled since the last frame (`watchPause`). */
 	private scrolledInFrame = false;
 	/** The frame callback that watches for a frame without a scroll, while a scroll goes on. */
@@ -2607,9 +2615,13 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.schedule();
 	}
 
-	/** The person used the wheel, the trackpad or a touch over the note: the scroll it starts, or joins, is theirs. */
-	input(): void {
+	/**
+	 * The person used the wheel, the trackpad or a touch over the note, or holds a press on it (`held`): the scroll it
+	 * starts, or joins, is theirs.
+	 */
+	input(held = false): void {
 		this.inputAt = performance.now();
+		this.byPress = held;
 		if (this.pauseWatch) this.byInput = true;
 	}
 
@@ -2623,6 +2635,10 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.pauseWatch = win.requestAnimationFrame(() => {
 			this.pauseWatch = 0;
 			if (!this.scrolledInFrame) {
+				if (this.byPress && performance.now() - this.scrolledAt < HELD_PAUSE) {
+					this.watchPause();
+					return;
+				}
 				this.speed.pause();
 				return;
 			}

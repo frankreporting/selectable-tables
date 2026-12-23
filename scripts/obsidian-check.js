@@ -13054,37 +13054,42 @@
 						// scrolls: a small scroll shows it, the pointer rests on it past the time a scroll counts as the wheel's, then the
 						// thumb is pressed, dragged at about 8,000 px/s for a second and let go.
 						progress('selects: a drag of the scrollbar');
-						await toRow(100);
-						const bar = view.scrollDOM;
-						const barBox = bar.getBoundingClientRect();
-						const barX = barBox.right - 5;
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: barBox.left + barBox.width / 2, y: barBox.top + barBox.height / 2, deltaX: 0, deltaY: 40 });
-						await sleep(100);
-						const range = bar.scrollHeight - bar.clientHeight;
-						const thumb = Math.max(20, (bar.clientHeight * bar.clientHeight) / bar.scrollHeight);
-						const perPx = range / (bar.clientHeight - thumb);
-						let barY = barBox.top + thumb / 2 + (bar.scrollTop / range) * (bar.clientHeight - thumb);
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY });
-						await sleep(300);
-						const dragFrom = bar.scrollTop;
-						let pressedMid = null;
-						const dragged = await watch(async () => {
-							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: barX, y: barY, button: 'left', buttons: 1, clickCount: 1 });
-							const start = performance.now();
-							let last = start;
-							while (performance.now() - start < 1000) {
-								await sleep(16);
-								const now = performance.now();
-								barY += (8000 * (now - last)) / 1000 / perPx;
-								last = now;
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY, button: 'left', buttons: 1 });
-							}
-							pressedMid = preview.pressState(view);
-							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: barX, y: barY, button: 'left', buttons: 0, clickCount: 1 });
-						});
-						const released = preview.pressState(view);
-						const barMoved = Math.round(bar.scrollTop - dragFrom);
-						check('Selects 17: a fast drag of the note\'s scrollbar brings rows in as bars and shows their contents within 0.25 s of the stop, each row as tall and where it was, and once it\'s let go nothing listens for the press', barMoved > 4000 && fastRight(dragged) && pressedMid?.pressed === true && released?.pressed === false && released?.listening === false && crashed(view) === 0, { barMoved, dragged, pressedMid, released, thumb: Math.round(thumb), perPx: Math.round(perPx) });
+						const dragBar = async () => {
+							await toRow(100);
+							const bar = view.scrollDOM;
+							const barBox = bar.getBoundingClientRect();
+							const barX = barBox.right - 5;
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: barBox.left + barBox.width / 2, y: barBox.top + barBox.height / 2, deltaX: 0, deltaY: 40 });
+							await sleep(100);
+							const range = bar.scrollHeight - bar.clientHeight;
+							const thumb = Math.max(20, (bar.clientHeight * bar.clientHeight) / bar.scrollHeight);
+							const perPx = range / (bar.clientHeight - thumb);
+							let barY = barBox.top + thumb / 2 + (bar.scrollTop / range) * (bar.clientHeight - thumb);
+							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY });
+							await sleep(300);
+							const dragFrom = bar.scrollTop;
+							let pressedMid = null;
+							const dragged = await watch(async () => {
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: barX, y: barY, button: 'left', buttons: 1, clickCount: 1 });
+								const start = performance.now();
+								let last = start;
+								while (performance.now() - start < 1000) {
+									await sleep(16);
+									const now = performance.now();
+									barY += (8000 * (now - last)) / 1000 / perPx;
+									last = now;
+									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY, button: 'left', buttons: 1 });
+								}
+								pressedMid = preview.pressState(view);
+								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: barX, y: barY, button: 'left', buttons: 0, clickCount: 1 });
+							});
+							const released = preview.pressState(view);
+							const barMoved = Math.round(bar.scrollTop - dragFrom);
+							return { barMoved, dragged, pressedMid, released, thumb: Math.round(thumb), perPx: Math.round(perPx) };
+						};
+						const dragRight = (one) => one.barMoved > 4000 && fastRight(one.dragged) && one.pressedMid?.pressed === true && one.released?.pressed === false && one.released?.listening === false && crashed(view) === 0;
+						const pillDrag = await dragBar();
+						check('Selects 17: a fast drag of the note\'s scrollbar brings rows in as bars and shows their contents within 0.25 s of the stop, each row as tall and where it was, and once it\'s let go nothing listens for the press', dragRight(pillDrag), pillDrag);
 
 						// Step 6: the list deep in the long table, by its cell and by a pinned row's, following the cell as the note
 						// scrolls; and how long it takes to show, from the key to the end of the frame that draws it (BMT-208).
@@ -13175,6 +13180,12 @@
 							await going;
 						});
 						check('Selects 31: a press on a cell while its table shows bars brings every drawn row\'s contents in at once, the pressed cell still in the page', pressed?.hit && pressed.before > 0 && pressed.after === 0 && pressed.kept, pressed);
+						await leave(view);
+
+						// The scrollbar moves a long note in steps, with frames between them in which it stands still.
+						progress('selects: a drag of the scrollbar in a table without select columns');
+						const textDrag = await dragBar();
+						check('Selects 33: in Table 2000 by 12, a fast drag of the scrollbar shows bars for most of the drag, and its contents within 0.25 s of the stop', dragRight(textDrag) && textDrag.dragged.barFrames > 15, textDrag);
 						await leave(view);
 
 						await openLong('BMT-205 Wrapping table');

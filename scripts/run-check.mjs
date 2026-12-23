@@ -324,6 +324,16 @@ const HELPERS = `
 		const plugin = app.plugins.plugins['selectable-tables'];
 		return plugin?.debug ?? plugin?.preview;
 	};
+	// Keeps the plugin's settings as the run found them, and the defaults the checks run with, once each. Needs the plugin.
+	const keepSettings = (saved) => {
+		const hook = hookOf();
+		const tab = pluginTab();
+		if (!hook) return null;
+		const definitions = (tab?.getSettingDefinitions?.() ?? []).filter((each) => each.control?.key);
+		if (!saved.settings) saved.settings = { clickSelects: hook.clickSelects(), drawing: hook.isOn(), tab: definitions.map((each) => [each.control.key, tab.getControlValue(each.control.key)]) };
+		if (!saved.run) saved.run = { ...saved.settings, tab: definitions.map((each) => [each.control.key, each.control.defaultValue]) };
+		return hook;
+	};
 	async function settingsBack(want, done) {
 		const hook = hookOf();
 		const tab = pluginTab();
@@ -425,17 +435,11 @@ const SETUP = `(async () => {
 		const left = window.__runCheckSaved;
 		if (left) out.warnings.push('an earlier run never put its setup back: putting back what it saved, at the end');
 		const saved = (window.__runCheckSaved = left ?? { keys: false, panes: null, settings: null });
-		const hook = hookOf();
-		const tab = pluginTab();
-		const definitions = (tab?.getSettingDefinitions?.() ?? []).filter((each) => each.control?.key);
-		if (hook && !left) {
-			saved.settings = { clickSelects: hook.clickSelects(), drawing: hook.isOn(), tab: definitions.map((each) => [each.control.key, tab.getControlValue(each.control.key)]) };
-			if (!saved.settings.clickSelects) out.warnings.push('a click opens a cell: an earlier run left it so');
-		}
+		const hook = keepSettings(saved);
+		if (hook && !left && !saved.settings.clickSelects) out.warnings.push('a click opens a cell: an earlier run left it so');
 		// The checks expect the plugin's settings at their defaults: Freeze tables on freezes every table they draw (11/27).
 		// So the tab's settings go to their defaults for the run, saved, as the tab saves them, and the settings as the run
 		// found them come back at the end, or in the next run if this one is cut off.
-		if (hook && saved.settings && !saved.run) saved.run = { ...saved.settings, tab: definitions.map((each) => [each.control.key, each.control.defaultValue]) };
 		if (hook && saved.run) {
 			const changed = [];
 			await settingsBack(saved.run, changed);
@@ -556,6 +560,8 @@ const BETWEEN = `(async () => {
 		for (let i = 0; i < 50 && !hookOf(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		const settings = [];
+		// Kept here when the plugin wasn't loaded as the run started, such as after a build that didn't load.
+		keepSettings(saved);
 		await settingsBack(saved.run ?? saved.settings, settings);
 		if (settings.length) fixed.push(...settings);
 		return JSON.stringify({ fixed, loaded: !!hookOf() });

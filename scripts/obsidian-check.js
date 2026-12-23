@@ -13156,8 +13156,9 @@
 						const outline = { at: where(view), shown: !!models(view)[0]?.cellElement({ row: 301, column: 1 })?.isConnected };
 						await leave(view);
 						await toRow(600);
-						const calm = await watch(() => gesture(1000, 2000));
-						check('Selects 30: in Table 2000 by 12, with no select column, a scroll at 8,000 px/s shows bars and its rows hold their contents within 0.25 s of the stop, as tall and where they were; a selected cell it passes stays selected; a scroll at 1,000 px/s shows no bars', outlined && fastRight(flat) && flatRows.length === 0 && outline.at === '301,1' && outline.shown && calm.frames > 30 && calm.barFrames === 0 && crashed(view) === 0, { outlined, flat, flatRows, outline, calm });
+						// Text keeps up at this speed, so bars, which select tables show past 3,000 px/s, would only take it away.
+						const calm = await watch(() => gesture(3500, 7000));
+						check('Selects 30: in Table 2000 by 12, with no select column, a scroll at 8,000 px/s shows bars and its rows hold their contents within 0.25 s of the stop, as tall and where they were; a selected cell it passes stays selected; a scroll at 3,500 px/s shows no bars', outlined && fastRight(flat) && flatRows.length === 0 && outline.at === '301,1' && outline.shown && calm.frames > 30 && calm.barFrames === 0 && crashed(view) === 0, { outlined, flat, flatRows, outline, calm });
 
 						await toRow(100);
 						let pressed = null;

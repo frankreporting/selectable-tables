@@ -157,6 +157,14 @@ export class Way {
 /** Faster than this, in px a second, a long table scrolls fast (BMT-215): about three panes a second. */
 export const FAST = 3000;
 /**
+ * A table with no select column turns fast only past this, since its text keeps up until about here: under Baseline, 45
+ * to 60 frames a second and next to nothing blank up to 7,000 px/s, then half a second blank at 8,000 (BMT-217). It
+ * stays fast until it slows to `FAST`, so a scroll near the line doesn't swap bars and text back and forth.
+ */
+export const FAST_TEXT = 7000;
+/** That speed is read over at least this many ms: read over less, a scroll at 4,500 px/s passed it now and then. */
+export const FAST_TEXT_SPAN = 150;
+/**
  * A scroll's speed is read against its draws since it started, of the last this many ms at most. A pause is a frame in
  * which the note didn't scroll, not a long frame: a fast scroll's frames can take a few hundred ms on a busy computer,
  * and reading one as a pause drew every row's pills mid-scroll.
@@ -182,18 +190,18 @@ export class Speed {
 
 	/**
 	 * Takes where the pane's top is, down from the body's top, at a draw the note's scroll asked for, at `time` in ms, and
-	 * says whether it scrolls faster than `FAST`; null when the read says nothing, for a scroll that didn't move the pane,
+	 * says whether it scrolls faster than `limit`, over at least `span` ms if one is given; null when the read says nothing, for a scroll that didn't move the pane,
 	 * as the note's own move when rows take their real heights, or a scroll held up while the page was busy.
 	 */
-	read(time: number, top: number): boolean | null {
+	read(time: number, top: number, limit = FAST, span = 0): boolean | null {
 		const last = this.reads[this.reads.length - 1];
 		if (last && Math.abs(top - last.top) < 1 && time - last.time < SPEED_SPAN) return null;
 		const reads = this.reads.filter((read) => time - read.time < SPEED_SPAN && time > read.time);
 		// The newest read at least `SPEED_MIN` before, else the oldest there is.
 		let since = reads[0];
-		for (const read of reads) if (time - read.time >= SPEED_MIN) since = read;
+		for (const read of reads) if (time - read.time >= Math.max(SPEED_MIN, span)) since = read;
 		reads.push({ time, top });
 		this.reads = reads;
-		return !!since && (Math.abs(top - since.top) / (time - since.time)) * 1000 > FAST;
+		return !!since && time - since.time >= span && (Math.abs(top - since.top) / (time - since.time)) * 1000 > limit;
 	}
 }

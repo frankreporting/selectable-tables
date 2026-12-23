@@ -19,7 +19,7 @@ import { blockCount, blockHeight, blockOf, blockRows, blockSpans, bodyLayout, to
 import { EMPTY_BASE, EMPTY_EVEN, EMPTY_ODD, emptyRows } from './empty-rows';
 import { domOf, looseDiv } from './dom';
 import { BOX_CLASS, BOX_ID, turned } from './boxes';
-import { covers, Heights, keptDrawn, type Reach, type RowRange, Speed, type Visible, wanted, Way } from './heights';
+import { covers, Heights, keptDrawn, type Reach, type RowRange, FAST, FAST_TEXT, FAST_TEXT_SPAN, Speed, type Visible, wanted, Way } from './heights';
 import { measure, measureContent } from './metrics';
 import { timed } from './profile';
 import { type LineMatch, type Match, MATCH_SELECTOR, matchSpans, paintMatches } from './matches';
@@ -2640,7 +2640,9 @@ export class Model implements Span, DrawnTable, DragTable {
 		const scrolled = this.byScroll;
 		this.byScroll = false;
 		if (!scrolled) return this.fast;
-		const read = this.speed.read(performance.now(), top);
+		// Pills fall behind sooner than text, so a table with none shows its text until a faster scroll.
+		const text = !this.fast && !hasSelects(this.selects);
+		const read = this.speed.read(performance.now(), top, text ? FAST_TEXT : FAST, text ? FAST_TEXT_SPAN : 0);
 		if (read === null) return this.fast;
 		const fast = read && this.byInput && this.count > WHOLE;
 		this.fast = fast;

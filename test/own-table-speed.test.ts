@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FAST, Speed, SPEED_SPAN } from '../src/own-table/heights';
+import { FAST, FAST_TEXT, FAST_TEXT_SPAN, Speed, SPEED_SPAN } from '../src/own-table/heights';
 
 /** Reads a steady scroll at `pxPerSecond`, a frame each `frame` ms from `from` ms, and gives back each read. */
 function steady(speed: Speed, pxPerSecond: number, frames: number, frame = 16, from = 0, top = 0): (boolean | null)[] {
@@ -60,4 +60,19 @@ test('a scroll slowing down reads slow once it has slowed', () => {
 	const slow = reads.indexOf(false, 1);
 	assert.ok(slow > 10, `slow at ${slow}`);
 	assert.ok(reads.slice(slow).every((read) => read === false));
+});
+
+test('a table of text turns fast past 7,000 px/s, read over 150 ms (BMT-217)', () => {
+	const read = (speed: number) => {
+		const pace = new Speed();
+		return Array.from({ length: 40 }, (_, i) => pace.read(i * 16, (speed * i * 16) / 1000, FAST_TEXT, FAST_TEXT_SPAN));
+	};
+	assert.ok(read(6500).every((fast) => fast === false));
+	const fast = read(8000);
+	assert.ok(fast.slice(0, 10).every((one) => one === false), 'nothing under 150 ms');
+	assert.ok(fast.slice(11).every((one) => one === true));
+	// One long jump, as after a slow frame, doesn't pass for a fast scroll.
+	const pace = new Speed();
+	const tops = [0, 72, 144, 216, 288, 360, 432, 504, 576, 648, 720, 1100, 1172];
+	assert.ok(tops.every((top, i) => pace.read(i * 16, top, FAST_TEXT, FAST_TEXT_SPAN) === false));
 });

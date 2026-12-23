@@ -161,7 +161,7 @@ Obsidian gives plugins no way to draw tables in its place, so the plugin changes
 - Tables inside callouts or list items aren't drawn as tables in the editor, as without the plugin.
 - Other plugins that work with the tables Obsidian draws in Live Preview won't find them in a note, since the plugin draws its own there.
 - On phones and tablets, frozen rows and columns don't pin yet.
-- While you scroll fast through a table of more than 100 rows, rows that come in show gray bars in place of their text, and their contents come in together as the scroll slows or stops.
+- While you scroll through a table of more than 100 rows too fast for its text to keep up, rows that come in show gray bars in place of it, and their contents come in together as the scroll slows or stops. A table with select columns shows them sooner, since pills take longer to draw.
 - A very fast flick or a free-spinning mouse wheel can run past the rows drawn: the table shows empty rows there, with its lines and stripes, until they fill in, and in the fastest moments a blank strip beyond them.
 - Typing an accent or an input method's first key on a selected cell only opens it.
 

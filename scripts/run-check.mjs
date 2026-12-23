@@ -22,15 +22,16 @@
 // run), what earlier runs and probes left (a debugger, hidden editors, menus, dialogs, link previews, extra panes),
 // closed and named, and the build, reloaded from disk. The run starts in a new tab. It stops before starting when the
 // window isn't minimized, when a check script is still running there and won't stop, or when the window is still slow
-// after all that: reopening it is what clears the rest, such as a probe's change to the page's own functions. It warns about a theme, snippets or changed sample notes,
-// which it leaves alone. Between sections it does the same cleanup again, puts back the theme, light or dark, snippets and hotkeys as the
-// run found them, and the plugin's settings and the zoom as the run set them, reloads the plugin, and names what the
-// section before had left. It takes the timing lock (/tmp/obsidian-timing.lock) for the whole run, waiting within the
-// deadline while another chat holds it. Afterwards it puts back the hotkeys from hotkeys.json, the plugin's settings
-// and the zoom as it found them, the panes, the throttling and the menus, detaches the debugger, leaves nothing to undo
-// in any note, the vault's own earlier edits included, writes every section's results to check-results.json, and
-// releases the lock, whatever happened. The summary at the end lists the misses that are new, then those
-// scripts/known-misses.json says master has too, each with its issue. A known miss still counts as a miss. Exit codes: 0 all passed, 1 some failed, 2 a section
+// after all that: reopening it is what clears the rest, such as a probe's change to the page's own functions. It warns
+// about a theme, snippets or changed sample notes, which it leaves alone. Between sections it does the same cleanup
+// again, puts back the theme, light or dark, snippets and hotkeys as the run found them, and the plugin's settings and
+// the zoom as the run set them, reloads the plugin, and names what the section before had left. It takes the timing
+// lock (/tmp/obsidian-timing.lock) for the whole run, waiting within the deadline while another chat holds it.
+// Afterwards it puts back the hotkeys from hotkeys.json, the plugin's settings and the zoom as it found them, the
+// panes, the throttling and the menus, detaches the debugger, leaves nothing to undo in any note, the vault's own
+// earlier edits included, writes every section's results to check-results.json, and releases the lock, whatever
+// happened. The summary at the end lists the misses that are new, then those scripts/known-misses.json says master has
+// too, each with its issue. A known miss still counts as a miss. Exit codes: 0 all passed, 1 some failed, 2 a section
 // gave no results and the run couldn't go on (the window stopped answering, or a section wouldn't stop), or the
 // deadline cut it short, 3 the setup stopped it.
 import { spawnSync } from 'node:child_process';
@@ -413,73 +414,73 @@ const HELPERS = `
 const SETUP = `(async () => {
 	${HELPERS}
 	return alone(async () => {
-	const out = { fixed: [], warnings: [] };
-	out.minimized = win.isMinimized();
-	if (!out.minimized && !${args.includes('--minimize')}) return JSON.stringify({ ...out, stop: 'the window is in front: minimizing it changes the screen, so it needs an OK first (then run with --minimize)' });
-	// A window of its own can't be closed while minimized, or put back without showing on the screen, so the panes can't be
-	// put back as a whole while one is open. One pane alone can.
-	if (popouts() && rootLeaves().length > 1) return JSON.stringify({ ...out, stop: 'a note is open in a window of its own, and the main window has several tabs or panes: close either first' });
-	if (popouts()) out.warnings.push('a note is open in a window of its own, left open: its editor updates with every change to that note');
-	// A run that never put its setup back left what it saved: that's the vault as it really was, so it's kept.
-	const left = window.__runCheckSaved;
-	if (left) out.warnings.push('an earlier run never put its setup back: putting back what it saved, at the end');
-	const saved = (window.__runCheckSaved = left ?? { keys: false, panes: null, settings: null });
-	const hook = hookOf();
-	const tab = pluginTab();
-	const definitions = (tab?.getSettingDefinitions?.() ?? []).filter((each) => each.control?.key);
-	if (hook && !left) {
-		saved.settings = { clickSelects: hook.clickSelects(), drawing: hook.isOn(), tab: definitions.map((each) => [each.control.key, tab.getControlValue(each.control.key)]) };
-		if (!saved.settings.clickSelects) out.warnings.push('a click opens a cell: an earlier run left it so');
-	}
-	// The checks expect the plugin's settings at their defaults: Freeze tables on freezes every table they draw (11/27).
-	// So the tab's settings go to their defaults for the run, saved, as the tab saves them, and the settings as the run
-	// found them come back at the end, or in the next run if this one is cut off.
-	if (hook && saved.settings && !saved.run) saved.run = { ...saved.settings, tab: definitions.map((each) => [each.control.key, each.control.defaultValue]) };
-	if (hook && saved.run) {
-		const changed = [];
-		await settingsBack(saved.run, changed);
-		if (changed.length) out.fixed.push("the plugin's settings at their defaults for the run, put back at the end: " + changed.map((each) => each.replace(/^the setting /, '')).join(', '));
-	}
-	// Obsidian draws its own menus for the run, inside the window: a Mac's own menus show on the screen even with the
-	// window minimized, where Brian can click them by accident (11/25). Unsaved, and put back afterwards.
-	const config = app.vault.config;
-	if (saved.menus === undefined) saved.menus = { had: Object.hasOwn(config, 'nativeMenus'), value: config.nativeMenus };
-	if (config.nativeMenus !== false) {
-		config.nativeMenus = false;
-		out.fixed.push('Obsidian draws its own menus, inside the window, for the run, unsaved');
-	}
-	// The setting takes effect only through this.
-	app.updateUseNativeMenu?.();
-	if (await emulateFocus()) out.fixed.push('detached a leftover debugger, with anything it had slowed or resized');
-	if (!out.minimized) {
-		win.minimize();
-		out.fixed.push('minimized the window');
-	}
-	for (const name of clearFlags(true)) out.fixed.push('cleared ' + name);
-	// The checks press keys as Obsidian binds them by default. customKeys hands out a copy, so the keys come off through
-	// removeHotkeys, which changes only memory; hotkeys.json is read back at the end.
-	const ids = setKeysAside();
-	if (ids.length || left?.keys) {
-		saved.keys = true;
-	}
-	if (ids.length) {
-		out.fixed.push('set aside custom hotkeys, unsaved: ' + ids.join(', '));
-	}
-	if (saved.zoom === undefined) saved.zoom = frame.getZoomLevel();
-	if (await zoomTo(0)) out.fixed.push('zoom at 100% for the run, from ' + Math.round(Math.pow(1.2, saved.zoom) * 100) + '%, put back at the end');
-	// The panes as they are, before anything is closed: one on its own is put back in its place, several as a layout.
-	const leaves = rootLeaves();
-	if (!saved.panes) saved.panes = leaves.length === 1 && !saved.layout ? { only: leaves[0].getViewState() } : { layout: saved.layout ?? app.workspace.getLayout() };
-	await closePopups(out.fixed);
-	await closeHidden(out.fixed);
-	const before = await freshTab();
-	if (before > 1) out.fixed.push('closed ' + (before - 1) + ' extra pane(s)');
-	if (!clearUndo()) out.warnings.push("this Obsidian keeps notes' undo histories another way: Cmd+Z may reach the run's edits");
-	if (!saved.look) saved.look = { theme: app.customCss.theme ?? '', base: app.vault.getConfig('theme'), snippets: [...(app.customCss.enabledSnippets ?? [])].sort() };
-	if (saved.look.theme) out.warnings.push('a theme is on: ' + saved.look.theme);
-	if (saved.look.snippets.length) out.warnings.push('snippets are on: ' + saved.look.snippets.join(', '));
-	out.theme = saved.look.theme;
-	return JSON.stringify(out);
+		const out = { fixed: [], warnings: [] };
+		out.minimized = win.isMinimized();
+		if (!out.minimized && !${args.includes('--minimize')}) return JSON.stringify({ ...out, stop: 'the window is in front: minimizing it changes the screen, so it needs an OK first (then run with --minimize)' });
+		// A window of its own can't be closed while minimized, or put back without showing on the screen, so the panes can't be
+		// put back as a whole while one is open. One pane alone can.
+		if (popouts() && rootLeaves().length > 1) return JSON.stringify({ ...out, stop: 'a note is open in a window of its own, and the main window has several tabs or panes: close either first' });
+		if (popouts()) out.warnings.push('a note is open in a window of its own, left open: its editor updates with every change to that note');
+		// A run that never put its setup back left what it saved: that's the vault as it really was, so it's kept.
+		const left = window.__runCheckSaved;
+		if (left) out.warnings.push('an earlier run never put its setup back: putting back what it saved, at the end');
+		const saved = (window.__runCheckSaved = left ?? { keys: false, panes: null, settings: null });
+		const hook = hookOf();
+		const tab = pluginTab();
+		const definitions = (tab?.getSettingDefinitions?.() ?? []).filter((each) => each.control?.key);
+		if (hook && !left) {
+			saved.settings = { clickSelects: hook.clickSelects(), drawing: hook.isOn(), tab: definitions.map((each) => [each.control.key, tab.getControlValue(each.control.key)]) };
+			if (!saved.settings.clickSelects) out.warnings.push('a click opens a cell: an earlier run left it so');
+		}
+		// The checks expect the plugin's settings at their defaults: Freeze tables on freezes every table they draw (11/27).
+		// So the tab's settings go to their defaults for the run, saved, as the tab saves them, and the settings as the run
+		// found them come back at the end, or in the next run if this one is cut off.
+		if (hook && saved.settings && !saved.run) saved.run = { ...saved.settings, tab: definitions.map((each) => [each.control.key, each.control.defaultValue]) };
+		if (hook && saved.run) {
+			const changed = [];
+			await settingsBack(saved.run, changed);
+			if (changed.length) out.fixed.push("the plugin's settings at their defaults for the run, put back at the end: " + changed.map((each) => each.replace(/^the setting /, '')).join(', '));
+		}
+		// Obsidian draws its own menus for the run, inside the window: a Mac's own menus show on the screen even with the
+		// window minimized, where Brian can click them by accident (11/25). Unsaved, and put back afterwards.
+		const config = app.vault.config;
+		if (saved.menus === undefined) saved.menus = { had: Object.hasOwn(config, 'nativeMenus'), value: config.nativeMenus };
+		if (config.nativeMenus !== false) {
+			config.nativeMenus = false;
+			out.fixed.push('Obsidian draws its own menus, inside the window, for the run, unsaved');
+		}
+		// The setting takes effect only through this.
+		app.updateUseNativeMenu?.();
+		if (await emulateFocus()) out.fixed.push('detached a leftover debugger, with anything it had slowed or resized');
+		if (!out.minimized) {
+			win.minimize();
+			out.fixed.push('minimized the window');
+		}
+		for (const name of clearFlags(true)) out.fixed.push('cleared ' + name);
+		// The checks press keys as Obsidian binds them by default. customKeys hands out a copy, so the keys come off through
+		// removeHotkeys, which changes only memory; hotkeys.json is read back at the end.
+		const ids = setKeysAside();
+		if (ids.length || left?.keys) {
+			saved.keys = true;
+		}
+		if (ids.length) {
+			out.fixed.push('set aside custom hotkeys, unsaved: ' + ids.join(', '));
+		}
+		if (saved.zoom === undefined) saved.zoom = frame.getZoomLevel();
+		if (await zoomTo(0)) out.fixed.push('zoom at 100% for the run, from ' + Math.round(Math.pow(1.2, saved.zoom) * 100) + '%, put back at the end');
+		// The panes as they are, before anything is closed: one on its own is put back in its place, several as a layout.
+		const leaves = rootLeaves();
+		if (!saved.panes) saved.panes = leaves.length === 1 && !saved.layout ? { only: leaves[0].getViewState() } : { layout: saved.layout ?? app.workspace.getLayout() };
+		await closePopups(out.fixed);
+		await closeHidden(out.fixed);
+		const before = await freshTab();
+		if (before > 1) out.fixed.push('closed ' + (before - 1) + ' extra pane(s)');
+		if (!clearUndo()) out.warnings.push("this Obsidian keeps notes' undo histories another way: Cmd+Z may reach the run's edits");
+		if (!saved.look) saved.look = { theme: app.customCss.theme ?? '', base: app.vault.getConfig('theme'), snippets: [...(app.customCss.enabledSnippets ?? [])].sort() };
+		if (saved.look.theme) out.warnings.push('a theme is on: ' + saved.look.theme);
+		if (saved.look.snippets.length) out.warnings.push('snippets are on: ' + saved.look.snippets.join(', '));
+		out.theme = saved.look.theme;
+		return JSON.stringify(out);
 	});
 })()`;
 
@@ -525,39 +526,39 @@ function slowness() {
 const BETWEEN = `(async () => {
 	${HELPERS}
 	return alone(async () => {
-	const saved = window.__runCheckSaved;
-	const fixed = [];
-	if (!saved) return JSON.stringify({ fixed, lost: true });
-	for (const name of clearFlags()) fixed.push('cleared ' + name);
-	const ids = setKeysAside();
-	if (ids.length) fixed.push('set aside hotkeys again: ' + ids.join(', '));
-	await emulateFocus();
-	await closePopups(fixed);
-	await closeHidden(fixed);
-	const panes = await freshTab();
-	if (panes > 1) fixed.push('closed ' + (panes - 1) + ' extra pane(s)');
-	clearUndo();
-	await lookBack(saved.look, fixed);
-	if (app.vault.config.nativeMenus !== false) {
-		app.vault.config.nativeMenus = false;
-		app.updateUseNativeMenu?.();
-		fixed.push('Obsidian\\'s own menus again');
-	}
-	if (!win.isMinimized()) {
-		win.minimize();
-		fixed.push('minimized the window again');
-	}
-	if (await zoomTo(0)) fixed.push('zoom, back to 100%');
-	// The plugin reloaded from disk, so nothing a section changed in it reaches the next one.
-	await app.plugins.disablePlugin('selectable-tables');
-	await app.plugins.loadManifests();
-	await app.plugins.enablePlugin('selectable-tables');
-	for (let i = 0; i < 50 && !hookOf(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
-	await new Promise((resolve) => setTimeout(resolve, 500));
-	const settings = [];
-	await settingsBack(saved.run ?? saved.settings, settings);
-	if (settings.length) fixed.push(...settings);
-	return JSON.stringify({ fixed, loaded: !!hookOf() });
+		const saved = window.__runCheckSaved;
+		const fixed = [];
+		if (!saved) return JSON.stringify({ fixed, lost: true });
+		for (const name of clearFlags()) fixed.push('cleared ' + name);
+		const ids = setKeysAside();
+		if (ids.length) fixed.push('set aside hotkeys again: ' + ids.join(', '));
+		await emulateFocus();
+		await closePopups(fixed);
+		await closeHidden(fixed);
+		const panes = await freshTab();
+		if (panes > 1) fixed.push('closed ' + (panes - 1) + ' extra pane(s)');
+		clearUndo();
+		await lookBack(saved.look, fixed);
+		if (app.vault.config.nativeMenus !== false) {
+			app.vault.config.nativeMenus = false;
+			app.updateUseNativeMenu?.();
+			fixed.push('Obsidian\\'s own menus again');
+		}
+		if (!win.isMinimized()) {
+			win.minimize();
+			fixed.push('minimized the window again');
+		}
+		if (await zoomTo(0)) fixed.push('zoom, back to 100%');
+		// The plugin reloaded from disk, so nothing a section changed in it reaches the next one.
+		await app.plugins.disablePlugin('selectable-tables');
+		await app.plugins.loadManifests();
+		await app.plugins.enablePlugin('selectable-tables');
+		for (let i = 0; i < 50 && !hookOf(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		const settings = [];
+		await settingsBack(saved.run ?? saved.settings, settings);
+		if (settings.length) fixed.push(...settings);
+		return JSON.stringify({ fixed, loaded: !!hookOf() });
 	});
 })()`;
 
@@ -565,73 +566,73 @@ const BETWEEN = `(async () => {
 const restoreCode = (keysOnly) => `(async () => {
 	${HELPERS}
 	return alone(async () => {
-	const saved = window.__runCheckSaved;
-	const done = [];
-	// A check script still running would lose its flags and focus: it's asked to stop first, and left alone if it won't.
-	let stillRunning = false;
-	if (window.__checkProgress?.running) {
-		if (!window.__checkStop) window.__checkStop = 'the run is ending';
-		for (let i = 0; i < 90 && window.__checkProgress?.running; i++) await new Promise((resolve) => setTimeout(resolve, 1000));
-		stillRunning = !!window.__checkProgress?.running;
-		done.push(stillRunning ? 'nothing but the hotkeys: a check script is still running in the window' : 'stopped a check script still running');
-	}
-	if (saved?.keys) {
-		await app.hotkeyManager.load();
-		app.hotkeyManager.bake();
-		app.appMenuBarManager?.requestRender?.();
-		done.push('hotkeys, from hotkeys.json');
-	}
-	if (${keysOnly} || stillRunning) return JSON.stringify({ done, stillRunning });
-	clearFlags();
-	const panes = saved?.panes;
-	if (panes) {
-		await emulateFocus();
-		await closePopups([]);
-		await closeHidden([]);
-		// Cleared while a note is sure to be open, and again below once the panes are back, since closing one saves its history.
-		await freshTab();
-		clearUndo();
-		if (panes.layout && !popouts()) await app.workspace.changeLayout(panes.layout);
-		else if (panes.only) {
-			await rootLeaves()[0]?.setViewState(panes.only);
-			if (panes.only.pinned) rootLeaves()[0]?.setPinned(true);
+		const saved = window.__runCheckSaved;
+		const done = [];
+		// A check script still running would lose its flags and focus: it's asked to stop first, and left alone if it won't.
+		let stillRunning = false;
+		if (window.__checkProgress?.running) {
+			if (!window.__checkStop) window.__checkStop = 'the run is ending';
+			for (let i = 0; i < 90 && window.__checkProgress?.running; i++) await new Promise((resolve) => setTimeout(resolve, 1000));
+			stillRunning = !!window.__checkProgress?.running;
+			done.push(stillRunning ? 'nothing but the hotkeys: a check script is still running in the window' : 'stopped a check script still running');
 		}
-		await pause(500);
-		// Putting a layout back is what can leave a hidden editor.
-		await closeHidden([]);
-		done.push(panes.layout && popouts() ? 'not the panes, since a note is now open in a window of its own' : 'panes');
-		if (clearUndo()) done.push('nothing left to undo');
-	}
-	// Without the plugin there's nowhere to put its settings back, and what the run saved is the only copy of them.
-	if (saved?.settings && !hookOf()) {
-		await app.plugins.enablePlugin('selectable-tables');
-		for (let i = 0; i < 50 && !hookOf(); i++) await pause(100);
-	}
-	const lost = !!saved?.settings && !hookOf();
-	await settingsBack(saved?.settings, done);
-	await lookBack(saved?.look, done);
-	if (typeof saved?.zoom === 'number' && (await zoomTo(saved.zoom))) done.push('zoom');
-	if (debug.isAttached()) {
-		debug.detach();
-		done.push('debugger');
-	}
-	if (saved?.menus) {
-		if (saved.menus.had) app.vault.config.nativeMenus = saved.menus.value;
-		else delete app.vault.config.nativeMenus;
-		app.updateUseNativeMenu?.();
-		done.push('menus');
-		// A check that sets a theme saves the whole config, the run's menus included: then the file is saved back too.
-		const onDisk = (await app.vault.readConfigJson('appearance')) ?? {};
-		if (onDisk.nativeMenus !== app.vault.config.nativeMenus) {
-			await app.vault.saveConfig();
-			done.push('the saved menus setting');
+		if (saved?.keys) {
+			await app.hotkeyManager.load();
+			app.hotkeyManager.bake();
+			app.appMenuBarManager?.requestRender?.();
+			done.push('hotkeys, from hotkeys.json');
 		}
-	}
-	win.webContents.setBackgroundThrottling(true);
-	// Kept for the next run to put back, once the plugin loads again.
-	if (lost) window.__runCheckSaved = { keys: false, panes: null, settings: saved.settings };
-	else delete window.__runCheckSaved;
-	return JSON.stringify({ done, lost, minimized: win.isMinimized() });
+		if (${keysOnly} || stillRunning) return JSON.stringify({ done, stillRunning });
+		clearFlags();
+		const panes = saved?.panes;
+		if (panes) {
+			await emulateFocus();
+			await closePopups([]);
+			await closeHidden([]);
+			// Cleared while a note is sure to be open, and again below once the panes are back, since closing one saves its history.
+			await freshTab();
+			clearUndo();
+			if (panes.layout && !popouts()) await app.workspace.changeLayout(panes.layout);
+			else if (panes.only) {
+				await rootLeaves()[0]?.setViewState(panes.only);
+				if (panes.only.pinned) rootLeaves()[0]?.setPinned(true);
+			}
+			await pause(500);
+			// Putting a layout back is what can leave a hidden editor.
+			await closeHidden([]);
+			done.push(panes.layout && popouts() ? 'not the panes, since a note is now open in a window of its own' : 'panes');
+			if (clearUndo()) done.push('nothing left to undo');
+		}
+		// Without the plugin there's nowhere to put its settings back, and what the run saved is the only copy of them.
+		if (saved?.settings && !hookOf()) {
+			await app.plugins.enablePlugin('selectable-tables');
+			for (let i = 0; i < 50 && !hookOf(); i++) await pause(100);
+		}
+		const lost = !!saved?.settings && !hookOf();
+		await settingsBack(saved?.settings, done);
+		await lookBack(saved?.look, done);
+		if (typeof saved?.zoom === 'number' && (await zoomTo(saved.zoom))) done.push('zoom');
+		if (debug.isAttached()) {
+			debug.detach();
+			done.push('debugger');
+		}
+		if (saved?.menus) {
+			if (saved.menus.had) app.vault.config.nativeMenus = saved.menus.value;
+			else delete app.vault.config.nativeMenus;
+			app.updateUseNativeMenu?.();
+			done.push('menus');
+			// A check that sets a theme saves the whole config, the run's menus included: then the file is saved back too.
+			const onDisk = (await app.vault.readConfigJson('appearance')) ?? {};
+			if (onDisk.nativeMenus !== app.vault.config.nativeMenus) {
+				await app.vault.saveConfig();
+				done.push('the saved menus setting');
+			}
+		}
+		win.webContents.setBackgroundThrottling(true);
+		// Kept for the next run to put back, once the plugin loads again.
+		if (lost) window.__runCheckSaved = { keys: false, panes: null, settings: saved.settings };
+		else delete window.__runCheckSaved;
+		return JSON.stringify({ done, lost, minimized: win.isMinimized() });
 	});
 })()`;
 

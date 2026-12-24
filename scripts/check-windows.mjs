@@ -339,7 +339,8 @@ export async function runInWindows({ sections, count, repo, testVault, issue, sc
 			if (waited(answer)) break;
 			if (answer.code !== 0 || stopped) continue;
 			const id = listedVaults().find((each) => each.path === copy)?.id ?? nameOf(n);
-			const sized = json(evaluate(SIZE_COPY, 20_000, id));
+			// Asked twice, since Obsidian's CLI now and then loses an answer.
+			const sized = json(evaluate(SIZE_COPY, 20_000, id)) ?? json(evaluate(SIZE_COPY, 20_000, id));
 			if (sized?.hidden) opened.push({ n, id });
 			else say(`${nameOf(n)} ${sized ? "isn't hidden" : 'gave no answer when it was sized'}, so it gets no sections`);
 		}

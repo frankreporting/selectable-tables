@@ -128,6 +128,16 @@ const json = (answer) => {
 		return null;
 	}
 };
+/**
+ * The answer to code that's safe to run twice, asked again when it's lost. Obsidian's CLI now and then loses one while
+ * other calls are on: 8 of 3,400, their windows fine (BMT-191). A window that doesn't answer a short call isn't asked again.
+ */
+const ask = (code, ms) => {
+	const answer = json(evaluate(code, ms));
+	if (answer || !evaluate('1', 10_000).ok) return answer;
+	say("Obsidian's command line lost an answer: asking again");
+	return json(evaluate(code, ms));
+};
 
 // The timing lock --------------------------------------------------------------------------------------------------
 
@@ -546,7 +556,7 @@ const SPEED = `(async () => {
 
 /** Why the window is too slow to run the checks in, or null. */
 function slowness() {
-	const speed = json(evaluate(SPEED, 30_000));
+	const speed = ask(SPEED, 30_000);
 	if (!speed) return "it didn't answer within 30 s";
 	const gb = (speed.memory / 1e9).toFixed(1);
 	if (speed.frames < FRAMES) return `it draws ${speed.frames} frames a second, and a healthy one 60 or more`;
@@ -670,6 +680,7 @@ const restoreCode = (keysOnly) => `(async () => {
 		// Kept for the next run to put back, once the plugin loads again.
 		if (lost) window.__runCheckSaved = { keys: false, panes: null, settings: saved.settings };
 		else delete window.__runCheckSaved;
+		delete window.__runCheckStarted;
 		return JSON.stringify({ done, lost, offScreen: offScreen() });
 	});
 })()`;
@@ -707,7 +718,10 @@ async function watchSection(section, file) {
 	const before = existsSync(file) ? statSync(file).mtimeMs : 0;
 	const flags = flagsFor(section);
 	const sectionStart = Date.now();
-	const start = evaluate(`(() => {
+	// Started once, however often it's asked.
+	const startCode = `(() => {
+		if (window.__runCheckStarted === ${sectionStart}) return 'started';
+		window.__runCheckStarted = ${sectionStart};
 		${flags.map((flag) => `window.${flag} = true;`).join(' ')}
 		window.__checkProgress = { running: true, count: 0, last: 'queued', at: Date.now(), queued: true };
 		// A script that can't be read or throws before it starts reports that, rather than staying queued.
@@ -721,7 +735,9 @@ async function watchSection(section, file) {
 			}
 		}, 50);
 		return 'started';
-	})()`);
+	})()`;
+	let start = evaluate(startCode);
+	if (!start.ok && evaluate('1', 10_000).ok) start = evaluate(startCode);
 	if (!start.ok) return { results: [], ended: `didn't start: ${start.why}`, fatal: true };
 	const written = () => existsSync(file) && statSync(file).mtimeMs > before;
 	// The file can be caught as it's written, so a read that doesn't parse waits and tries again.
@@ -975,7 +991,7 @@ async function main() {
 	let keysBefore = null;
 	try {
 		const answer = evaluate(BEFORE, 15_000);
-		const first = json(answer);
+		const first = json(answer) ?? json(evaluate(BEFORE, 15_000));
 		if (!first) {
 			say(`the window gave no answer: ${answer.why ?? answer.value}`);
 			return 2;
@@ -992,7 +1008,7 @@ async function main() {
 		}
 		let copy = null;
 		if (worker) {
-			copy = json(evaluate(COPY_SIZE, 30_000));
+			copy = ask(COPY_SIZE, 30_000);
 			if (!copy) {
 				say('the window gave no answer');
 				return 2;
@@ -1004,7 +1020,7 @@ async function main() {
 		}
 		// Set before the setup's call, which can change the window and still get no answer back.
 		restore = worker ? 'copy' : 'all';
-		const setup = json(evaluate(SETUP, 120_000));
+		const setup = ask(SETUP, 120_000);
 		if (!setup) {
 			say('the setup got no answer from the window');
 			return 2;
@@ -1059,7 +1075,7 @@ async function main() {
 				continue;
 			}
 			// The vault as the run found it, and the plugin reloaded, before every section.
-			const between = json(evaluate(BETWEEN, 120_000));
+			const between = ask(BETWEEN, 120_000);
 			if (!between) {
 				say(`putting the vault back before ${section} got no answer from the window`);
 				code = 2;
@@ -1104,7 +1120,7 @@ async function main() {
 		}
 		if (dirty) {
 			const last = [...report].reverse().find((each) => !each.ended.startsWith('not run'));
-			const after = json(evaluate(BETWEEN, 120_000));
+			const after = ask(BETWEEN, 120_000);
 			if (after?.fixed.length && last) {
 				last.putBack = after.fixed;
 				say(`put back after ${last.section}: ${after.fixed.join('; ')}`);

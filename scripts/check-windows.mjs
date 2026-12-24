@@ -100,6 +100,29 @@ const silentCode = (names, destroy) => `(async () => {
 	return JSON.stringify({ silent });
 })()`;
 
+/**
+ * In a copy's window: up for a second, sized for the checks with its sidebars closed, then minimized again. A narrow pane
+ * fails checks that have nothing wrong. Sized while minimized instead, a window falls to 1 frame a second for good the
+ * next time a sidebar moves, as two sections move one (BMT-191, Obsidian 1.16.2).
+ */
+const SIZE_COPY = `(async () => {
+	const { screen, getCurrentWindow } = require('electron').remote;
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const win = getCurrentWindow();
+	const area = screen.getPrimaryDisplay().workArea;
+	win.restore();
+	for (let i = 0; i < 40 && win.isMinimized(); i++) await pause(25);
+	win.setBounds({ x: area.x, y: area.y, width: Math.min(area.width, 1512), height: Math.min(area.height, 900) });
+	app.workspace.leftSplit?.collapse();
+	app.workspace.rightSplit?.collapse();
+	await pause(400);
+	for (let i = 0; i < 20 && !win.isMinimized(); i++) {
+		win.minimize();
+		await pause(100);
+	}
+	return JSON.stringify({ minimized: win.isMinimized() });
+})()`;
+
 /** In the test vault's window: deletes what Obsidian keeps for a vault by its ID after it's off its list. */
 const forgetCode = (ids) => `(async () => {
 	const ids = ${JSON.stringify(ids)};
@@ -302,15 +325,34 @@ export async function runInWindows({ sections, count, repo, testVault, issue, sc
 				return { code: 3 };
 			}
 			mine.push({ path: copy, name: nameOf(n), issue });
-			const answer = await tool(['open', copy, '--issue', issue, ...flags], (child) => {
-				opening = child;
-			});
-			opening = null;
+			let answer;
+			for (let i = 0; i < 3 && !stopped; i++) {
+				answer = await tool(['open', copy, '--issue', issue, ...flags], (child) => {
+					opening = child;
+				});
+				opening = null;
+				// Asked before the new window's command line was on: asked again, the tool finishes setting it up.
+				if (answer.code !== 1 || !/is open, but not ready/.test(answer.err)) break;
+				await sleep(1000);
+			}
+			if (!answer) break;
 			say(answer.out || answer.err);
 			// A hand test holds the screen: nothing opens until its tester says so.
 			if (answer.code === 2 || (waited(answer) && !opened.length)) return { code: 3 };
 			if (waited(answer)) break;
-			if (answer.code === 0) opened.push({ n, id: listedVaults().find((each) => each.path === copy)?.id ?? nameOf(n) });
+			if (answer.code !== 0 || stopped) continue;
+			const id = listedVaults().find((each) => each.path === copy)?.id ?? nameOf(n);
+			let sized = null;
+			const free = await underFrontLock(`sizing ${nameOf(n)}`, userSaidGo, async () => {
+				sized = json(evaluate(SIZE_COPY, 20_000, id));
+			});
+			if (!free) {
+				say(`another chat, or a hand test, holds the screen, so ${nameOf(n)} couldn't be sized`);
+				if (!opened.length) return { code: 3 };
+				break;
+			}
+			if (sized?.minimized) opened.push({ n, id });
+			else say(`${nameOf(n)} ${sized ? "wouldn't minimize again" : 'gave no answer when it was sized'}, so it gets no sections`);
 		}
 		if (stopped) return { code: 130 };
 		if (!opened.length) return { code: 2 };

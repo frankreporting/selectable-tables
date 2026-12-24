@@ -111,16 +111,16 @@ let checkOpen = worker;
  * One call to the Obsidian CLI, never longer than `ms`: its value, or why there's none. SIGKILL, since a hung call
  * ignored the default SIGTERM for over an hour (BMT-121).
  */
-function cli(command, ms = 20_000) {
-	if (checkOpen && !isOpen(vault)) return { ok: false, why: 'its window is closed' };
-	const run = spawnSync('obsidian', [`vault=${vault}`, ...command], { encoding: 'utf8', timeout: ms, killSignal: 'SIGKILL' });
+function cli(command, ms = 20_000, at = vault) {
+	if (checkOpen && !isOpen(at)) return { ok: false, why: 'its window is closed' };
+	const run = spawnSync('obsidian', [`vault=${at}`, ...command], { encoding: 'utf8', timeout: ms, killSignal: 'SIGKILL' });
 	if (run.error?.code === 'ETIMEDOUT' || run.signal) return { ok: false, why: `Obsidian didn't answer within ${ms / 1000} s` };
 	if (run.error) return { ok: false, why: String(run.error.message ?? run.error) };
 	const out = `${run.stdout ?? ''}${run.stderr ?? ''}`.trim();
 	const line = out.split('\n').reverse().find((each) => each.startsWith('=> '));
 	return line ? { ok: true, value: line.slice(3) } : { ok: run.status === 0, value: out, why: out };
 }
-const evaluate = (code, ms) => cli(['eval', `code=${code}`], ms);
+const evaluate = (code, ms, at) => cli(['eval', `code=${code}`], ms, at);
 const json = (answer) => {
 	try {
 		return answer.ok ? JSON.parse(answer.value) : null;
@@ -843,20 +843,8 @@ async function* sectionsToRun(sections) {
 	}
 }
 
-/**
- * Run in a copy's window first: its sidebars closed, and at least as large as the checks need, since a narrow pane fails
- * checks that have nothing wrong.
- */
-const PREPARE_COPY = `(async () => {
-	const { screen, getCurrentWindow } = require('electron').remote;
-	const win = getCurrentWindow();
-	const area = screen.getPrimaryDisplay().workArea;
-	win.setBounds({ x: area.x, y: area.y, width: Math.min(area.width, 1512), height: Math.min(area.height, 900) });
-	app.workspace.leftSplit?.collapse();
-	app.workspace.rightSplit?.collapse();
-	await new Promise((resolve) => setTimeout(resolve, 1000));
-	return JSON.stringify({ width: window.innerWidth, height: window.innerHeight, minimized: win.isMinimized() });
-})()`;
+/** Run in a copy's window first: the size it draws at, which check-windows.mjs set. */
+const COPY_SIZE = `JSON.stringify({ width: window.innerWidth, height: window.innerHeight })`;
 
 function buildPlugin() {
 	say(`building the plugin in ${repo}`);
@@ -1000,7 +988,7 @@ async function main() {
 		}
 		let copy = null;
 		if (worker) {
-			copy = json(evaluate(PREPARE_COPY, 30_000));
+			copy = json(evaluate(COPY_SIZE, 30_000));
 			if (!copy) {
 				say('the window gave no answer');
 				return 2;

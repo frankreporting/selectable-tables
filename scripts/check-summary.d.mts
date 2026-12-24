@@ -13,10 +13,6 @@ export interface KnownMiss {
 	sometimes?: boolean;
 	seen: { date: string; plugin: string; obsidian: string };
 }
-export interface KnownMisses {
-	issues: Record<string, string>;
-	misses: KnownMiss[];
-}
 export interface Miss {
 	name: string;
 	section?: string;
@@ -30,4 +26,4 @@ export interface Summary {
 	passes: { name: string; issue: string }[];
 }
 export function summarize(results: Result[], known: KnownMiss[], theme: string): Summary;
-export function summaryLines(summary: Summary, issues?: Record<string, string>): string[];
+export function summaryLines(summary: Summary): string[];

@@ -1,8 +1,7 @@
 // The end of a check run in short: which misses are new, and which master's build has too, from known-misses.json.
 // Nothing here touches Obsidian, so test/check-summary.test.ts tests it.
 //
-// known-misses.json is { issues, misses }: issues says in plain words what's wrong, by the Linear issue that will fix it.
-// A known miss, one check that fails, is { name, error?, section?, themes?, issue, sometimes?, seen }:
+// A known miss is { name, error?, section?, themes?, issue, sometimes?, seen }:
 //   name       how the check's name starts, far enough to tell it from others with the same number
 //   error      how the error starts that the check stops its section with, when it can
 //   section    the section that error ends, for an error that doesn't name its check
@@ -42,36 +41,20 @@ export function summarize(results, known, theme) {
 	return summary;
 }
 
-/** A check's label, such as Own 115, and what it checks, on one line. */
-function parts(name) {
+/** A name on one line: its number, then what it checks, cut short at a word. */
+function short(name) {
 	const [, label, rest] = /^([A-Z][A-Za-z]* [A-Z]?\d+[a-z]?):? (.*)$/s.exec(name) ?? [null, '', name];
-	return { label, text: rest.replace(/\s+/g, ' ') };
+	const text = rest.replace(/\s+/g, ' ');
+	return `${label.padEnd(10)} ${text.length > 90 ? `${text.slice(0, 90).replace(/\s+\S*$/, '')}…` : text}`.trimStart();
 }
 
-const count = (n) => `${n} check${n === 1 ? '' : 's'}`;
-
-/** The summary as the lines a run ends with: new failures in full, then the known ones by the issue that will fix them. */
-export function summaryLines(summary, issues = {}) {
+/** The summary as the lines a run ends with. */
+export function summaryLines(summary) {
 	const missed = summary.new.length + summary.known.length;
-	const lines = [`${count(summary.checks)}, ${missed ? `${missed} failed: ${summary.new.length} new, ${summary.known.length} already failing on master` : 'none failed'}`];
-	const early = [...new Set([...summary.new, ...summary.known].filter((miss) => miss.ended).map((miss) => miss.section))];
-	if (early.length) lines.push(`NOT ALL RAN: ${early.join(', ')} stopped early, so the checks left there weren't tested.`);
-	const stopped = (miss) => `It stopped the ${miss.section} section early, so the checks after it didn't run.`;
-	if (summary.new.length) lines.push('', 'NEW, so look at these:');
-	for (const miss of summary.new) {
-		const { label, text } = parts(miss.name);
-		lines.push(`  ${label ? `${label}: ` : ''}${text}`);
-		if (miss.ended) lines.push(`    ${stopped(miss)}`);
-	}
-	if (summary.known.length) lines.push('', 'Already failing on master, by the issue that will fix them:');
-	for (const issue of [...new Set(summary.known.map((miss) => miss.issue))].sort()) {
-		const misses = summary.known.filter((miss) => miss.issue === issue);
-		lines.push(`  ${issue}, ${count(misses.length)}: ${issues[issue] ?? ''}`.trimEnd());
-		const labels = [...new Set(misses.map((miss) => parts(miss.name).label).filter(Boolean))];
-		if (labels.length) lines.push(`    ${labels.join(', ')}`);
-		for (const miss of misses.filter((each) => each.ended)) lines.push(`    ${stopped(miss).replace('It', parts(miss.name).label || 'An error')}`);
-	}
-	if (summary.passes.length) lines.push('', 'Passes now, so take it off scripts/known-misses.json:');
-	for (const pass of summary.passes) lines.push(`  ${pass.name.replace(/\s+/g, ' ')} (${pass.issue})`);
+	const lines = [`${summary.checks} checks, ${missed ? `${missed} missed: ${summary.new.length} new, ${summary.known.length} known on master` : 'none missed'}`];
+	const ending = (miss) => (miss.ended ? `; it ended the ${miss.section} section, so the checks after it didn't run` : '');
+	for (const miss of summary.new) lines.push(`NEW    ${short(miss.name)}${ending(miss)}`);
+	for (const miss of summary.known) lines.push(`known  ${short(miss.name)} (${miss.issue})${ending(miss)}`);
+	for (const pass of summary.passes) lines.push(`passes ${short(pass.name)} (${pass.issue}): it's on the list of known misses, and can come off`);
 	return lines;
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summarize, summaryLines, type KnownMiss, type KnownMisses, type Result } from '../scripts/check-summary.mjs';
+import { summarize, summaryLines, type KnownMiss, type Result } from '../scripts/check-summary.mjs';
 
 const seen = { date: '2026-12-23', plugin: 'abc1234', obsidian: '1.16.2' };
 const known: KnownMiss[] = [
@@ -31,9 +31,8 @@ test('an error that ended a section is known by the check it names, and says the
 	assert.equal(summary.known[0]?.issue, 'BMT-2');
 	assert.equal(summary.new[0]?.name, 'no table found');
 	const lines = summaryLines(summary);
-	assert.equal(lines[1], "NOT ALL RAN: cells stopped early, so the checks left there weren't tested.");
-	assert.ok(lines.includes("    It stopped the cells section early, so the checks after it didn't run."));
-	assert.ok(lines.includes("    Own 144 stopped the cells section early, so the checks after it didn't run."));
+	assert.match(lines[1] ?? '', /^NEW {4}no table found; it ended the cells section, so the checks after it didn't run$/);
+	assert.match(lines[2] ?? '', /^known {2}Own 144 {4}row 1000 was not drawn \(BMT-2\); it ended the cells section/);
 });
 
 test('an error that names no check is known only in the section it is listed for', () => {
@@ -51,25 +50,15 @@ test('a known miss that passes can come off the list, unless it misses only some
 	assert.deepEqual(passes(pass('Own 1: something else')), []);
 });
 
-test('new failures are listed in full, then the known ones by issue, with what is wrong in plain words', () => {
-	const lines = summaryLines(summarize([pass('Own 1: fine'), miss('Own 89: a right-click on a link'), miss('Own 71: a header cell')], known, ''), { 'BMT-1': 'Copy shows twice.' });
-	assert.deepEqual(lines, [
-		'3 checks, 2 failed: 1 new, 1 already failing on master',
-		'',
-		'NEW, so look at these:',
-		'  Own 71: a header cell',
-		'',
-		'Already failing on master, by the issue that will fix them:',
-		'  BMT-1, 1 check: Copy shows twice.',
-		'    Own 89',
-	]);
-	assert.deepEqual(summaryLines(summarize([pass('Own 1: fine')], known, '')), ['1 check, none failed']);
+test('the first line counts the misses, new ones first', () => {
+	const lines = summaryLines(summarize([pass('Own 1: fine'), miss('Own 89: a right-click on a link'), miss('Own 71: a header cell')], known, ''));
+	assert.deepEqual(lines, ['3 checks, 2 missed: 1 new, 1 known on master', 'NEW    Own 71     a header cell', 'known  Own 89     a right-click on a link (BMT-1)']);
+	assert.deepEqual(summaryLines(summarize([pass('Own 1: fine')], known, '')), ['1 checks, none missed']);
 });
 
 test('every known miss names its issue, when it was seen, and a check the script still has', () => {
-	const { issues, misses: list } = JSON.parse(readFileSync('scripts/known-misses.json', 'utf8')) as KnownMisses;
+	const list = JSON.parse(readFileSync('scripts/known-misses.json', 'utf8')) as KnownMiss[];
 	const script = readFileSync('scripts/obsidian-check.js', 'utf8').replaceAll("\\'", "'");
-	assert.deepEqual(Object.keys(issues).sort(), [...new Set(list.map((entry) => entry.issue))].sort());
 	for (const entry of list) {
 		assert.match(entry.issue, /^BMT-\d+$/, entry.name);
 		assert.ok(entry.seen.date && entry.seen.plugin && entry.seen.obsidian, entry.name);

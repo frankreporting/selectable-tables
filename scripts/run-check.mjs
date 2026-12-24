@@ -790,7 +790,7 @@ async function main() {
 		}
 	}
 	// Read now, so a mistake in the list stops the run before it starts, not once it has its results.
-	const { issues, misses: known } = JSON.parse(readFileSync(KNOWN_MISSES, 'utf8'));
+	const known = JSON.parse(readFileSync(KNOWN_MISSES, 'utf8'));
 	const version = cli(['version'], 15_000);
 	if (!version.ok) {
 		say(`Obsidian isn't answering (${version.why}): a crashed or looping window, or a dialog holding the app`);
@@ -947,7 +947,7 @@ async function main() {
 		console.log('');
 		printFails(all.map((each) => ({ ...each, name: `${each.section}: ${each.name}` })), '');
 	}
-	if (all.length) console.log(`\n${summaryLines(summary, issues).join('\n')}`);
+	if (all.length) console.log(`\n${summaryLines(summary).join('\n')}`);
 	const cut = report.filter((each) => each.ended !== 'done').map((each) => each.section);
 	if (cut.length) console.log(`NOT COMPLETE: ${cut.join(', ')} (see above)`);
 	if (file) console.log(`\nResults in ${file}`);

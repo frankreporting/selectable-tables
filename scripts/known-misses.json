@@ -46,6 +46,7 @@
 		"name": "Own 111: the window's picture shows the frame on the range's edge cell and none",
 		"themes": ["Baseline"],
 		"issue": "BMT-225",
+		"sometimes": true,
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	},
 	{
@@ -145,6 +146,11 @@
 		"themes": ["Baseline"],
 		"issue": "BMT-225",
 		"sometimes": true,
+		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
+	},
+	{
+		"name": "Own 144: Backspace on a cell 1,500 rows down empties it",
+		"issue": "BMT-195",
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	},
 	{

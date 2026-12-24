@@ -92,8 +92,11 @@ const silentCode = (names, destroy) => `(async () => {
 		if (await Promise.race([win.webContents.executeJavaScript('true').catch(() => false), late])) return;
 		silent.push(name);
 		if (!${destroy}) return;
-		// Restored first: a window closed while minimized can leave a blank one on the screen.
-		if (win.isMinimized()) win.restore();
+		// A window closed while minimized can leave a blank one on the screen, so it's restored first, unseen. A hidden one doesn't.
+		if (win.isMinimized()) {
+			win.setOpacity(0);
+			win.restore();
+		}
 		await new Promise((resolve) => later(resolve, 300));
 		win.destroy();
 	}));
@@ -101,26 +104,20 @@ const silentCode = (names, destroy) => `(async () => {
 })()`;
 
 /**
- * In a copy's window: up for a second, sized for the checks with its sidebars closed, then minimized again. A narrow pane
- * fails checks that have nothing wrong. Sized while minimized instead, a window falls to 1 frame a second for good the
- * next time a sidebar moves, as two sections move one (BMT-191, Obsidian 1.16.2).
+ * In a copy's window, which is hidden and was never shown: sizes it for the checks, with its sidebars closed. A narrow
+ * pane fails checks that have nothing wrong. A window sized while minimized instead falls to 1 frame a second for good
+ * the next time a sidebar moves, as two sections move one. A hidden one doesn't (BMT-191, Obsidian 1.16.2).
  */
 const SIZE_COPY = `(async () => {
 	const { screen, getCurrentWindow } = require('electron').remote;
 	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 	const win = getCurrentWindow();
 	const area = screen.getPrimaryDisplay().workArea;
-	win.restore();
-	for (let i = 0; i < 40 && win.isMinimized(); i++) await pause(25);
 	win.setBounds({ x: area.x, y: area.y, width: Math.min(area.width, 1512), height: Math.min(area.height, 900) });
 	app.workspace.leftSplit?.collapse();
 	app.workspace.rightSplit?.collapse();
 	await pause(400);
-	for (let i = 0; i < 20 && !win.isMinimized(); i++) {
-		win.minimize();
-		await pause(100);
-	}
-	return JSON.stringify({ minimized: win.isMinimized() });
+	return JSON.stringify({ hidden: !win.isVisible() && !win.isMinimized() });
 })()`;
 
 /** In the test vault's window: deletes what Obsidian keeps for a vault by its ID after it's off its list. */
@@ -314,7 +311,7 @@ export async function runInWindows({ sections, count, repo, testVault, issue, sc
 	let theme = '';
 	let code = 0;
 	try {
-		// One after another: each shows for a few seconds as Obsidian opens it.
+		// One after another, since the tool holds the front lock as it opens each. None shows on the screen.
 		const opened = [];
 		for (let n = 1; n <= count && !stopped && Date.now() < deadline; n++) {
 			let copy;
@@ -327,7 +324,7 @@ export async function runInWindows({ sections, count, repo, testVault, issue, sc
 			mine.push({ path: copy, name: nameOf(n), issue });
 			let answer;
 			for (let i = 0; i < 3 && !stopped; i++) {
-				answer = await tool(['open', copy, '--issue', issue, ...flags], (child) => {
+				answer = await tool(['open', copy, '--hidden', '--issue', issue, ...flags], (child) => {
 					opening = child;
 				});
 				opening = null;
@@ -342,17 +339,9 @@ export async function runInWindows({ sections, count, repo, testVault, issue, sc
 			if (waited(answer)) break;
 			if (answer.code !== 0 || stopped) continue;
 			const id = listedVaults().find((each) => each.path === copy)?.id ?? nameOf(n);
-			let sized = null;
-			const free = await underFrontLock(`sizing ${nameOf(n)}`, userSaidGo, async () => {
-				sized = json(evaluate(SIZE_COPY, 20_000, id));
-			});
-			if (!free) {
-				say(`another chat, or a hand test, holds the screen, so ${nameOf(n)} couldn't be sized`);
-				if (!opened.length) return { code: 3 };
-				break;
-			}
-			if (sized?.minimized) opened.push({ n, id });
-			else say(`${nameOf(n)} ${sized ? "wouldn't minimize again" : 'gave no answer when it was sized'}, so it gets no sections`);
+			const sized = json(evaluate(SIZE_COPY, 20_000, id));
+			if (sized?.hidden) opened.push({ n, id });
+			else say(`${nameOf(n)} ${sized ? "isn't hidden" : 'gave no answer when it was sized'}, so it gets no sections`);
 		}
 		if (stopped) return { code: 130 };
 		if (!opened.length) return { code: 2 };
@@ -458,7 +447,7 @@ export async function runInWindows({ sections, count, repo, testVault, issue, sc
 				say(`warning: couldn't delete ${path.dirname(each.path)}: ${error.message}`);
 			}
 		}
-		if (open.length) say(`these windows are still open, minimized: ${open.join(', ')}. Close them with: node scripts/run-check.mjs --close-windows (add --user-said-go once whoever is testing by hand agrees)`);
+		if (open.length) say(`these windows are still open, hidden: ${open.join(', ')}. Close them with: node scripts/run-check.mjs --close-windows (add --user-said-go once whoever is testing by hand agrees)`);
 	}
 	const all = [];
 	const passedAlone = [];

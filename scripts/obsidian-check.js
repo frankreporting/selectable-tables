@@ -13246,14 +13246,18 @@
 					return el ? EditorView.findFromDOM(el) : null;
 				};
 				const EditorView = (await open('Watering schedule')).constructor;
-				// Any step that brings a minimized window forward is named, and the window minimized again at once.
+				// Any step that brings a minimized window forward is named, and the window put away again at once: hidden, when it was never
+				// shown (run-check.mjs with several windows).
 				const ownWindow = window.electron.remote.getCurrentWindow();
+				const offScreen = () => ownWindow.isMinimized() || !ownWindow.isVisible();
 				const minimizedAtStart = ownWindow.isMinimized();
+				const offAtStart = offScreen();
 				const guard = (step) => {
-					if (!minimizedAtStart || ownWindow.isMinimized()) return;
-					ownWindow.minimize();
+					if (!offAtStart || offScreen()) return;
+					if (minimizedAtStart) ownWindow.minimize();
+					else ownWindow.hide();
 					// A hover preview switched to editing always does it, so there it's only noted.
-					results.push({ name: `Fallback: the window came forward at ${step}, and was minimized again`, ok: step === 'the hover preview' });
+					results.push({ name: `Fallback: the window came forward at ${step}, and was put away again`, ok: step === 'the hover preview' });
 				};
 				preview.use(true);
 				await sleep(400);

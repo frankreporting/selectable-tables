@@ -437,6 +437,9 @@ const HELPERS = `
 		await debug.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
 		return was;
 	}
+	// Off the screen: minimized, as the test vault's window is, or never shown, as the windows of a run in several are.
+	const offScreen = () => win.isMinimized() || !win.isVisible();
+	const putAway = () => (${worker} ? win.hide() : win.minimize());
 	// Leftover flags. Between sections a section's own flags, which the runner set, go unnamed.
 	const clearFlags = (ownToo) => {
 		const cleared = [];
@@ -453,8 +456,8 @@ const SETUP = `(async () => {
 	${HELPERS}
 	return alone(async () => {
 		const out = { fixed: [], warnings: [] };
-		out.minimized = win.isMinimized();
-		if (!out.minimized && !${args.includes('--minimize')}) return JSON.stringify({ ...out, stop: 'the window is in front: minimizing it changes the screen, so it needs an OK first (then run with --minimize)' });
+		const wasOff = offScreen();
+		if (!wasOff && !${args.includes('--minimize')}) return JSON.stringify({ ...out, stop: 'the window is in front: minimizing it changes the screen, so it needs an OK first (then run with --minimize)' });
 		// A window of its own can't be closed while minimized, or put back without showing on the screen, so the panes can't be
 		// put back as a whole while one is open. One pane alone can.
 		if (popouts() && rootLeaves().length > 1) return JSON.stringify({ ...out, stop: 'a note is open in a window of its own, and the main window has several tabs or panes: close either first' });
@@ -484,8 +487,8 @@ const SETUP = `(async () => {
 		// The setting takes effect only through this.
 		app.updateUseNativeMenu?.();
 		if (await emulateFocus()) out.fixed.push('detached a leftover debugger, with anything it had slowed or resized');
-		if (!out.minimized) {
-			win.minimize();
+		if (!wasOff) {
+			putAway();
 			out.fixed.push('minimized the window');
 		}
 		for (const name of clearFlags(true)) out.fixed.push('cleared ' + name);
@@ -576,9 +579,9 @@ const BETWEEN = `(async () => {
 			app.updateUseNativeMenu?.();
 			fixed.push('Obsidian\\'s own menus again');
 		}
-		if (!win.isMinimized()) {
-			win.minimize();
-			fixed.push('minimized the window again');
+		if (!offScreen()) {
+			putAway();
+			fixed.push('the window had come up on the screen: put away again');
 		}
 		if (await zoomTo(0)) fixed.push('zoom, back to 100%');
 		// The plugin reloaded from disk, so nothing a section changed in it reaches the next one.
@@ -666,7 +669,7 @@ const restoreCode = (keysOnly) => `(async () => {
 		// Kept for the next run to put back, once the plugin loads again.
 		if (lost) window.__runCheckSaved = { keys: false, panes: null, settings: saved.settings };
 		else delete window.__runCheckSaved;
-		return JSON.stringify({ done, lost, minimized: win.isMinimized() });
+		return JSON.stringify({ done, lost, offScreen: offScreen() });
 	});
 })()`;
 

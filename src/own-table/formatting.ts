@@ -31,8 +31,9 @@ import { lineClassProp } from './tree-rows';
  *
  * - **On a selected cell or a range,** Obsidian's own method runs on a stand-in for the editor, whose document is the
  *   table cut down to the cells' rows and columns, parsed by Obsidian's own Markdown language for notes, as it parses
- *   its own table, and whose formatting ranges are the cells' text: so its rules are Obsidian's (the first cell decides
- *   on a range, a highlight's colors, Comment only coming off when every cell has one). Its changes are read back cell
+ *   its own table, and whose formatting ranges are the cells' text: so its rules are Obsidian's (whether a range's
+ *   format goes on or comes off, a highlight's colors, Comment only coming off when every cell has one). In 1.16.2 a
+ *   format comes off a range only when every cell has it; in 1.15.1 the first cell decided. Its changes are read back cell
  *   by cell and written to the note as an open cell writes, in one step Undo takes back alone, with the cell or range
  *   still selected.
  * - **In an open cell,** the cell's own `Editor`, which Obsidian's base editor made over the cell's view, with the
@@ -40,7 +41,8 @@ import { lineClassProp } from './tree-rows';
  * - **Anywhere else,** Obsidian's method runs as it would: Obsidian's table, text, a table selected whole.
  *
  * Private, each checked before use: the four methods' names on the `Editor`, the `cm` it holds, the stand-in's
- * `getFormattingRanges`, `getTableSelection` and `focus`, which those methods call, and the base editor's own `editor`
+ * `getFormattingRanges`, `getTableSelection` and `focus`, which those methods call, its `editorComponent.activeCM`, which
+ * 1.16.2's read (BMT-224), and the base editor's own `editor`
  * (cell-editor.ts, piece 6).
  */
 
@@ -76,13 +78,17 @@ function formatted(stand: Stand, language: Language, proto: object, method: Meth
 	const state = parsed(doc, language);
 	if (!state) return null;
 	const spec: { sent: TransactionSpec | null } = { sent: null };
-	const standIn = Object.assign(Object.create(proto) as object, {
-		cm: {
-			state,
-			dispatch(sent: TransactionSpec) {
-				spec.sent = sent;
-			},
+	const cm = {
+		state,
+		dispatch(sent: TransactionSpec) {
+			spec.sent = sent;
 		},
+	};
+	const standIn = Object.assign(Object.create(proto) as object, {
+		cm,
+		// Since 1.16.2, Bold and the like ask which view has the caret, an open cell's or the note's: here the stand-in's own,
+		// as when no cell is open (BMT-224). 1.15.1's never ask.
+		editorComponent: { activeCM: cm },
 		getFormattingRanges: () => ranges.map(({ from, to }) => EditorSelection.range(from, to)),
 		// Not empty, as on Obsidian's range: only its length is read.
 		getTableSelection: () => ranges,

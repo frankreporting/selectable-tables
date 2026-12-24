@@ -9,9 +9,9 @@
 //                     drawing, edits, panes, sideways scrolling), cells, frozenCells, corners (part of frozenCells), edits, drags, shades, ranges, cellDrags,
 //                     cellEdits, formatting, clicks, rangeMenus, typing, links, oneHeader, layouts, defaultFreeze, selects, fallback (Obsidian's own
 //                     tables where the plugin's doesn't draw). own is every section. Without it, every section.
-//   --windows <n>     how many windows share the sections: 4 for two or more sections, 1 for one. More than one opens
-//                     windows on the screen as the run starts and again as it ends, so only with Brian's OK for that
-//                     run. Without his OK, use --windows 1, which runs them all in the test vault's window.
+//   --windows <n>     how many windows share the sections: 4 for two or more sections, 1 for one. More than one
+//                     keeps the Mac's processor busy throughout, though no window shows, so only with Brian's OK for
+//                     that run. Without his OK, use --windows 1, which runs them all in the test vault's window.
 //   --install         builds the plugin and copies it into the vault's plugin folder first. Several windows always do.
 //   --minimize        minimizes the window if it's in front. That changes the screen, so only with Brian's OK.
 //   --minutes <n>     the whole run's deadline (default 180 for every section, 90 for --only).
@@ -21,8 +21,8 @@
 //   --user-said-go    opens and closes the windows though someone is testing by hand, once they've agreed.
 //
 // With several windows, the run (check-windows.mjs) makes the copies, BMT Check 1 to 4 in test-vault/copies, afresh from
-// this repo: git's notes, its build, and the test vault's theme. The test vault itself isn't touched. The windows stay
-// minimized while the checks run, and are closed and their folders deleted at the end, however it ends. A section with a
+// this repo: git's notes, its build, and the test vault's theme. The test vault itself isn't touched. The windows are
+// hidden from the moment they open, and are closed and their folders deleted at the end, however it ends. A section with a
 // miss that isn't known runs again with nothing beside it: if it passes then, it isn't a miss, and the summary names it.
 // A window that stops answering loses only its own section. The rest go to the other windows.
 //
@@ -32,7 +32,7 @@
 // plugin's settings (at their defaults for the run, saved, as its tab saves them), the window's zoom (100% for the
 // run), what earlier runs and probes left (a debugger, hidden editors, menus, dialogs, link previews, extra panes),
 // closed and named, and the build, reloaded from disk. The run starts in a new tab. It stops before starting when the
-// window isn't minimized, when a check script is still running there and won't stop, or when the window is still slow
+// window is on the screen, when a check script is still running there and won't stop, or when the window is still slow
 // after all that: reopening it is what clears the rest, such as a probe's change to the page's own functions. It warns
 // about a theme, snippets or changed sample notes, which it leaves alone. Between sections it does the same cleanup
 // again, puts back the theme, light or dark, snippets and hotkeys as the run found them, and the plugin's settings and

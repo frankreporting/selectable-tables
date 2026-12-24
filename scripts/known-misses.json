@@ -50,11 +50,6 @@
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	},
 	{
-		"name": "Own 115: Bold acts on a range's cells (checked in full from Own 146 on), Undo",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
 		"name": "Own 129: deep in Frozen table 2000 by 12, a drag from a body cell onto the",
 		"themes": ["Baseline"],
 		"issue": "BMT-195",
@@ -64,81 +59,6 @@
 		"name": "Own 129: held at the pane's bottom, the range grows past two more seams, drawn",
 		"themes": ["Baseline"],
 		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 147: Cmd+B on a selected cell bolds its text and again takes it off, each",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 148: Italic then Bold on a range act on every cell, Bold again takes it off",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 150: every formatting command on a range leaves each cell's text as",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 151: Bold, Comment and Clear formatting on a header cell holding the freeze",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 152: Bold on one cell, a range and a column's longest text change only",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 152: Bold on Count from Apricot to apple changes only those three lines,",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 152: Bold on Hoe in a table spaced by hand changes only its cell",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 153: Toggle checkbox, Cmd+L, Toggle bullet list and Insert horizontal rule",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 154: on Table 2000 by 12, Cmd+B on a range over the second column bolds",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 154: Bold on one cell near the end of Table 2000 by 12 changes only its",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 154: Bold on 1,999 cells takes at most 1 s, and the other commands at most",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 167: Format › Italic puts every cell of the range in italics, as on",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 169: each Format item acts on every cell of the range as on Obsidian's",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 169: once on, each shows its checkmark as on Obsidian's range, which shows",
-		"issue": "BMT-224",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 257: each Format item on Tomato, selected, writes what its command writes,",
-		"issue": "BMT-224",
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	},
 	{
@@ -157,13 +77,6 @@
 		"name": "Own 144: on Table 2000 by 12, Backspace on 1,000 whole rows",
 		"error": "Own 144: 1,000 rows wasn't selected before Backspace",
 		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 115: a click ends the range and opens the cell clicked",
-		"error": "TypeError: Cannot read properties of null (reading 'getBoundingClientRect')",
-		"section": "ranges",
-		"issue": "BMT-224",
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	}
 ]

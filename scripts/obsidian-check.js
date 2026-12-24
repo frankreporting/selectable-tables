@@ -8267,6 +8267,8 @@
 					const onDiskBefore = {};
 					for (const name of touched) onDiskBefore[name] = await app.vault.read(app.vault.getAbstractFileByPath(`${name}.md`));
 					const putBack = async () => {
+						// Obsidian saves a note 2 s after its last change: a short sequence's would come after this, and stay in the note.
+						await app.workspace.getLeaf(false).view.save?.();
 						for (const name of touched) {
 							const file = app.vault.getAbstractFileByPath(`${name}.md`);
 							if ((await app.vault.read(file)) !== onDiskBefore[name]) await app.vault.modify(file, onDiskBefore[name]);
@@ -8397,12 +8399,14 @@
 						{ name: 'Seed, italic then bold twice', heading: 'Seeds', from: [1, 0], to: [3, 0], ids: ['toggle-italics', 'toggle-bold', 'toggle-bold'] },
 						{ name: 'Notes, every kind', heading: 'Seeds', from: [1, 2], to: [6, 2], ids: ['toggle-strikethrough', 'toggle-highlight', 'toggle-code', 'toggle-inline-math', 'toggle-comments', 'clear-formatting'] },
 						{ name: 'Seed and Count, bold on bold', heading: 'Seeds', from: [1, 0], to: [6, 1], ids: ['toggle-bold', 'toggle-bold', 'toggle-highlight', 'toggle-comments', 'toggle-comments'] },
+						{ name: 'Seed, only the first cell bold', heading: 'Seeds', from: [2, 0], to: [4, 0], ids: ['toggle-bold', 'toggle-bold'] },
 					];
 					const ours = {};
 					let view;
 					try {
 						// Own 146: what it relies on in Obsidian: the note's Editor has the four formatting methods, its own instance's
-						// handing them over, and the borrowed cell's base editor its own Editor with them.
+						// handing them over, its editorComponent names the view with the caret, the note's while no cell is open, and the
+						// borrowed cell's base editor has its own Editor with them.
 						view = await open('Table controls');
 						await sleep(300);
 						await scrollTo(view, 'Seeds');
@@ -8414,6 +8418,7 @@
 							ranges: typeof proto?.getFormattingRanges === 'function' && typeof proto?.getTableSelection === 'function',
 							handed: names.every((name) => Object.prototype.hasOwnProperty.call(editor ?? {}, name)),
 							sameCm: editor?.cm === view,
+							activeCm: editor?.editorComponent?.activeCM === view,
 						};
 						const seeds = under(view, 'Seeds');
 						const apricot = seeds?.cellElement({ row: 1, column: 0 });
@@ -8422,7 +8427,7 @@
 						const formatter = borrowed && preview.cellFormatter(borrowed.view);
 						relies.cellEditor = !!formatter && names.every((name) => typeof formatter[name] === 'function');
 						await leave(view);
-						check('Own 146: Obsidian\'s Editor has the four formatting methods and getFormattingRanges, the note\'s editor hands them over, and an open cell\'s borrowed editor has its own Editor', Object.values(relies).every(Boolean), relies);
+						check('Own 146: Obsidian\'s Editor has the four formatting methods and getFormattingRanges, the note\'s editor hands them over, its editorComponent\'s activeCM is the note\'s view, and an open cell\'s borrowed editor has its own Editor', Object.values(relies).every(Boolean), relies);
 
 						// Own 147: Bold on a selected cell, then off, with Undo and Redo, the cell selected the whole time (step 1).
 						const text = view.state.doc.toString();
@@ -8524,7 +8529,7 @@
 						preview.use(true);
 						await sleep(400);
 						const differ = sequences.filter(({ name }) => JSON.stringify(ours[name]?.slice(0)) !== JSON.stringify(stock[name]));
-						check('Own 150: every formatting command on a range leaves each cell\'s text as Obsidian\'s own range leaves it, step by step, and the range stays selected', differ.length === 0 && ours[sequences[1].name]?.kept === ours[sequences[1].name]?.made && ours[sequences[2].name]?.kept === ours[sequences[2].name]?.made, { differ: differ.map(({ name }) => ({ name, ours: ours[name], stock: stock[name] })), made: sequences.map(({ name }) => [ours[name]?.made, ours[name]?.kept]) });
+						check('Own 150: every formatting command on a range leaves each cell\'s text as Obsidian\'s own range leaves it, step by step, and the range stays selected', differ.length === 0 && sequences.slice(1).every(({ name }) => ours[name] && ours[name].kept === ours[name].made), { differ: differ.map(({ name }) => ({ name, ours: ours[name], stock: stock[name] })), made: sequences.map(({ name }) => [ours[name]?.made, ours[name]?.kept]) });
 
 						// Own 151: a frozen table stays frozen: Bold, Comment and Clear formatting on Plants' Name, which holds the mark (step 5).
 						view = await open('Frozen tables');

@@ -8267,6 +8267,8 @@
 					const onDiskBefore = {};
 					for (const name of touched) onDiskBefore[name] = await app.vault.read(app.vault.getAbstractFileByPath(`${name}.md`));
 					const putBack = async () => {
+						// Obsidian saves a note 2 s after its last change: a short sequence's would come after this, and stay in the note.
+						await app.workspace.getLeaf(false).view.save?.();
 						for (const name of touched) {
 							const file = app.vault.getAbstractFileByPath(`${name}.md`);
 							if ((await app.vault.read(file)) !== onDiskBefore[name]) await app.vault.modify(file, onDiskBefore[name]);

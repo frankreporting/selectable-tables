@@ -11,7 +11,7 @@
 //   seen       when it last missed on master: the date, the plugin's commit and Obsidian's version
 
 /** The result obsidian-check.js adds when an error ends a section, so the checks after it didn't run. */
-const ENDED = 'the check script itself';
+export const ENDED = 'the check script itself';
 
 const under = (entry, theme) => !entry.themes || entry.themes.includes(theme);
 
@@ -21,8 +21,11 @@ function errorOf(result) {
 	return String(result.detail ?? '').split('\n')[0].replace(/^Error: /, '');
 }
 
-/** Sorts a run's misses into new and known, and finds the known ones that now pass. */
-export function summarize(results, known, theme) {
+/**
+ * Sorts a run's misses into new and known, and finds the known ones that now pass. `passedAlone` is the misses that
+ * passed when their section ran again alone, so they came only from running beside other windows.
+ */
+export function summarize(results, known, theme, passedAlone = []) {
 	const here = known.filter((entry) => under(entry, theme));
 	const summary = { checks: results.length, new: [], known: [], passes: [] };
 	for (const result of results) {
@@ -38,6 +41,7 @@ export function summarize(results, known, theme) {
 		const ran = results.filter((result) => String(result.name).startsWith(entry.name));
 		if (ran.length && ran.every((result) => result.ok)) summary.passes.push({ name: ran[0].name, issue: entry.issue });
 	}
+	if (passedAlone.length) summary.passedAlone = passedAlone.map((result) => ({ name: errorOf(result) ?? String(result.name), section: result.section }));
 	return summary;
 }
 
@@ -55,6 +59,7 @@ export function summaryLines(summary) {
 	const ending = (miss) => (miss.ended ? `; it ended the ${miss.section} section, so the checks after it didn't run` : '');
 	for (const miss of summary.new) lines.push(`NEW    ${short(miss.name)}${ending(miss)}`);
 	for (const miss of summary.known) lines.push(`known  ${short(miss.name)} (${miss.issue})${ending(miss)}`);
+	for (const miss of summary.passedAlone ?? []) lines.push(`alone  ${short(miss.name)}: it missed beside other windows, and passed when the ${miss.section} section ran again alone`);
 	for (const pass of summary.passes) lines.push(`passes ${short(pass.name)} (${pass.issue}): it's on the list of known misses, and can come off`);
 	return lines;
 }

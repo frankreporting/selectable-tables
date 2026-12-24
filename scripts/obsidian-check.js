@@ -96,10 +96,10 @@
 		await settle();
 	};
 	const keyCodes = { ArrowDown: 'ArrowDown', ArrowUp: 'ArrowUp', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Enter: 'Enter', Escape: 'Escape', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete' };
-	async function press(target, key, mods = {}) {
+	async function press(target, key, mods = {}, wait = settle) {
 		const el = target.contentDOM ?? target;
 		el.dispatchEvent(new KeyboardEvent('keydown', { key, code: keyCodes[key] ?? key, bubbles: true, cancelable: true, ...mods }));
-		await settle();
+		await wait();
 	}
 	// The keyboard and mouse as the browser gets them, not an event sent to one element. The check on key
 	// moves has to tell these apart, so its own checks use them.
@@ -1241,28 +1241,37 @@
 					// With the switch off, passing a table loses the place across and lands at the line's start: kept for reference.
 					check('Own 34: ↓ four times past a table it stops on lands at the place across it started at, within 1 px', across.line === shortLine && Math.abs(across.x - startX) <= 1, { across, stock, startX });
 
-					// A held ↓ and ↑ pass every table in Long note, and never select one.
+					// A held ↓ and ↑ pass every table in Long note, and never select one. Two frames between presses, about as fast as
+					// a key held down repeats, and a sleep now and then, which is what stops here when the runner asks.
 					view = await open('Long note');
 					await caretOnLine(view, 1);
 					let selectedOnce = false;
 					let presses = 0;
 					const heldStart = performance.now();
 					while (sel(view).line < view.state.doc.lines && presses < 2000) {
-						await press(view, 'ArrowDown', { repeat: true });
+						await press(view, 'ArrowDown', { repeat: true }, frames);
 						presses++;
-						// Over 10 minutes with no result, so the runner is told it's still going.
-						if (presses % 50 === 0) progress(`Own 35: holding ↓, ${presses} presses`);
+						// Minutes with no result, so the runner is told it's still going.
+						if (presses % 50 === 0) {
+							progress(`Own 35: holding ↓, ${presses} presses`);
+							await sleep(0);
+						}
 						if (sel(view).anchor !== sel(view).head) selectedOnce = true;
 					}
+					await settle();
 					const downMs = performance.now() - heldStart;
 					let upSelected = false;
 					let upPresses = 0;
 					while (sel(view).line > 1 && upPresses < 2000) {
-						await press(view, 'ArrowUp', { repeat: true });
+						await press(view, 'ArrowUp', { repeat: true }, frames);
 						upPresses++;
-						if (upPresses % 50 === 0) progress(`Own 35: holding ↑, ${upPresses} presses`);
+						if (upPresses % 50 === 0) {
+							progress(`Own 35: holding ↑, ${upPresses} presses`);
+							await sleep(0);
+						}
 						if (sel(view).anchor !== sel(view).head) upSelected = true;
 					}
+					await settle();
 					check('Own 35: a held ↓ and ↑ go through Long note past every table without selecting one', !selectedOnce && !upSelected && sel(view).line === 1 && steadyOk(steady(view)), { presses, upPresses, selectedOnce, upSelected, downMs: Math.round(downMs) });
 
 					// Selecting a 2,000-row table from above doesn't move the note, and ↓ passes all its rows.

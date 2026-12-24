@@ -1,3 +1,4 @@
+export const ENDED: string;
 export interface Result {
 	name: string;
 	ok: boolean;
@@ -24,6 +25,7 @@ export interface Summary {
 	new: Miss[];
 	known: Miss[];
 	passes: { name: string; issue: string }[];
+	passedAlone?: { name: string; section?: string }[];
 }
-export function summarize(results: Result[], known: KnownMiss[], theme: string): Summary;
+export function summarize(results: Result[], known: KnownMiss[], theme: string, passedAlone?: Result[]): Summary;
 export function summaryLines(summary: Summary): string[];

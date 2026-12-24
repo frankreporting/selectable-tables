@@ -1,19 +1,30 @@
-// Runs scripts/obsidian-check.js in the test vault's window, one section at a time, and always ends with an answer: each
-// section's results as it ends, or why there are none. It sets the vault up as the checks expect first, puts the vault
-// back and reloads the plugin between sections, so nothing one section leaves behind reaches the next, and puts back
-// what it changed at the end.
+// Runs scripts/obsidian-check.js in Obsidian, and always ends with an answer: each section's results as it ends, or why
+// there are none. One section runs in the test vault's window. Two or more run in four windows at once, each on a copy
+// of the test vault, one section at a time in each. Either way it sets the vault up as the checks expect first, and puts
+// it back and reloads the plugin between sections, so nothing one section leaves behind reaches the next.
 //
-//   node scripts/run-check.mjs [--only <sections>] [--install] [--minimize] [--minutes <n>] [--stall 10]
+//   node scripts/run-check.mjs [--only <sections>] [--windows <n>] [--install] [--minimize] [--minutes <n>] [--stall 10]
 //
 //   --only <sections> one section, or several split by commas, by name: tables (the plugin's table before its cells:
 //                     drawing, edits, panes, sideways scrolling), cells, frozenCells, corners (part of frozenCells), edits, drags, shades, ranges, cellDrags,
 //                     cellEdits, formatting, clicks, rangeMenus, typing, links, oneHeader, layouts, defaultFreeze, selects, fallback (Obsidian's own
 //                     tables where the plugin's doesn't draw). own is every section. Without it, every section.
-//   --install         builds the plugin and copies it into the vault's plugin folder first.
+//   --windows <n>     how many windows share the sections: 4 for two or more sections, 1 for one. More than one opens
+//                     windows on the screen as the run starts and again as it ends, so only with Brian's OK for that
+//                     run. Without his OK, use --windows 1, which runs them all in the test vault's window.
+//   --install         builds the plugin and copies it into the vault's plugin folder first. Several windows always do.
 //   --minimize        minimizes the window if it's in front. That changes the screen, so only with Brian's OK.
 //   --minutes <n>     the whole run's deadline (default 180 for every section, 90 for --only).
 //   --stall <n>       stops a section that reports nothing new for this long (default 10), and goes on to the next.
 //   --script <file>   another copy of obsidian-check.js, such as another worktree's.
+//   --close-windows   runs nothing: closes the windows a run left open, such as one cut off or ended during a hand test.
+//   --user-said-go    opens and closes the windows though someone is testing by hand, once they've agreed.
+//
+// With several windows, the run (check-windows.mjs) makes the copies, BMT Check 1 to 4 in test-vault/copies, afresh from
+// this repo: git's notes, its build, and the test vault's theme. The test vault itself isn't touched. The windows stay
+// minimized while the checks run, and are closed and their folders deleted at the end, however it ends. A section with a
+// miss that isn't known runs again with nothing beside it: if it passes then, it isn't a miss, and the summary names it.
+// A window that stops answering loses only its own section. The rest go to the other windows.
 //
 // Before the run it fixes what it can and says so: the window's throttling and focus emulation, Obsidian's own menus in
 // place of the Mac's, which show on the screen even with the window minimized, leftover window.__check* flags, custom
@@ -39,7 +50,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { timesAfter } from './check-share.mjs';
 import { summarize, summaryLines } from './check-summary.mjs';
+import { closeCopies, isOpen, listedVaults, openedCopies, runInWindows } from './check-windows.mjs';
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -49,22 +62,26 @@ const option = (name, fallback) => {
 };
 // --help, or any flag it doesn't know, prints the flags above and starts nothing: on 11/27 --help, then unknown, started
 // a whole run, the timing lock and all, while another chat was about to time the same vault.
-const VALUED = ['--vault', '--only', '--minutes', '--stall', '--script'];
-const unknown = args.filter((arg, i) => !VALUED.includes(arg) && !['--install', '--minimize'].includes(arg) && !VALUED.includes(args[i - 1]));
+const VALUED = ['--vault', '--only', '--windows', '--minutes', '--stall', '--script', '--issue', '--until'];
+// --worker and --until are the run's own, for each window's runner.
+const PLAIN = ['--install', '--minimize', '--close-windows', '--user-said-go', '--worker'];
+const unknown = args.filter((arg, i) => !VALUED.includes(arg) && !PLAIN.includes(arg) && !VALUED.includes(args[i - 1]));
 if (unknown.length) {
-	const usage = readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(5, 16).map((line) => line.replace(/^\/\/ ?/, '')).join('\n');
+	const usage = readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(5, 21).map((line) => line.replace(/^\/\/ ?/, '')).join('\n');
 	const help = unknown.every((arg) => arg === '--help' || arg === '-h');
 	console.log(`${help ? '' : `Not a flag it knows: ${unknown.join(' ')}. Nothing was run.\n\n`}${usage}`);
 	process.exit(help ? 0 : 3);
 }
 const vault = option('--vault', 'Selectable Tables Test');
 const only = option('--only', null);
-const deadline = Date.now() + Number(option('--minutes', only && only !== 'own' ? '90' : '180')) * 60_000;
+const worker = args.includes('--worker');
+const deadline = worker ? Number(option('--until')) : Date.now() + Number(option('--minutes', only && only !== 'own' ? '90' : '180')) * 60_000;
 const stallAfter = Number(option('--stall', '10')) * 60_000;
 const script = path.resolve(option('--script', path.join(repo, 'scripts', 'obsidian-check.js')));
 const started = Date.now();
 const minutes = (from = started) => Math.round((Date.now() - from) / 60_000);
-const say = (line) => console.log(`[${minutes()} min] ${line}`);
+// A window's own runner leaves the time to the run that started it.
+const say = (line) => console.log(worker ? line : `[${minutes()} min] ${line}`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Every section of the check script, in its order. Each runs alone, with the flags `flagsFor` gives it. */
@@ -87,11 +104,15 @@ function flagsFor(section) {
 	return ['__checkCellsOnly', `__check${section[0].toUpperCase()}${section.slice(1)}Only`];
 }
 
+/** With several windows: whether a vault is checked to be open before each call, since a call to a closed one opens it. */
+let checkOpen = worker;
+
 /**
  * One call to the Obsidian CLI, never longer than `ms`: its value, or why there's none. SIGKILL, since a hung call
  * ignored the default SIGTERM for over an hour (BMT-121).
  */
 function cli(command, ms = 20_000) {
+	if (checkOpen && !isOpen(vault)) return { ok: false, why: 'its window is closed' };
 	const run = spawnSync('obsidian', [`vault=${vault}`, ...command], { encoding: 'utf8', timeout: ms, killSignal: 'SIGKILL' });
 	if (run.error?.code === 'ETIMEDOUT' || run.signal) return { ok: false, why: `Obsidian didn't answer within ${ms / 1000} s` };
 	if (run.error) return { ok: false, why: String(run.error.message ?? run.error) };
@@ -114,18 +135,25 @@ const LOCK = '/tmp/obsidian-timing.lock';
 const session = process.env.CLAUDE_CODE_SESSION_ID ?? '-';
 let locked = false;
 
+const alive = (pid) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error.code === 'EPERM';
+	}
+};
+
 /** Whether a lock's owner is gone: its process ended, its time passed, or a minute passed with no owner written. */
 function abandoned() {
 	try {
 		const owner = Object.fromEntries(readFileSync(`${LOCK}/owner`, 'utf8').split('\n').filter(Boolean).map((line) => line.split('=')));
-		if (owner.session === session && session !== '-') return 'ours';
+		// Another run of this chat's still going isn't this one's: with several windows it can be on while the test vault is free.
+		const running = owner.what?.startsWith('obsidian-check run') && Number(owner.pid) !== process.pid && alive(Number(owner.pid));
+		if (owner.session === session && session !== '-' && !running) return 'ours';
 		if (owner.until && owner.until !== '-' && Number(owner.until) * 1000 < Date.now()) return 'expired';
 		if (owner.pid && owner.pid !== '-') {
-			try {
-				process.kill(Number(owner.pid), 0);
-			} catch {
-				return 'its process ended';
-			}
+			if (!alive(Number(owner.pid))) return 'its process ended';
 		}
 		return null;
 	} catch {
@@ -667,6 +695,11 @@ function buildLine(plugins) {
  * `fatal` when the run can't go on (the window stopped answering, or the section wouldn't stop).
  */
 async function runSection(section, file) {
+	const begun = Date.now();
+	return { ...(await watchSection(section, file)), seconds: Math.round((Date.now() - begun) / 1000) };
+}
+
+async function watchSection(section, file) {
 	const before = existsSync(file) ? statSync(file).mtimeMs : 0;
 	const flags = flagsFor(section);
 	const sectionStart = Date.now();
@@ -753,6 +786,11 @@ function printFails(results, indent = '  ') {
 /** Puts the setup back, as far as a check script still running in the window allows. */
 function putBack(what) {
 	if (!what) return;
+	// A copy of the vault is thrown away, so nothing needs putting back, only a check script stopped before it closes.
+	if (what === 'copy') {
+		evaluate(STOP_OLD, 75_000);
+		return;
+	}
 	const back = json(evaluate(restoreCode(what === 'keys'), 240_000));
 	say(back ? `put back at the end: ${back.done.join(', ') || 'nothing to put back'}` : 'warning: couldn\'t put the setup back: the window didn\'t answer');
 	if (back?.lost) say("warning: the plugin didn't load, so its settings are still at the run's defaults: run this again with a build that loads, before closing the window, to put them back");
@@ -761,13 +799,132 @@ function putBack(what) {
 
 // Stopped by hand: the setup is put back and the lock released before it ends.
 let restore = null;
-for (const signal of ['SIGINT', 'SIGTERM']) {
+let stopWindows = null;
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 	process.on(signal, () => {
+		if (stopWindows) return stopWindows(signal);
 		say(`stopped by ${signal}: putting the setup back`);
 		putBack(restore);
 		releaseLock();
 		process.exit(130);
 	});
+}
+
+// A copy's own runner, started by check-windows.mjs: what the run sends it. When the run is gone, it ends too.
+const inbox = [];
+let arrived = () => {};
+if (worker) {
+	process.on('message', (message) => {
+		inbox.push(message);
+		arrived();
+	});
+	process.on('disconnect', () => {
+		putBack(restore);
+		process.exit(2);
+	});
+}
+const send = (message) => new Promise((resolve) => process.send(message, () => resolve()));
+
+/** The sections to run, one at a time: this run's own, or as the run that started this window's runner hands them out. */
+async function* sectionsToRun(sections) {
+	if (!worker) {
+		yield* sections;
+		return;
+	}
+	for (;;) {
+		while (!inbox.length) {
+			await new Promise((resolve) => {
+				arrived = resolve;
+			});
+		}
+		const message = inbox.shift();
+		if (message.type === 'end') return;
+		yield message.section;
+	}
+}
+
+/**
+ * Run in a copy's window first: its sidebars closed, and at least as large as the checks need, since a narrow pane fails
+ * checks that have nothing wrong.
+ */
+const PREPARE_COPY = `(async () => {
+	const { screen, getCurrentWindow } = require('electron').remote;
+	const win = getCurrentWindow();
+	const area = screen.getPrimaryDisplay().workArea;
+	win.setBounds({ x: area.x, y: area.y, width: Math.min(area.width, 1512), height: Math.min(area.height, 900) });
+	app.workspace.leftSplit?.collapse();
+	app.workspace.rightSplit?.collapse();
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	return JSON.stringify({ width: window.innerWidth, height: window.innerHeight, minimized: win.isMinimized() });
+})()`;
+
+function buildPlugin() {
+	say(`building the plugin in ${repo}`);
+	const build = spawnSync('npm', ['run', 'build'], { cwd: repo, encoding: 'utf8' });
+	if (build.status !== 0) console.log(build.stdout, build.stderr);
+	return build.status === 0;
+}
+
+/** The minutes each section took in earlier runs, kept in the results file, which each section's own results overwrite. */
+function timesIn(file) {
+	try {
+		return JSON.parse(readFileSync(file, 'utf8')).times ?? {};
+	} catch {
+		return {};
+	}
+}
+
+/** Writes the results file and prints the run's end. Returns the exit code. */
+function finish({ file, times, known, theme, obsidian, report, all, passedAlone = [], code }) {
+	const passed = all.filter((each) => each.ok).length;
+	const failed = all.length - passed;
+	const summary = summarize(all, known, theme, passedAlone);
+	if (file && report.length) {
+		writeFileSync(file, JSON.stringify({ obsidian, theme, passed, failed, summary, times: timesAfter(times, report), sections: report, results: all }, null, '\t'));
+	}
+	console.log(`\nObsidian ${obsidian ?? '?'}: ${passed} passed, ${failed} failed, in ${minutes()} min`);
+	for (const each of report) {
+		const extra = each.putBack?.length ? `; put back after it: ${each.putBack.join('; ')}` : '';
+		const where = each.window ? `  window ${each.window}` : '';
+		const again = each.ranAlone ? ', run again alone' : each.again ? `, and running it again alone gave nothing: ${each.again.ended}` : '';
+		console.log(`  ${each.section.padEnd(14)} ${String(each.passed).padStart(4)} passed ${String(each.failed).padStart(3)} failed${each.minutes !== undefined ? `  ${String(each.minutes).padStart(2)} min` : ''}${where}${again}${each.ended === 'done' ? '' : `  (${each.ended})`}${extra}`);
+	}
+	if (failed) {
+		console.log('');
+		printFails(all.map((each) => ({ ...each, name: `${each.section}: ${each.name}` })), '');
+	}
+	if (all.length) console.log(`\n${summaryLines(summary).join('\n')}`);
+	const cut = report.filter((each) => each.ended !== 'done').map((each) => each.section);
+	if (cut.length) console.log(`NOT COMPLETE: ${cut.join(', ')} (see above)`);
+	if (file) console.log(`\nResults in ${file}`);
+	return code || (failed ? 1 : 0);
+}
+
+/** The run in several windows, or with no sections only closing what an earlier one left open. */
+async function mainInWindows(sections, count, known) {
+	const testVault = listedVaults().find((each) => path.basename(each.path) === vault);
+	// Obsidian can only be asked from an open vault, and a call to a closed one would open it.
+	if (!testVault || !isOpen(vault)) {
+		say(`stopped before starting: ${vault} isn't open in Obsidian, and the windows are opened from it`);
+		return 3;
+	}
+	const ways = { say, evaluate, json, vault, userSaidGo: args.includes('--user-said-go') };
+	if (!sections) return (await closeCopies(ways)).length ? 1 : 0;
+	if (!buildPlugin()) return 3;
+	const differ = changedNotes(path.join(repo, 'test-vault', 'Selectable Tables Test'));
+	for (const line of differ) say(`warning: a sample note differs from the last commit, whose text the windows get: ${line}`);
+	const branch = spawnSync('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+	const issue = option('--issue', branch.match(/bmt-\d+/i)?.[0].toUpperCase() ?? 'BMT check run');
+	const file = path.join(testVault.path, '..', 'check-results.json');
+	const times = timesIn(file);
+	const { report, ...rest } = await runInWindows({
+		...ways, sections, count, repo, testVault: testVault.path, issue, script, deadline, times, known,
+		stall: option('--stall', '10'),
+		onStop: (stop) => {
+			stopWindows = stop;
+		},
+	});
+	return report ? finish({ ...rest, report, file, times, known }) : rest.code;
 }
 
 async function main() {
@@ -777,26 +934,41 @@ async function main() {
 		say(`no such section: ${unknown.join(', ')}. The sections: ${KNOWN.join(', ')}, or own for all`);
 		return 3;
 	}
+	const asked = Number(option('--windows', sections.length > 1 ? '4' : '1'));
+	if (![1, 2, 3, 4].includes(asked)) {
+		say('--windows takes a number from 1 to 4');
+		return 3;
+	}
+	const count = Math.min(sections.length, asked);
+	const closing = args.includes('--close-windows');
+	const inWindows = !worker && (count > 1 || closing);
 	if (!existsSync(script)) {
 		say(`no check script at ${script}`);
 		return 3;
 	}
-	if (args.includes('--install')) {
-		say(`building the plugin in ${repo}`);
-		const build = spawnSync('npm', ['run', 'build'], { cwd: repo, encoding: 'utf8' });
-		if (build.status !== 0) {
-			console.log(build.stdout, build.stderr);
-			return 3;
-		}
-	}
+	if (args.includes('--install') && !inWindows && !buildPlugin()) return 3;
 	// Read now, so a mistake in the list stops the run before it starts, not once it has its results.
 	const known = JSON.parse(readFileSync(KNOWN_MISSES, 'utf8'));
+	if (inWindows) {
+		checkOpen = true;
+		// Closing takes the lock too: a run still going has its windows open.
+		if (!(await takeLock())) {
+			say('the deadline passed waiting for the timing lock');
+			return 2;
+		}
+		try {
+			return await mainInWindows(closing ? null : sections, count, known);
+		} finally {
+			releaseLock();
+		}
+	}
 	const version = cli(['version'], 15_000);
 	if (!version.ok) {
 		say(`Obsidian isn't answering (${version.why}): a crashed or looping window, or a dialog holding the app`);
 		return 2;
 	}
-	if (!(await takeLock())) {
+	// The run that started a copy's runner holds the lock.
+	if (!worker && !(await takeLock())) {
 		say('the deadline passed waiting for the timing lock');
 		return 2;
 	}
@@ -806,13 +978,14 @@ async function main() {
 	let theme = '';
 	let code = 0;
 	let file = null;
+	let times = {};
 	let keysFile = null;
 	let keysBefore = null;
 	try {
-		const asked = evaluate(BEFORE, 15_000);
-		const first = json(asked);
+		const answer = evaluate(BEFORE, 15_000);
+		const first = json(answer);
 		if (!first) {
-			say(`the window gave no answer: ${asked.why ?? asked.value}`);
+			say(`the window gave no answer: ${answer.why ?? answer.value}`);
 			return 2;
 		}
 		// A check script left running from an earlier run would press keys under this one, so it's stopped first.
@@ -825,10 +998,20 @@ async function main() {
 			}
 			say('it stopped');
 		}
-		keysFile = path.join(first.basePath, '.obsidian', 'hotkeys.json');
-		keysBefore = existsSync(keysFile) ? readFileSync(keysFile) : null;
+		let copy = null;
+		if (worker) {
+			copy = json(evaluate(PREPARE_COPY, 30_000));
+			if (!copy) {
+				say('the window gave no answer');
+				return 2;
+			}
+			say(`the window: ${copy.width} by ${copy.height}`);
+		} else {
+			keysFile = path.join(first.basePath, '.obsidian', 'hotkeys.json');
+			keysBefore = existsSync(keysFile) ? readFileSync(keysFile) : null;
+		}
 		// Set before the setup's call, which can change the window and still get no answer back.
-		restore = 'all';
+		restore = worker ? 'copy' : 'all';
 		const setup = json(evaluate(SETUP, 120_000));
 		if (!setup) {
 			say('the setup got no answer from the window');
@@ -844,31 +1027,41 @@ async function main() {
 		theme = setup.theme;
 		const slow = slowness();
 		if (slow) {
-			say(`stopped before starting: the test window is slow even after the cleanup: ${slow}. Close and reopen the ${vault} window, then run this again`);
+			if (worker) await send({ type: 'slow', why: slow });
+			else say(`stopped before starting: the test window is slow even after the cleanup: ${slow}. Close and reopen the ${vault} window, then run this again`);
 			return 3;
 		}
-		for (const line of changedNotes(first.basePath)) say(`warning: a sample note differs from git: ${line}`);
 		const plugins = path.join(first.basePath, '.obsidian', 'plugins', 'selectable-tables');
+		if (!worker) for (const line of changedNotes(first.basePath)) say(`warning: a sample note differs from git: ${line}`);
 		if (args.includes('--install')) {
-			const copy = spawnSync('node', ['scripts/install-test-vault.mjs', '--to', plugins], { cwd: repo, encoding: 'utf8' });
-			if (copy.status !== 0) {
-				say(`copying the build into the vault failed: ${copy.stderr || copy.stdout}`);
+			const copied = spawnSync('node', ['scripts/install-test-vault.mjs', '--to', plugins], { cwd: repo, encoding: 'utf8' });
+			if (copied.status !== 0) {
+				say(`copying the build into the vault failed: ${copied.stderr || copied.stdout}`);
 				return 3;
 			}
 			say('copied the build into the vault');
 		}
 		say(buildLine(plugins));
-		say(`the check script: ${script}`);
 		file = path.join(first.basePath, '..', 'check-results.json');
-
-		say(`running ${sections.length === 1 ? `the ${sections[0]} section` : `${sections.length} sections, one at a time: ${sections.join(', ')}`}`);
+		if (worker) await send({ type: 'ready', theme });
+		else {
+			times = timesIn(file);
+			const left = await openedCopies();
+			if (left?.length) say(`warning: an earlier run left windows open: ${left.map((each) => each.name).join(', ')}. With Brian's OK, close them with --close-windows`);
+			say(`the check script: ${script}`);
+			say(`running ${sections.length === 1 ? `the ${sections[0]} section` : `${sections.length} sections, one at a time: ${sections.join(', ')}`}`);
+		}
 		// Whether a section ran since the vault was last put back.
 		let dirty = false;
-		const notRun = (from, why) => {
-			for (const rest of sections.slice(from)) report.push({ section: rest, ended: `not run: ${why}`, passed: 0, failed: 0 });
+		let at = -1;
+		// A copy's sections belong to the run that started it, which gives them to another window.
+		const notRun = async (from, why) => {
+			if (worker) await send({ type: 'notStarted' });
+			else for (const rest of sections.slice(from)) report.push({ section: rest, ended: `not run: ${why}`, passed: 0, failed: 0 });
 		};
-		for (const section of sections) {
-			if (Date.now() > deadline) {
+		for await (const section of sectionsToRun(sections)) {
+			at++;
+			if (!worker && Date.now() > deadline) {
 				report.push({ section, ended: 'not run: the deadline passed', passed: 0, failed: 0 });
 				code = 2;
 				continue;
@@ -878,7 +1071,7 @@ async function main() {
 			if (!between) {
 				say(`putting the vault back before ${section} got no answer from the window`);
 				code = 2;
-				notRun(sections.indexOf(section), 'the window stopped answering');
+				await notRun(at, 'the window stopped answering');
 				break;
 			}
 			dirty = false;
@@ -888,27 +1081,31 @@ async function main() {
 			if (!between.loaded) {
 				say('the plugin didn\'t load again after its reload, so no section can run');
 				code = 2;
-				notRun(sections.indexOf(section), 'the plugin didn\'t load');
+				await notRun(at, 'the plugin didn\'t load');
 				break;
 			}
 			say(`${section}: started`);
-			dirty = true;
+			// A copy is thrown away, so its last section leaves nothing to put back.
+			dirty = !worker;
 			const result = await runSection(section, file);
 			obsidian = result.obsidian ?? obsidian;
 			for (const each of result.results) all.push({ ...each, section });
 			const failed = result.results.filter((each) => !each.ok).length;
-			report.push({ section, ended: result.ended, passed: result.results.length - failed, failed, minutes: result.minutes });
 			say(`${section}: ${result.results.length - failed} passed, ${failed} failed, in ${result.minutes ?? 0} min${result.ended === 'done' ? '' : ` (${result.ended})`}`);
-			printFails(result.results);
+			// Several windows' misses would mix here, so the run lists them at its end.
+			if (!worker) printFails(result.results);
 			if (result.ended === 'done' && result.results.length === 0) {
 				say(`${section} gave no results`);
+				result.ended = 'gave no results';
 				code = 2;
 			}
+			report.push({ section, ended: result.ended, passed: result.results.length - failed, failed, minutes: result.minutes, seconds: result.seconds });
+			if (worker) await send({ type: 'done', results: result.results, obsidian, ended: result.ended, seconds: result.seconds, late: !!result.late, fatal: !!result.fatal });
 			if (result.fatal) {
 				// The put-back at the end stops a script still running first, and leaves the window alone if it won't.
 				code = 2;
 				dirty = false;
-				notRun(sections.indexOf(section) + 1, 'the run ended');
+				if (!worker) await notRun(at + 1, 'the run ended');
 				break;
 			}
 			if (result.late) code = 2;
@@ -931,27 +1128,9 @@ async function main() {
 			say(same ? 'hotkeys.json is as it was' : 'warning: hotkeys.json changed during the run');
 		}
 	}
-
-	const passed = all.filter((each) => each.ok).length;
-	const failed = all.length - passed;
-	const summary = summarize(all, known, theme);
-	if (file && report.length) {
-		writeFileSync(file, JSON.stringify({ obsidian, theme, passed, failed, summary, sections: report, results: all }, null, '\t'));
-	}
-	console.log(`\nObsidian ${obsidian ?? '?'}: ${passed} passed, ${failed} failed, in ${minutes()} min`);
-	for (const each of report) {
-		const extra = each.putBack?.length ? `; put back after it: ${each.putBack.join('; ')}` : '';
-		console.log(`  ${each.section.padEnd(14)} ${String(each.passed).padStart(4)} passed ${String(each.failed).padStart(3)} failed${each.minutes !== undefined ? `  ${each.minutes} min` : ''}${each.ended === 'done' ? '' : `  (${each.ended})`}${extra}`);
-	}
-	if (failed) {
-		console.log('');
-		printFails(all.map((each) => ({ ...each, name: `${each.section}: ${each.name}` })), '');
-	}
-	if (all.length) console.log(`\n${summaryLines(summary).join('\n')}`);
-	const cut = report.filter((each) => each.ended !== 'done').map((each) => each.section);
-	if (cut.length) console.log(`NOT COMPLETE: ${cut.join(', ')} (see above)`);
-	if (file) console.log(`\nResults in ${file}`);
-	return code || (failed ? 1 : 0);
+	return worker ? code : finish({ file, times, known, theme, obsidian, report, all, code });
 }
 
 process.exitCode = await main();
+// The message channel would keep a copy's runner going.
+if (worker) process.exit();

@@ -161,7 +161,7 @@ function abandoned() {
 	}
 }
 
-async function takeLock() {
+async function takeLock(after = 15) {
 	for (;;) {
 		try {
 			mkdirSync(LOCK);
@@ -185,8 +185,8 @@ async function takeLock() {
 			await sleep(30_000);
 		}
 	}
-	// Stopping a section and putting the vault back can run a few minutes past the deadline.
-	writeFileSync(`${LOCK}/owner`, `pid=${process.pid}\nuntil=${Math.round(deadline / 1000) + 15 * 60}\nsession=${session}\nwhat=obsidian-check run${only ? ` (${only})` : ''}\n`);
+	// Stopping a section and putting the vault back can run a few minutes past the deadline, and closing windows longer.
+	writeFileSync(`${LOCK}/owner`, `pid=${process.pid}\nuntil=${Math.round(deadline / 1000) + after * 60}\nsession=${session}\nwhat=obsidian-check run${only ? ` (${only})` : ''}\n`);
 	locked = true;
 	return true;
 }
@@ -952,7 +952,7 @@ async function main() {
 	if (inWindows) {
 		checkOpen = true;
 		// Closing takes the lock too: a run still going has its windows open.
-		if (!(await takeLock())) {
+		if (!(await takeLock(45))) {
 			say('the deadline passed waiting for the timing lock');
 			return 2;
 		}

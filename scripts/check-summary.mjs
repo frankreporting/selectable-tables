@@ -37,7 +37,8 @@ export function summarize(results, known, theme, passedAlone = []) {
 		else summary.new.push(miss);
 	}
 	for (const entry of here) {
-		if (entry.sometimes) continue;
+		// One that passed only when its section ran again alone still misses.
+		if (entry.sometimes || passedAlone.some((result) => String(result.name).startsWith(entry.name))) continue;
 		const ran = results.filter((result) => String(result.name).startsWith(entry.name));
 		if (ran.length && ran.every((result) => result.ok)) summary.passes.push({ name: ran[0].name, issue: entry.issue });
 	}

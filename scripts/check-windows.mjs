@@ -41,6 +41,11 @@ export function isOpen(vault) {
 /** How long one call to the tool may wait for the front lock, in minutes. */
 const LOCK_WAIT = '5';
 const waited = (answer) => answer.code === 1 && /^Waited \d+ minutes/m.test(answer.err);
+/** Whether another vault's window, not a copy's, doesn't answer: the tool then does nothing, after a minute and a half. */
+const othersSilent = (answer) => {
+	const name = /^(.+)'s window isn't answering/m.exec(answer.err)?.[1];
+	return answer.code === 1 && !!name && !isCopy(name);
+};
 
 /** One call to the vault tool: its exit code and what it said. In a group of its own, so Ctrl+C doesn't cut it midway. */
 function tool(command, onStart = () => {}) {
@@ -171,10 +176,13 @@ export async function closeCopies({ say, evaluate, json, vault, userSaidGo, mine
 	const copies = listed ?? mine;
 	if (!copies.length) return listed ? [] : ['any window an earlier run opened'];
 	const flags = ['--wait', LOCK_WAIT, ...(userSaidGo ? ['--user-said-go'] : [])];
-	const ids = copies.map((each) => listedVaults().find((at) => at.path === each.path)?.id).filter((id) => /^[0-9a-f]{16}$/.test(id ?? ''));
+	const ids = new Map(copies.map((each) => [each.path, listedVaults().find((at) => at.path === each.path)?.id]).filter(([, id]) => /^[0-9a-f]{16}$/.test(id ?? '')));
 	const names = copies.map((each) => each.name);
 	// The tool closes nothing while any window doesn't answer, so those go first.
 	const closeSilent = async () => {
+		// Someone testing by hand may have the test vault in front, which this asks. The tool's close then says so.
+		const owner = frontOwner();
+		if (owner?.kind === 'hand' && !userSaidGo && owner.session !== process.env.CLAUDE_CODE_SESSION_ID && !frontAbandoned(owner)) return;
 		const silent = isOpen(vault) ? json(evaluate(silentCode(names, false), 20_000))?.silent : null;
 		if (!silent?.length) return;
 		await underFrontLock(`closing ${silent.join(', ')}, which stopped answering`, userSaidGo, async () => {
@@ -185,12 +193,13 @@ export async function closeCopies({ say, evaluate, json, vault, userSaidGo, mine
 	};
 	let left = copies;
 	let answer = null;
+	// Held by another chat or by someone testing by hand, or a window that isn't a copy hangs: the rest would only wait as long again.
+	const giveUp = () => answer && (answer.code === 2 || waited(answer) || othersSilent(answer));
 	for (let pass = 0; pass < 2 && left.length; pass++) {
 		await closeSilent();
 		const still = [];
 		for (const each of left) {
-			// Held by another chat, or by someone testing by hand: the rest would only wait as long again.
-			if (answer && (answer.code === 2 || waited(answer))) {
+			if (giveUp()) {
 				still.push(each);
 				continue;
 			}
@@ -210,10 +219,11 @@ export async function closeCopies({ say, evaluate, json, vault, userSaidGo, mine
 			}
 		}
 		left = still;
-		if (answer && (answer.code === 2 || waited(answer))) break;
+		if (giveUp()) break;
 	}
+	const gone = [...ids].filter(([target]) => !left.some((each) => each.path === target)).map(([, id]) => id);
+	if (gone.length && answer.code !== 2 && isOpen(vault)) evaluate(forgetCode(gone), 20_000);
 	if (left.length) return left.map((each) => each.name);
-	if (ids.length && isOpen(vault)) evaluate(forgetCode(ids), 20_000);
 	say(`closed ${names.join(', ')}`);
 	return [];
 }
@@ -398,7 +408,14 @@ export async function runInWindows({ sections, count, repo, testVault, issue, sc
 		for (const each of windows) each.kill();
 		const open = await closeCopies({ ...ways, mine });
 		// A copy made but never opened, as when the run is stopped, isn't on the tool's list.
-		if (!open.length) for (const each of mine) rmSync(path.dirname(each.path), { recursive: true, force: true });
+		if (!open.length) for (const each of mine) {
+			try {
+				rmSync(path.dirname(each.path), { recursive: true, force: true });
+			} catch (error) {
+				// The run's results matter more than a folder the next run makes again.
+				say(`warning: couldn't delete ${path.dirname(each.path)}: ${error.message}`);
+			}
+		}
 		if (open.length) say(`these windows are still open, minimized: ${open.join(', ')}. Close them with: node scripts/run-check.mjs --close-windows (add --user-said-go once whoever is testing by hand agrees)`);
 	}
 	const all = [];

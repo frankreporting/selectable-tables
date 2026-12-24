@@ -36,3 +36,6 @@ test-vault/*/Frozen table 2000 by 12.md
 
 # In-Obsidian check results (scripts/obsidian-check.js)
 test-vault/check-results.json
+
+# The copies of the test vault a check run makes for its windows (scripts/check-windows.mjs)
+test-vault/copies/

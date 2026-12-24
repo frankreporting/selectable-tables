@@ -67,3 +67,9 @@ test('every known miss names its issue, when it was seen, and a check the script
 		if (entry.error) assert.ok(/^Own \d+: /.test(entry.error) || entry.section, `no check or section for: ${entry.error}`);
 	}
 });
+
+test('a known miss that passed only when its section ran again alone stays on the list', () => {
+	const passed = pass('Own 89: a right-click on a link');
+	assert.equal(summarize([passed], known, '').passes.length, 1);
+	assert.deepEqual(summarize([passed], known, '', [passed]).passes, []);
+});

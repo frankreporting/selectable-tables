@@ -438,7 +438,8 @@ const HELPERS = `
 		return was;
 	}
 	// Off the screen: minimized, as the test vault's window is, or never shown, as the windows of a run in several are.
-	const offScreen = () => win.isMinimized() || !win.isVisible();
+	// The test vault's counts only when minimized: with Obsidian hidden by Cmd+H, it would come back up partway.
+	const offScreen = () => win.isMinimized() || (${worker} && !win.isVisible());
 	const putAway = () => (${worker} ? win.hide() : win.minimize());
 	// Leftover flags. Between sections a section's own flags, which the runner set, go unnamed.
 	const clearFlags = (ownToo) => {

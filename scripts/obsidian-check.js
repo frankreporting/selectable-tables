@@ -297,6 +297,60 @@
 				}
 				return found;
 			};
+			// The window loses the keyboard to another app and gets it back, as the page sees it (BMT-229): a real `blur`, once
+			// focus emulation no longer hides it, then the browser's own `focus`, which the debugger's mouse move gives the page,
+			// or `back` instead. Keys and presses sent through the debugger give the page the focus again each time, which moves
+			// the page's selection just as coming back does (BMT-195), so around a switch both go through `sent`.
+			const appSwitch = async (back = () => cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 3 })) => {
+				await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false });
+				let left = false;
+				try {
+					window.electron.remote.getCurrentWindow().blurWebView();
+					await sleep(200);
+					left = !document.hasFocus();
+					await back();
+					await sleep(300);
+				} finally {
+					await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+				}
+				return left && document.hasFocus();
+			};
+			const sent = {
+				async key(keyCode, modifiers = []) {
+					const contents = window.electron.remote.getCurrentWebContents();
+					contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+					if (keyCode.length === 1 && !modifiers.length) contents.sendInputEvent({ type: 'char', keyCode });
+					contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+					await sleep(250);
+				},
+				move({ x, y }) {
+					window.electron.remote.getCurrentWebContents().sendInputEvent({ type: 'mouseMove', x: Math.round(x), y: Math.round(y) });
+				},
+				press({ x, y }) {
+					const contents = window.electron.remote.getCurrentWebContents();
+					for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) contents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 });
+				},
+				/** Selects a cell of a drawn table with a click, from no cell selected, once its row is in the pane. */
+				async select(view, model, row, column) {
+					view.dispatch({ selection: { anchor: 0 } });
+					await sleep(80);
+					model.showCell({ row, column });
+					await sleep(600);
+					await frames(3);
+					const r = model.cellElement({ row, column })?.getBoundingClientRect();
+					if (!r) return false;
+					const clicked = preview.clickSelects();
+					preview.setClickSelects(true);
+					try {
+						sent.press({ x: r.left + 5, y: r.top + r.height / 2 });
+						await sleep(350);
+					} finally {
+						preview.setClickSelects(clicked);
+					}
+					const cells = preview.cells(view);
+					return cells?.selected?.row === row && cells.selected.column === column && !cells.anchor;
+				},
+			};
 			// Every drawn row shows its own line: the text it was drawn from is that line's now.
 			const rowsRight = (view) => {
 				const wrong = [];
@@ -6971,6 +7025,26 @@
 						}
 						check('Own 118: 60 seeded random steps on Plants and Frozen table 2000 by 12: each range drawn on exactly its cells, pinned copies included, the cell moved to last in view, and the text unchanged', fuzz.length === 0, fuzz);
 
+						// Another app and back with a range selected deep in a long table (BMT-229). It grows up from row 1,500, not down:
+						// row 1,501 starts another block of rows, and there the browser can show the caret, so nothing was lost before.
+						view = await open('Table 2000 by 12');
+						preview.forceParse(view);
+						await sleep(200);
+						const longOne = () => models(view)[0];
+						const rangeKept = { drawn: await drawTable(view, longOne) };
+						rangeKept.picked = await sent.select(view, longOne(), 1500, 1);
+						await sent.key('Right', ['shift']);
+						await sent.key('Up', ['shift']);
+						rangeKept.before = where(view);
+						rangeKept.went = await appSwitch();
+						rangeKept.after = where(view);
+						const keptDrawn = rangeDrawn(view, longOne());
+						await sent.key('Up', ['shift']);
+						rangeKept.grown = where(view);
+						check('Own 263: a range of cells deep in a long table is still selected, and drawn, after a switch to another app and back, and Shift+↑ grows it', rangeKept.picked && rangeKept.went && rangeKept.before === '1499,2 from 1500,1' && rangeKept.after === rangeKept.before && keptDrawn.ok && rangeKept.grown === '1498,2 from 1500,1', { ...rangeKept, keptDrawn });
+						view.dispatch({ selection: { anchor: 0 } });
+						await sleep(150);
+
 						// Own 119 checked Shift with an arrow on Obsidian's selected cell, which has no selected cell since the relaunch.
 						view = await open('Frozen tables');
 						await sleep(300);
@@ -9225,6 +9299,89 @@
 							const opens = timedClick[`${name}, opens`] ?? 0;
 							return timedClick[`${name}, selects`] !== null && timedClick[`${name}, selects`] <= Math.max(opens * 1.2, opens + 3, 5);
 						}), timedClick);
+
+						// --- Another app and back (BMT-229): the browser, which can't show a caret between a long table's blocks of rows,
+						// moves the page's selection to the note's top as the window gets the keyboard back, and the cell used to go.
+						const switched = {};
+						for (const [name, rows] of [['Table 2000 by 12', [1500, 5]], ['Table 50 by 8', [20]]]) {
+							view = await open(name);
+							preview.forceParse(view);
+							await sleep(200);
+							const table = () => models(view)[0];
+							if (!(await drawTable(view, table))) throw new Error(`Own 260: ${name} wasn't drawn`);
+							for (const row of rows) {
+								const picked = await sent.select(view, table(), row, 1);
+								let went = true;
+								let kept = `${row},1`;
+								// Several times over a long table: the pointer leaving a row as the window comes back lost the cell only sometimes.
+								for (let i = 0; i < (row > 100 ? 6 : 1) && went && kept === `${row},1`; i++) {
+									const r = table().cellElement({ row, column: 2 }).getBoundingClientRect();
+									sent.move({ x: r.left + 5, y: r.top + r.height / 2 });
+									await sleep(100);
+									went = await appSwitch();
+									kept = where(view);
+								}
+								await sent.key('Down');
+								switched[`${name}, row ${row}`] = { picked, went, kept, down: where(view), ok: picked && went && kept === `${row},1` && where(view) === `${row + 1},1` };
+							}
+						}
+						check('Own 260: a cell deep in a long table, near its top and in a short table is still selected after a switch to another app and back, and ↓ selects the cell below', Object.values(switched).every((each) => each.ok), switched);
+
+						view = await open('Table 2000 by 12');
+						preview.forceParse(view);
+						await sleep(200);
+						const far = () => models(view)[0];
+						if (!(await drawTable(view, far))) throw new Error('Own 261: Table 2000 by 12 wasn\'t drawn');
+						const farText = view.state.doc.toString();
+						const farRow = () => view.state.doc.sliceString(far().from, far().to).split('\n')[1501].split('|')[2].trim();
+						const edits = {};
+						for (const [what, want, act] of [
+							['Backspace', '', () => sent.key('Backspace')],
+							['Paste', 'pasted', async () => {
+								const data = new DataTransfer();
+								data.setData('text/plain', 'pasted');
+								document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+								await sleep(300);
+							}],
+							['a letter', 'q', async () => {
+								await sent.key('q');
+								await sent.key('Escape');
+								await sleep(300);
+							}],
+						]) {
+							const ready = (await sent.select(view, far(), 1500, 1)) && (await appSwitch()) && where(view) === '1500,1';
+							if (ready) await act();
+							const got = farRow();
+							const above = view.state.doc.sliceString(0, far().from) === farText.slice(0, far().from);
+							if (ready) await sent.key('z', ['meta']);
+							const back = view.state.doc.toString() === farText;
+							edits[what] = { ready, got, above, back, ok: ready && got === want && above && back };
+							if (!back) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: farText } });
+						}
+						check('Own 261: after the switch, Backspace, Paste and a typed letter change the selected cell and nothing above the table, and Cmd+Z takes each back', Object.values(edits).every((each) => each.ok), edits);
+
+						// Back by a press, which reaches the page right after the keyboard: on another cell, and on the note's first line.
+						const returns = {};
+						preview.setClickSelects(true);
+						await sent.select(view, far(), 1500, 1);
+						const other = far().cellElement({ row: 1498, column: 0 })?.getBoundingClientRect();
+						const pressBack = (p) => async () => {
+							const moved = cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(p.x), y: Math.round(p.y) });
+							sent.press(p);
+							await moved;
+						};
+						returns.wentCell = !!other && (await appSwitch(pressBack({ x: other.left + 5, y: other.top + other.height / 2 })));
+						returns.cell = where(view);
+						view.dispatch({ effects: view.constructor.scrollIntoView(0, { y: 'start' }) });
+						await sleep(400);
+						await sent.select(view, far(), 5, 1);
+						view.scrollDOM.scrollTop = 0;
+						await sleep(300);
+						const first = view.coordsAtPos(0, 1);
+						returns.wentTop = !!first && (await appSwitch(pressBack({ x: first.left + 1, y: (first.top + first.bottom) / 2 })));
+						// The first line is a heading, whose hidden mark ends at 2: the browser's own move would leave the caret at 0.
+						returns.top = `${where(view)} at ${view.state.selection.main.head}`;
+						check('Own 262: coming back by a press on another cell selects that cell, and at the start of the note\'s first line puts the caret there', returns.wentCell && returns.cell === '1498,0' && returns.wentTop && returns.top === '- at 2', returns);
 
 						view = await open('Frozen tables');
 						await sleep(300);

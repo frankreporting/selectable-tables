@@ -12,6 +12,12 @@ export const CELL_CLASS = 'selectable-tables-cell';
 /** On a table while one of its cells is selected; styles.css takes the table's own tint off then. */
 export const HOLDS_CELL_CLASS = 'selectable-tables-holds-cell';
 
+/**
+ * What can come first after the window gets the keyboard back (`onReturn`). The pointer's events count too: a row's handle
+ * comes and goes as the pointer crosses rows, and CodeMirror reads the page's selection after any change to the page.
+ */
+const FIRST_AFTER_RETURN = ['selectionchange', 'pointerout', 'pointerover', 'pointermove', 'pointerdown', 'keydown'];
+
 /** The editor states with a cell selected, for the edit guard, which sees states but not editors. */
 const statesWithCell = new WeakSet<EditorState>();
 
@@ -74,11 +80,17 @@ class CellSelection implements PluginValue, Cells {
 	private drawing: DrawnTable | null = null;
 	/** Cells Undo or Redo put back, waiting for their rows to be drawn from the text put back (`putBack`). */
 	private waiting: Picked = null;
+	/** Whether the window lost the keyboard while the note had it. */
+	private away = false;
+	/** Where the page's selection was as the window got the keyboard back, until the browser's move is dealt with (`onReturn`). */
+	private place: { page: Document; node: Node; offset: number; timer: number } | null = null;
 
 	constructor(private readonly view: EditorView) {
 		view.contentDOM.addEventListener('pointerdown', this.onLeave, true);
 		view.contentDOM.addEventListener('dragenter', this.onLeave, true);
 		view.contentDOM.addEventListener('focusin', this.onFocus, true);
+		view.contentDOM.addEventListener('blur', this.onAway);
+		view.contentDOM.addEventListener('focus', this.onReturn);
 	}
 
 	get grid(): Grid {
@@ -235,6 +247,9 @@ class CellSelection implements PluginValue, Cells {
 		contentDOM.removeEventListener('pointerdown', this.onLeave, true);
 		contentDOM.removeEventListener('dragenter', this.onLeave, true);
 		contentDOM.removeEventListener('focusin', this.onFocus, true);
+		contentDOM.removeEventListener('blur', this.onAway);
+		contentDOM.removeEventListener('focus', this.onReturn);
+		this.settled();
 		this.forget();
 	}
 
@@ -261,6 +276,53 @@ class CellSelection implements PluginValue, Cells {
 	private readonly onFocus = (event: FocusEvent) => {
 		if (event.target !== this.view.contentDOM) this.onLeave(event);
 	};
+
+	/** The note loses the keyboard: to another window, if it's still the page's active element, or to something in the page. */
+	private readonly onAway = () => {
+		const { contentDOM } = this.view;
+		this.away = contentDOM.ownerDocument.activeElement === contentDOM;
+		this.settled();
+	};
+
+	/**
+	 * The window gets the keyboard back, with a cell selected. The browser can't show a caret between a long table's blocks
+	 * of rows, where the plugin's caret is, so right after this event it moves the page's selection to the note's top, which
+	 * CodeMirror would take for the user's move, and the cell would go (BMT-229). So the page's selection, still in its place
+	 * here, goes back there at the first event after the move, before CodeMirror reads it or a press or a key acts on it. The
+	 * timer ends the wait where no event comes. The note's own selection never changes, and nothing takes the focus.
+	 */
+	private readonly onReturn = () => {
+		const { away, view } = this;
+		this.away = false;
+		this.settled();
+		if (!away || !this.selected || !cellCaret(view.state)) return;
+		const page = view.contentDOM.ownerDocument;
+		const at = page.getSelection();
+		if (!at?.focusNode || !at.isCollapsed) return;
+		const timer = (page.defaultView ?? window).setTimeout(this.putPlaceBack, 0);
+		this.place = { page, node: at.focusNode, offset: at.focusOffset, timer };
+		for (const type of FIRST_AFTER_RETURN) page.addEventListener(type, this.putPlaceBack, true);
+	};
+
+	/** Undoes the browser's move to the note's top, if it made one. Either way, the wait is over. */
+	private readonly putPlaceBack = () => {
+		const { place, view } = this;
+		this.settled();
+		if (!place || !this.selected || !cellCaret(view.state)) return;
+		const at = place.page.getSelection();
+		if (!at?.focusNode || (at.focusNode === place.node && at.focusOffset === place.offset)) return;
+		if (!place.node.isConnected || !view.contentDOM.contains(at.focusNode) || view.posAtDOM(at.focusNode, at.focusOffset) > 0) return;
+		at.collapse(place.node, place.offset);
+	};
+
+	/** Stops waiting for the browser's move. */
+	private settled() {
+		const { place } = this;
+		this.place = null;
+		if (!place) return;
+		(place.page.defaultView ?? window).clearTimeout(place.timer);
+		for (const type of FIRST_AFTER_RETURN) place.page.removeEventListener(type, this.putPlaceBack, true);
+	}
 
 	/**
 	 * Keeps the note's selection by the selected cell, the cell moved to last of a range: the plugin's caret in its block

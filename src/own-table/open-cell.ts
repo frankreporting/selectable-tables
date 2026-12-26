@@ -243,7 +243,8 @@ export class OpenCell implements OwnCell {
 		const note = model.view;
 		if (!note || cell.row > model.count || cell.column >= model.grid.columns(cell.row)) return null;
 		const open = openCells.get(note);
-		if (open instanceof OpenCell && open.model === model && open.cell.row === cell.row && open.cell.column === cell.column) {
+		// One whose element left the table's row is closed and opened anew: focusing its editor would show nothing (BMT-222).
+		if (open instanceof OpenCell && open.model === model && open.cell.row === cell.row && open.cell.column === cell.column && model.holdsOpen(open.element)) {
 			if (focus) open.editor.view.focus();
 			return open;
 		}

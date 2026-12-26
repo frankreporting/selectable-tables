@@ -140,6 +140,16 @@ test('cells pasted on a row of only dashes, which Obsidian drops, land on the ro
 	assert.deepEqual(paste(dashed, cell(2, 0), [['x']]).lines, ['| A   | B   |', '| --- | --- |', '| 1   | 2   |', '| x   | 4   |']);
 });
 
+test('a range starting on a row of only dashes, which Obsidian drops, deletes or clears the rows after it, never the row before', () => {
+	const dashed = ['| A   | B   |', '| --- | --- |', '| 1   | 2   |', '| --- | --- |', '| 3   | 4   |', '| 5   | 6   |'];
+	assert.deepEqual(remove(dashed, cell(2, 0), cell(3, 1)).lines, ['| A   | B   |', '| --- | --- |', '| 1   | 2   |', '| 5   | 6   |']);
+	const cleared = editCells(dashed, { kind: 'clear', bounds: boundsOf(cell(2, 0), cell(3, 0)) });
+	assert.deepEqual(cleared?.lines, ['| A   | B   |', '| --- | --- |', '| 1   | 2   |', '|     | 4   |', '| 5   | 6   |']);
+	// On that row alone there's nothing to clear or delete.
+	assert.equal(editCells(dashed, { kind: 'clear', bounds: boundsOf(cell(2, 0), cell(2, 1)) }), null);
+	assert.equal(editCells(dashed, { kind: 'delete', bounds: boundsOf(cell(2, 0), cell(2, 1)), head: cell(2, 1), forward: false }), null);
+});
+
 test('a table spaced by hand comes out tidied, as Obsidian writes it', () => {
 	const hand = ['|A|B|', '|-|-|', '|one|two|', '|three|four|'];
 	assert.deepEqual(remove(hand, cell(1, 0), cell(1, 0)).lines, ['| A     | B    |', '| ----- | ---- |', '|       | two  |', '| three | four |']);

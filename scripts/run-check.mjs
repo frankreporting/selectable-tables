@@ -45,6 +45,9 @@
 // the run goes on. The run ends with each section's time in seconds, the ten slowest checks, whose times are all in
 // check-results.json as `seconds`, and a summary: the misses that are new, then those scripts/known-misses.json says
 // master has too, each with its issue, and under an error the checks it skipped. A known miss still counts as a miss.
+// What Obsidian's own table writes for Own 75 is kept in scripts/obsidian-table-results.json, since driving its menus takes
+// minutes. After an Obsidian update, or a change to that check's table or items, the run drives Obsidian's table again,
+// saves what it wrote and says to commit the file.
 // Exit codes: 0 all passed, 1 some failed, 2 a section gave no results and the run couldn't go on (the window stopped
 // answering, or a section wouldn't stop), or the deadline cut it short, 3 the setup stopped it.
 import { spawnSync } from 'node:child_process';
@@ -89,6 +92,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Every section of the check script, in its order. Each runs alone, with the flags `flagsFor` gives it. */
 const SECTIONS = ['tables', 'cells', 'frozenCells', 'edits', 'drags', 'shades', 'ranges', 'cellDrags', 'cellEdits', 'formatting', 'clicks', 'rangeMenus', 'typing', 'links', 'oneHeader', 'layouts', 'defaultFreeze', 'selects', 'fallback'];
 const KNOWN = [...SECTIONS, 'corners'];
+
+/** What Obsidian's own table writes, saved from run to run beside the check script, which reads it and says when it saves it anew. */
+const TABLE_RESULTS = path.join(path.dirname(script), 'obsidian-table-results.json');
 
 /** The checks master's build misses too, each with the issue that will fix it. */
 const KNOWN_MISSES = path.join(repo, 'scripts', 'known-misses.json');
@@ -725,6 +731,7 @@ async function watchSection(section, file) {
 		if (window.__runCheckStarted === ${sectionStart}) return 'started';
 		window.__runCheckStarted = ${sectionStart};
 		${flags.map((flag) => `window.${flag} = true;`).join(' ')}
+		window.__checkTableResults = ${JSON.stringify(TABLE_RESULTS)};
 		window.__checkProgress = { running: true, count: 0, last: 'queued', at: Date.now(), queued: true };
 		// A script that can't be read or throws before it starts reports that, rather than staying queued.
 		setTimeout(() => {
@@ -904,6 +911,7 @@ function finish({ file, times, known, theme, obsidian, report, all, passedAlone 
 		printFails(all.map((each) => ({ ...each, name: `${each.section}: ${each.name}` })), '');
 	}
 	if (all.length) console.log(`\n${slowestLines(all).join('\n')}\n\n${summaryLines(summary).join('\n')}`);
+	for (const each of all) if (each.note) console.log(`\n${each.note}`);
 	const cut = report.filter((each) => each.ended !== 'done').map((each) => each.section);
 	if (cut.length) console.log(`NOT COMPLETE: ${cut.join(', ')} (see above)`);
 	if (file) console.log(`\nResults in ${file}`);

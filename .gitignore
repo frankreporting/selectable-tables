@@ -39,3 +39,6 @@ test-vault/check-results.json
 
 # The copies of the test vault a check run makes for its windows (scripts/check-windows.mjs)
 test-vault/copies/
+
+# Each build's own copy of the test vault (scripts/build-vault.mjs)
+test-vault/BMT * Test/

@@ -67,11 +67,5 @@
 		"name": "Own 144: Backspace on a cell 1,500 rows down empties it",
 		"issue": "BMT-195",
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 144: on Table 2000 by 12, Backspace on 1,000 whole rows",
-		"error": "Own 144: 1,000 rows wasn't selected before Backspace",
-		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	}
 ]

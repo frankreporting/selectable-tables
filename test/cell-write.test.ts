@@ -101,6 +101,15 @@ test('typing in a cell a short row lacks adds the row\'s missing cells', () => {
 	assert.equal(after.sliceString(written.from, written.from + 1), 'x');
 });
 
+test('typing in a cell missing from a short row with no closing pipe adds the pipes before it, and none after', () => {
+	const { lines, written, after } = type(['| a | b | c |', '| - | - | - |', '| 1'], { row: 1, column: 2 }, 'x');
+	assert.deepEqual(lines, ['| a | b | c |', '| - | - | - |', '| 1|   | x ']);
+	assert.equal(after.sliceString(written.from, written.from + 1), 'x');
+	// It reads back as typed, in its own cell, and the row's first cell is as it was.
+	const at = (column: number) => cellPlace(after, whole(after), { row: 1, column })!.source;
+	assert.deepEqual([at(0), at(1), at(2)], ['1', '', 'x']);
+});
+
 test('a line break and a pipe typed in a cell are written escaped, as Obsidian\'s cell writes them', () => {
 	const { lines } = type(['| a | b |', '| - | - |', '| 1 | 2 |'], { row: 1, column: 0 }, toCellSource('1 | 2\n3').text);
 	assert.deepEqual(lines, ['| a | b |', '| - | - |', '| 1 \\| 2<br>3 | 2 |']);

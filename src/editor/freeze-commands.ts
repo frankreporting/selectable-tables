@@ -7,6 +7,7 @@ import { boundsOf, selectedTable, writesTable } from './decide';
 import { escapeCell, noteView } from './extension';
 import { defaultFreeze, freezeOf, hasOwnFreeze, MAX_FROZEN_COLUMNS } from './freeze-mark';
 import { FreezeCommand, freezeAt, freezeChanges } from './freeze-write';
+import { copyItems, dropLinkCopy } from './link-copy';
 import { openCells, ownTables, viewLayout } from './layout';
 import { byCell, selectedRecord, sideOf } from './selected';
 import { type Cell, caretAt, type Span } from './table-text';
@@ -180,7 +181,8 @@ export const tableMenus = ViewPlugin.define((view) => {
 	// note's content, and the menu orders sections it doesn't know by when their items came.
 	// The cell the event started on: selecting it can close an open header cell, which draws the header row anew, and
 	// takes the event's target out of the page before the freeze items go in.
-	let caught: { event: MouseEvent; place: Place | null | undefined } | null = null;
+	// `copies` are the plugin's own Copy items, in a selected cell's menu or a range's.
+	let caught: { event: MouseEvent; place: Place | null | undefined; copies?: unknown[] } | null = null;
 	const onOwnMenu = (event: MouseEvent) => {
 		const target = event.target as Element;
 		const place = ownPlace(target);
@@ -195,20 +197,29 @@ export const tableMenus = ViewPlugin.define((view) => {
 		}
 		// Inside the range of cells selected, the range's menu, and the range stays.
 		if (tableItems && inRange(view, place)) {
-			caught = { event, place: null };
-			tableItems(Menu.forEvent(event), view, place, 'range');
+			const menu = Menu.forEvent(event);
+			tableItems(menu, view, place, 'range');
+			caught = { event, place: null, copies: copyItems(menu) };
 			return;
 		}
 		// The cell is selected first, so it shows which cell the menu is for, and a range ends. An open cell's empty space
 		// keeps it open, and its menu as it was; a selected cell's starts with Cut, Copy, Paste and Format (BMT-202).
 		const open = openCell(view)?.place.cell;
 		const selected = (open?.row !== place.cell.row || open?.column !== place.cell.column) && selectAt(view, place);
-		if (tableItems && place.table()) tableItems(Menu.forEvent(event), view, place, selected ? 'cell' : undefined);
+		if (!tableItems || !place.table()) return;
+		const menu = Menu.forEvent(event);
+		tableItems(menu, view, place, selected ? 'cell' : undefined);
+		if (selected) caught = { event, place, copies: copyItems(menu) };
 	};
 	const onMenu = (event: MouseEvent) => {
 		const target = event.target as Element;
-		const place = caught?.event === event ? caught.place : ownPlace(target);
+		const own = caught?.event === event ? caught : null;
+		const place = own ? own.place : ownPlace(target);
 		caught = null;
+		// Obsidian's editor has added a link's items by now: it listens on the same element since before the plugin did. Its
+		// Copy goes where the plugin's is there (BMT-211). Beside the note's text there's none of Obsidian's.
+		const link = own?.copies?.length && event.currentTarget === view.contentDOM ? target.closest('a.internal-link, a.external-link') : null;
+		if (link && own?.copies) dropLinkCopy(Menu.forEvent(event), own.copies, link.matches('.external-link') ? 'web' : 'note');
 		// The freeze items come last.
 		if (place) addFreezeItems(Menu.forEvent(event), view, place);
 	};

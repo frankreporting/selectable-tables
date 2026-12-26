@@ -153,6 +153,7 @@ Obsidian gives plugins no way to draw tables in its place, so the plugin changes
 - **It hands Obsidian's formatting commands to selected cells.** While the plugin draws a note's tables, Bold, Italic, Highlight, Comment, Clear formatting and the rest pass a selected cell or range to Obsidian's own formatting, run on the cells' text, and the note's editor reports a selection while a cell is selected, so Clear formatting is offered there. *If that can't run,* nothing changes, and a notice says so once.
 - **A range's right-click menu** cuts, copies and pastes through the app's window, as Obsidian's own menu does, and reads Obsidian's syntax tree to tick the formatting a range already has. *Without them,* Cut, Copy and Paste are left out of the menu, and nothing is ticked.
 - **A paste into a cell reads Settings › Editor › Auto convert HTML.** *Without it,* pasted HTML is converted.
+- **A link's right-click menu in a cell** leaves out Obsidian's own Copy, which copies only the link's words, for the one that copies the cell. *Without the menu's list of items,* both show.
 - **The right-click menu's Row, Column and Sort items are submenus,** as in Obsidian's own menu. *Without submenus,* their items follow a heading in the menu itself.
 
 ## Known issues

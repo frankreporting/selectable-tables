@@ -1,10 +1,5 @@
 [
 	{
-		"name": "Own 89: a right-click on a web link, a link to a note, and a header cell while",
-		"issue": "BMT-211",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
 		"name": "Own 239: in Frozen table 2000 by 12, Row 300 dragged five rows down lands there",
 		"issue": "BMT-195",
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }

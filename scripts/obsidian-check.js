@@ -3815,15 +3815,29 @@
 							app.updateUseNativeMenu();
 						}
 						// With the switch off, Obsidian draws its own table, which has no freeze items since the relaunch: the plugin's
-						// table adds them as a section of their own at the menu's end (Own 70), after the same items as Obsidian's.
+						// table adds them as a section of their own at the menu's end (Own 70), after the same items as Obsidian's. A
+						// selected cell's menu also has Cut, Copy, Paste and Format (BMT-202), and a link's has the plugin's Copy in
+						// place of Obsidian's, so each item shows once (BMT-211).
 						const FREEZE_SECTION = ', -, Freeze rows up to here [selectable-tables-freeze], Freeze columns up to here [selectable-tables-freeze], Freeze rows and columns up to here [selectable-tables-freeze], Unfreeze table [selectable-tables-freeze]';
-						const menuMatches = ['web link', 'note link', 'header cell, another open'].every((what) => linkMenus.own[what]?.menus === 1 && linkMenus.off[what]?.menus === 1 && linkMenus.own[what].items === linkMenus.off[what].items + FREEZE_SECTION);
+						// A menu's items apart from those the plugin adds for a selected cell, and Obsidian's without its Copy, which
+						// takes the separator of a section left empty with it.
+						const without = (list, drop) => {
+							const kept = list.split(', ').filter((item) => !drop.includes(item));
+							return kept.filter((item, i) => item !== '-' || (i > 0 && kept[i - 1] !== '-' && i < kept.length - 1)).join(', ');
+						};
+						const withoutSelection = (list) => without(list, ['Cut [clipboard]', 'Copy [clipboard]', 'Paste [clipboard]', 'Format [selection]']);
+						const withoutCopy = (list) => without(list, ['Copy [clipboard]']);
+						const once = (list) => {
+							const named = list.split(', ').filter((item) => item !== '-');
+							return new Set(named).size === named.length;
+						};
+						const menuMatches = ['web link', 'note link', 'header cell, another open'].every((what) => linkMenus.own[what]?.menus === 1 && linkMenus.off[what]?.menus === 1 && withoutSelection(linkMenus.own[what].items) === withoutCopy(linkMenus.off[what].items) + FREEZE_SECTION && linkMenus.own[what].items.includes('Cut [clipboard], Copy [clipboard], Paste [clipboard]') && once(linkMenus.own[what].items));
 						// A long table's pinned rows are in its one header, beside the note's text, where Obsidian's editor makes no menu:
 						// the plugin makes it there, with the table's items, then the link's own, then the freeze items (BMT-170). Their
 						// order isn't the editor's, and the editor's Copy isn't among them; BMT-175 holds what's left for links there.
 						const pinnedMenu = linkMenus.own['note link where it\'s pinned'];
-						const pinnedMatches = pinnedMenu?.menus === 1 && ['Row [table]', 'Open in new tab [open]', 'Rename... [action]', 'Reveal file in navigation [system]'].every((item) => pinnedMenu.items.includes(item)) && pinnedMenu.items.endsWith(FREEZE_SECTION);
-						check('Own 89: a right-click on a web link, a link to a note, and a header cell while another is open shows one menu with the same items, in the same order, as with the switch off, then the freeze items in their own section; on a link in the pinned header deep down, one menu with the table\'s items, the link\'s own and the freeze items', menuMatches && pinnedMatches, linkMenus);
+						const pinnedMatches = pinnedMenu?.menus === 1 && ['Row [table]', 'Open in new tab [open]', 'Rename... [action]', 'Reveal file in navigation'].every((item) => pinnedMenu.items.includes(item)) && pinnedMenu.items.endsWith(FREEZE_SECTION);
+						check('Own 89: a right-click on a web link, a link to a note, and a header cell while another is open shows one menu with each item once: the same items, in the same order, as with the switch off, with Cut, Copy, Paste and Format for the cell and the plugin\'s Copy in place of a link\'s, then the freeze items in their own section; on a link in the pinned header deep down, one menu with the table\'s items, the link\'s own and the freeze items', menuMatches && pinnedMatches, linkMenus);
 
 						// 4. A row put in under the header and taken out again, as Sync writes the file and as a second pane edits the
 						// note, while a cell of Row 1, pinned, is open: the cell stays open in Row 1 with its caret, typing goes there,
@@ -9832,6 +9846,42 @@
 						cellClip.cutUndone = await putBack(view);
 						await leave(view);
 						check('Own 257: a selected cell\'s Copy, then Paste on Tomato, writes Fern there, and its Cut empties Fern; Undo takes each back', !!board && cellClip.copied && cellClip.pasted && cellClip.cut && /Fern/.test(cellClip.board ?? '') && /^\| B1 +\| \[\[Watering schedule\\\|Fern\]\]/.test(cellClip.tomato) && /^\| A1 +\| +\|/.test(cellClip.fern) && cellClip.pasteUndone && cellClip.cutUndone, cellClip);
+
+						// Own 264 (BMT-211): on a link, Copy shows once, the plugin's, which copies the cell and not the link's words: on
+						// Fern's link, selected, and inside a range from A1 to it, which stays.
+						const linkCopy = {};
+						const fernLink = (view) => under(view, 'Seed trays').cellElement({ row: 1, column: 1 })?.querySelector('a.internal-link');
+						view = await seedTrays(true, text);
+						board?.clear();
+						await rightClick(centre(fernLink(view)));
+						linkCopy.cell = { at: where(view), titles: titlesOf(menusShown()[0]) };
+						linkCopy.chosen = await choose(['Copy']);
+						await closeMenus();
+						linkCopy.board = board?.readText() ?? null;
+						await leave(view);
+						// The same with Fern's cell selected first: a press on a link would give the link the keyboard.
+						view = await seedTrays(true, text);
+						board?.clear();
+						await selectCell(view, 1, 1);
+						await rightClick(centre(fernLink(view)));
+						linkCopy.selected = { at: where(view), titles: titlesOf(menusShown()[0]) };
+						await choose(['Copy']);
+						await closeMenus();
+						linkCopy.selected.board = board?.readText() ?? null;
+						await leave(view);
+						view = await seedTrays(true, text);
+						await click(inCell(under(view, 'Seed trays').cellElement({ row: 1, column: 0 })));
+						await key('ArrowRight', shift);
+						linkCopy.rangeBefore = where(view);
+						await rightClick(centre(fernLink(view)));
+						linkCopy.range = { at: where(view), titles: titlesOf(menusShown()[0]) };
+						await closeMenus();
+						await leave(view);
+						const copiesIn = ({ titles }) => titles.filter((title) => title === 'Copy').length;
+						const linkItems = ({ titles }) => titles.includes('Open in new tab') && titles.includes('Rename...');
+						check('Own 264: a right-click on Fern\'s link shows Copy once, with the link\'s own items, and Copy puts the cell\'s Markdown on the clipboard', !!board && linkCopy.cell.at === '1,1' && copiesIn(linkCopy.cell) === 1 && linkItems(linkCopy.cell) && linkCopy.chosen && linkCopy.board.includes('[[Watering schedule'), linkCopy);
+						check('Own 264: with Fern\'s cell selected first, a right-click on its link keeps it selected, and Copy puts the same on the clipboard', linkCopy.selected.at === '1,1' && copiesIn(linkCopy.selected) === 1 && linkCopy.selected.board === linkCopy.board, linkCopy);
+						check('Own 264: a right-click on a link inside a range shows Copy once, with the link\'s own items, and the range stays', linkCopy.rangeBefore === '1,1 from 1,0' && linkCopy.range.at === linkCopy.rangeBefore && copiesIn(linkCopy.range) === 1 && linkItems(linkCopy.range) && linkCopy.range.titles.includes('Clear cells'), linkCopy);
 
 						// With Freeze tables on, a frozen cell's menu has the same items, and the cell stays selected (BMT-202).
 						const tab = app.setting.pluginTabs.find((each) => each.id === 'selectable-tables');

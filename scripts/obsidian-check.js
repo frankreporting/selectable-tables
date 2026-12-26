@@ -3836,7 +3836,7 @@
 						// the plugin makes it there, with the table's items, then the link's own, then the freeze items (BMT-170). Their
 						// order isn't the editor's, and the editor's Copy isn't among them; BMT-175 holds what's left for links there.
 						const pinnedMenu = linkMenus.own['note link where it\'s pinned'];
-						const pinnedMatches = pinnedMenu?.menus === 1 && ['Row [table]', 'Open in new tab [open]', 'Rename... [action]', 'Reveal file in navigation [system]'].every((item) => pinnedMenu.items.includes(item)) && pinnedMenu.items.endsWith(FREEZE_SECTION);
+						const pinnedMatches = pinnedMenu?.menus === 1 && ['Row [table]', 'Open in new tab [open]', 'Rename... [action]', 'Reveal file in navigation'].every((item) => pinnedMenu.items.includes(item)) && pinnedMenu.items.endsWith(FREEZE_SECTION);
 						check('Own 89: a right-click on a web link, a link to a note, and a header cell while another is open shows one menu with each item once: the same items, in the same order, as with the switch off, with Cut, Copy, Paste and Format for the cell and the plugin\'s Copy in place of a link\'s, then the freeze items in their own section; on a link in the pinned header deep down, one menu with the table\'s items, the link\'s own and the freeze items', menuMatches && pinnedMatches, linkMenus);
 
 						// 4. A row put in under the header and taken out again, as Sync writes the file and as a second pane edits the

@@ -12,6 +12,8 @@
 //   --windows <n>     how many windows share the sections: 4 for two or more sections, 1 for one. More than one
 //                     keeps the Mac's processor busy throughout, though no window shows, so it needs no OK.
 //                     --windows 1 runs them all in the test vault's window, which has to be minimized.
+//   --vault <name>    the vault to use. Without it, this build's own (scripts/build-vault.mjs), which has to be open, or
+//                     Selectable Tables Test when this folder has none.
 //   --install         builds the plugin and copies it into the vault's plugin folder first. Several windows always do.
 //   --minimize        minimizes the window if it's in front. That changes the screen, so only with Brian's OK.
 //   --minutes <n>     the whole run's deadline (default 180 for every section, 90 for --only).
@@ -56,6 +58,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timesAfter } from './check-share.mjs';
+import { buildVaultIn, changedIn, readRecord } from './build-vault-notes.mjs';
 import { slowestLines, summarize, summaryLines } from './check-summary.mjs';
 import { closeCopies, isOpen, listedVaults, openedCopies, runInWindows } from './check-windows.mjs';
 
@@ -72,12 +75,14 @@ const VALUED = ['--vault', '--only', '--windows', '--minutes', '--stall', '--scr
 const PLAIN = ['--install', '--minimize', '--close-windows', '--user-said-go', '--worker'];
 const unknown = args.filter((arg, i) => !VALUED.includes(arg) && !PLAIN.includes(arg) && !VALUED.includes(args[i - 1]));
 if (unknown.length) {
-	const usage = readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(5, 21).map((line) => line.replace(/^\/\/ ?/, '')).join('\n');
+	const usage = readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(5, 23).map((line) => line.replace(/^\/\/ ?/, '')).join('\n');
 	const help = unknown.every((arg) => arg === '--help' || arg === '-h');
 	console.log(`${help ? '' : `Not a flag it knows: ${unknown.join(' ')}. Nothing was run.\n\n`}${usage}`);
 	process.exit(help ? 0 : 3);
 }
-const vault = option('--vault', 'Selectable Tables Test');
+// A build's own vault, when this folder has one (scripts/build-vault.mjs), otherwise the shared test vault.
+const buildVault = args.includes('--vault') || args.includes('--close-windows') ? null : buildVaultIn(repo);
+const vault = option('--vault', buildVault ? path.basename(buildVault) : 'Selectable Tables Test');
 const only = option('--only', null);
 const worker = args.includes('--worker');
 const deadline = worker ? Number(option('--until')) : Date.now() + Number(option('--minutes', only && only !== 'own' ? '90' : '180')) * 60_000;
@@ -112,8 +117,8 @@ function flagsFor(section) {
 	return ['__checkCellsOnly', `__check${section[0].toUpperCase()}${section.slice(1)}Only`];
 }
 
-/** With several windows: whether a vault is checked to be open before each call, since a call to a closed one opens it. */
-let checkOpen = worker;
+/** With several windows, or a build's own vault: whether a vault is checked to be open before each call, since a call to a closed one opens it. */
+let checkOpen = worker || !!buildVault;
 
 /**
  * One call to the Obsidian CLI, never longer than `ms`: its value, or why there's none. SIGKILL, since a hung call
@@ -695,6 +700,9 @@ const restoreCode = (keysOnly) => `(async () => {
 
 /** Sample notes that differ from git, which the checks assume aren't changed: left alone, and named. */
 function changedNotes(basePath) {
+	// Git ignores a build's own vault, which keeps its own record of its notes.
+	const record = readRecord(basePath);
+	if (record) return changedIn(basePath, record).map((each) => `${each.file} (${each.how})`);
 	const status = spawnSync('git', ['-C', basePath, 'status', '--porcelain', '--', '.'], { encoding: 'utf8' });
 	return status.status === 0 ? status.stdout.trim().split('\n').filter(Boolean) : [];
 }
@@ -964,6 +972,11 @@ async function main() {
 		say(`no check script at ${script}`);
 		return 3;
 	}
+	// A call to a closed vault would open its window on the screen, and falling back to the shared one would test another build.
+	if (buildVault && !isOpen(buildVault)) {
+		say(`stopped before starting: this build's own vault, ${vault}, isn't open. Open it with: node scripts/build-vault.mjs`);
+		return 3;
+	}
 	if (args.includes('--install') && !inWindows && !buildPlugin()) return 3;
 	// Read now, so a mistake in the list stops the run before it starts, not once it has its results.
 	const known = JSON.parse(readFileSync(KNOWN_MISSES, 'utf8'));
@@ -1050,7 +1063,7 @@ async function main() {
 			return 3;
 		}
 		const plugins = path.join(first.basePath, '.obsidian', 'plugins', 'selectable-tables');
-		if (!worker) for (const line of changedNotes(first.basePath)) say(`warning: a sample note differs from git: ${line}`);
+		if (!worker) for (const line of changedNotes(first.basePath)) say(`warning: a sample note differs from ${buildVault ? 'the one this vault was made with' : 'git'}: ${line}`);
 		if (args.includes('--install')) {
 			const copied = spawnSync('node', ['scripts/install-test-vault.mjs', '--to', plugins], { cwd: repo, encoding: 'utf8' });
 			if (copied.status !== 0) {

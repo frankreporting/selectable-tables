@@ -1,6 +1,6 @@
 import type { ChangeSet, Text } from '@codemirror/state';
 import type { EditorView, Rect } from '@codemirror/view';
-import { type App, Component, editorInfoField, getLinkpath, MarkdownRenderer } from 'obsidian';
+import { type App, Component, editorInfoField, getLinkpath, MarkdownRenderer, Platform } from 'obsidian';
 import { CELL_CLASS, HOLDS_CELL_CLASS } from '../editor/cells';
 import { type Bounds, boundsOf, type Grid, sameCell, writesCell } from '../editor/decide';
 import { OWN_BORDERS_CLASS } from '../editor/freeze';
@@ -1909,8 +1909,14 @@ export class Model implements Span, DrawnTable, DragTable {
 		};
 		// The one header is outside the note's text, where any press not prevented takes the keyboard from the note: every
 		// button's is, a link's too, whose click still comes.
+		// A right-press on a link, or a Mac's Ctrl+click, would give the link the keyboard, and the cell or the range selected
+		// would go before the menu for it opens (BMT-211). Its menu still comes.
+		const menuOnLink = (event: MouseEvent) => {
+			const target = event.target as Element;
+			return (event.button === 2 || (event.button === 0 && event.ctrlKey && Platform.isMacOS)) && !!target.closest('a') && !inEditor(target);
+		};
 		const hold = (event: MouseEvent) => {
-			if (header || !leftAlone(event)) event.preventDefault();
+			if (header || !leftAlone(event) || menuOnLink(event)) event.preventDefault();
 		};
 		// Whether the last press was a finger's, for its click: a tap doesn't focus the note, which would show a keyboard.
 		let touched = false;

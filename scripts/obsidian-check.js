@@ -9859,6 +9859,16 @@
 						await closeMenus();
 						linkCopy.board = board?.readText() ?? null;
 						await leave(view);
+						// The same with Fern's cell selected first: a press on a link would give the link the keyboard.
+						view = await seedTrays(true, text);
+						board?.clear();
+						await selectCell(view, 1, 1);
+						await rightClick(centre(fernLink(view)));
+						linkCopy.selected = { at: where(view), titles: titlesOf(menusShown()[0]) };
+						await choose(['Copy']);
+						await closeMenus();
+						linkCopy.selected.board = board?.readText() ?? null;
+						await leave(view);
 						view = await seedTrays(true, text);
 						await click(inCell(under(view, 'Seed trays').cellElement({ row: 1, column: 0 })));
 						await key('ArrowRight', shift);
@@ -9870,6 +9880,7 @@
 						const copiesIn = ({ titles }) => titles.filter((title) => title === 'Copy').length;
 						const linkItems = ({ titles }) => titles.includes('Open in new tab') && titles.includes('Rename...');
 						check('Own 264: a right-click on Fern\'s link shows Copy once, with the link\'s own items, and Copy puts the cell\'s Markdown on the clipboard', !!board && linkCopy.cell.at === '1,1' && copiesIn(linkCopy.cell) === 1 && linkItems(linkCopy.cell) && linkCopy.chosen && linkCopy.board.includes('[[Watering schedule'), linkCopy);
+						check('Own 264: with Fern\'s cell selected first, a right-click on its link keeps it selected, and Copy puts the same on the clipboard', linkCopy.selected.at === '1,1' && copiesIn(linkCopy.selected) === 1 && linkCopy.selected.board === linkCopy.board, linkCopy);
 						check('Own 264: a right-click on a link inside a range shows Copy once, with the link\'s own items, and the range stays', linkCopy.rangeBefore === '1,1 from 1,0' && linkCopy.range.at === linkCopy.rangeBefore && copiesIn(linkCopy.range) === 1 && linkItems(linkCopy.range) && linkCopy.range.titles.includes('Clear cells'), linkCopy);
 
 						// With Freeze tables on, a frozen cell's menu has the same items, and the cell stays selected (BMT-202).

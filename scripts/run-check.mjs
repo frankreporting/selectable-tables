@@ -10,8 +10,8 @@
 //                     cellEdits, formatting, clicks, rangeMenus, typing, links, oneHeader, layouts, defaultFreeze, selects, fallback (Obsidian's own
 //                     tables where the plugin's doesn't draw). own is every section. Without it, every section.
 //   --windows <n>     how many windows share the sections: 4 for two or more sections, 1 for one. More than one
-//                     keeps the Mac's processor busy throughout, though no window shows, so only with Brian's OK for
-//                     that run. Without his OK, use --windows 1, which runs them all in the test vault's window.
+//                     keeps the Mac's processor busy throughout, though no window shows, so it needs no OK.
+//                     --windows 1 runs them all in the test vault's window, which has to be minimized.
 //   --install         builds the plugin and copies it into the vault's plugin folder first. Several windows always do.
 //   --minimize        minimizes the window if it's in front. That changes the screen, so only with Brian's OK.
 //   --minutes <n>     the whole run's deadline (default 180 for every section, 90 for --only).

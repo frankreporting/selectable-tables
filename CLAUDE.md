@@ -20,6 +20,10 @@ These are Obsidian behaviors, not calls, so any Obsidian update can change them.
 
 **A build runs only the sections its change touches (Brian, 11/28),** since a full run takes about 15 minutes in four windows and an hour in one (12/24), and the plugin's issues build one at a time. The plan names them, as `--only <sections>`, with their minutes from the last run's `check-results.json`, and the build adds any other section whose checks read what it changed. A change to what every section relies on, such as how rows are drawn or how a table is selected, still takes the full run. The full run, `--only own`, is otherwise made once before each release, on master, before the version bump. Each miss there is fixed before the release goes out, or filed as an issue (Brian, 12/22).
 
+**An error in a check skips only its own part of the section** (BMT-226). A section is in parts, `await part(async () => { ... })`, each of which opens its note afresh. After an error the run puts the notes, settings and window back as they were when the part started, goes on with the next part, and names the checks it skipped. So a new check that opens a note goes in a part of its own and takes nothing from the part before it. The last section, *fallback*, is one piece, and an error there ends it.
+
+**A run gives each check's time**, with its setup, as `seconds` in `check-results.json`, and each section's. It ends with the ten slowest.
+
 **The summary a run ends with** lists new misses first, then those `scripts/known-misses.json` says master has too, each with its issue. A miss goes on that list only when master's build has it and it has an issue, with the date, plugin commit and Obsidian version it was last seen on, and the PR that fixes it takes it off. A known miss still counts as one.
 
 ## How the code works: `.claude/rules/`

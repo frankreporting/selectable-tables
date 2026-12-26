@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { longestFirst, mergeRerun, timesAfter } from '../scripts/check-share.mjs';
-import { ENDED, summarize, summaryLines, type Result } from '../scripts/check-summary.mjs';
+import { ENDED, summarize, summaryLines, WENT_ON, type Result } from '../scripts/check-summary.mjs';
 
 const pass = (name: string): Result => ({ name, ok: true, section: 'cells' });
 const miss = (name: string, detail?: unknown): Result => ({ name, ok: false, section: 'cells', detail });
@@ -53,4 +53,14 @@ test('a new error that ended the first run is not hidden by another that ends th
 test('the summary names what passed only alone, and does not count it as missed', () => {
 	const lines = summaryLines(summarize([pass('Own 2: a fast scroll')], [], '', [miss('Own 2: a fast scroll')]));
 	assert.deepEqual(lines, ['1 checks, none missed', 'alone  Own 2      a fast scroll: it missed beside other windows, and passed when the cells section ran again alone']);
+});
+
+test('an error the first run went on after is gone only when the checks it skipped ran in the second', () => {
+	const error = (text: string, skipped: string[]): Result => ({ ...miss(WENT_ON, `Error: ${text}\n at a`), skipped });
+	const first = [pass('Own 1: a'), error('not drawn', ['Own 2: in …, a swipe', 'Own 3: b'])];
+	const again = (...results: Result[]) => mergeRerun(first, results);
+	assert.deepEqual(names(again(pass('Own 1: a'), pass('Own 2: in a phone, a swipe'), pass('Own 3: b')).passedAlone), [WENT_ON]);
+	assert.deepEqual(names(again(pass('Own 1: a'), pass('Own 2: in a phone, a swipe'), miss('Own 3: b')).results.filter((each) => !each.ok)), ['Own 3: b']);
+	assert.equal(again(pass('Own 1: a'), error('another', ['Own 3: b'])).results.filter((each) => !each.ok).length, 2);
+	assert.equal(again(pass('Own 1: a'), error('not drawn', ['Own 3: b'])).results.filter((each) => !each.ok).length, 1);
 });

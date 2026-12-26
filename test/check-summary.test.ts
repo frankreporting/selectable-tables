@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summarize, summaryLines, type KnownMiss, type Result } from '../scripts/check-summary.mjs';
+import { ENDED, slowest, slowestLines, summarize, summaryLines, WENT_ON, type KnownMiss, type Result } from '../scripts/check-summary.mjs';
 
 const seen = { date: '2026-12-23', plugin: 'abc1234', obsidian: '1.16.2' };
 const known: KnownMiss[] = [
@@ -72,4 +72,31 @@ test('a known miss that passed only when its section ran again alone stays on th
 	const passed = pass('Own 89: a right-click on a link');
 	assert.equal(summarize([passed], known, '').passes.length, 1);
 	assert.deepEqual(summarize([passed], known, '', [passed]).passes, []);
+});
+
+test('an error the run went on after names the checks it skipped, and is known by the check it names', () => {
+	const error = (text: string, skipped: string[]): Result => ({ ...miss(WENT_ON, `Error: ${text}\n    at eval`), skipped });
+	const summary = summarize([error('no table found', ['Own 7: a drag', 'Own 8: a click']), error('Own 144: not drawn', ['Own 144: on the long table']), { ...error('late', []), maybe: ['Own 3: off by …'] }], known, '');
+	assert.deepEqual(summaryLines(summary).slice(1), [
+		'NEW    no table found; an error in the cells section, which skipped these 2 checks and went on:',
+		'         skipped  Own 7      a drag',
+		'         skipped  Own 8      a click',
+		'NEW    late; an error in the cells section, which skipped no whole check and went on:',
+		'         in part  Own 3      off by …: it ran, perhaps not for every case',
+		'known  Own 144    not drawn (BMT-2); an error in the cells section, which skipped this check and went on:',
+		'         skipped  Own 144    on the long table',
+	]);
+});
+
+test('the slowest checks add up by number, and name the checks timed together with them', () => {
+	const timed = (name: string, seconds: number, section = 'cells'): Result => ({ name, ok: true, section, seconds });
+	const results = [timed('Own 1: a', 3), timed('Own 2: b', 0), timed('Own 1: c', 2.5), timed('Own 1 times (ms)', 0), timed('Own 3: d', 4), timed('Own 1: e', 1, 'edits'), timed('Own 9: f', 0, 'drags')];
+	assert.deepEqual(slowest(results, 3).map((each) => [each.number, each.section, each.seconds, each.with]), [['Own 1', 'cells', 5.5, ['Own 2']], ['Own 3', 'cells', 4, []], ['Own 1', 'edits', 1, []]]);
+	assert.deepEqual(slowestLines(results, 1), ['The 1 slowest checks, each with its setup:', '    5.5 s  Own 1      a (cells, timed together with Own 2)']);
+	assert.deepEqual(slowestLines([pass('Own 1: untimed')]), []);
+});
+
+test('the check script and the summary call an error by the same names', () => {
+	const script = readFileSync('scripts/obsidian-check.js', 'utf8');
+	for (const name of [ENDED, WENT_ON]) assert.ok(script.includes(`name: '${name}'`), name);
 });

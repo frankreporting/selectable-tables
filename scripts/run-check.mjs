@@ -41,17 +41,19 @@
 // Afterwards it puts back the hotkeys from hotkeys.json, the plugin's settings and the zoom as it found them, the
 // panes, the throttling and the menus, detaches the debugger, leaves nothing to undo in any note, the vault's own
 // earlier edits included, writes every section's results to check-results.json, and releases the lock, whatever
-// happened. The summary at the end lists the misses that are new, then those scripts/known-misses.json says master has
-// too, each with its issue. A known miss still counts as a miss. Exit codes: 0 all passed, 1 some failed, 2 a section
-// gave no results and the run couldn't go on (the window stopped answering, or a section wouldn't stop), or the
-// deadline cut it short, 3 the setup stopped it.
+// happened. An error in a check skips only the checks left in its part of the section (obsidian-check.js says how), and
+// the run goes on. The run ends with each section's time in seconds, the ten slowest checks, whose times are all in
+// check-results.json as `seconds`, and a summary: the misses that are new, then those scripts/known-misses.json says
+// master has too, each with its issue, and under an error the checks it skipped. A known miss still counts as a miss.
+// Exit codes: 0 all passed, 1 some failed, 2 a section gave no results and the run couldn't go on (the window stopped
+// answering, or a section wouldn't stop), or the deadline cut it short, 3 the setup stopped it.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timesAfter } from './check-share.mjs';
-import { summarize, summaryLines } from './check-summary.mjs';
+import { slowestLines, summarize, summaryLines } from './check-summary.mjs';
 import { closeCopies, isOpen, listedVaults, openedCopies, runInWindows } from './check-windows.mjs';
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -895,13 +897,13 @@ function finish({ file, times, known, theme, obsidian, report, all, passedAlone 
 		const extra = each.putBack?.length ? `; put back after it: ${each.putBack.join('; ')}` : '';
 		const where = each.window ? `  window ${each.window}` : '';
 		const again = each.ranAlone ? ', run again alone' : each.again ? `, and running it again alone gave nothing: ${each.again.ended}` : '';
-		console.log(`  ${each.section.padEnd(14)} ${String(each.passed).padStart(4)} passed ${String(each.failed).padStart(3)} failed${each.minutes !== undefined ? `  ${String(each.minutes).padStart(2)} min` : ''}${where}${again}${each.ended === 'done' ? '' : `  (${each.ended})`}${extra}`);
+		console.log(`  ${each.section.padEnd(14)} ${String(each.passed).padStart(4)} passed ${String(each.failed).padStart(3)} failed${each.seconds ? `  ${String(each.seconds).padStart(4)} s` : ''}${where}${again}${each.ended === 'done' ? '' : `  (${each.ended})`}${extra}`);
 	}
 	if (failed) {
 		console.log('');
 		printFails(all.map((each) => ({ ...each, name: `${each.section}: ${each.name}` })), '');
 	}
-	if (all.length) console.log(`\n${summaryLines(summary).join('\n')}`);
+	if (all.length) console.log(`\n${slowestLines(all).join('\n')}\n\n${summaryLines(summary).join('\n')}`);
 	const cut = report.filter((each) => each.ended !== 'done').map((each) => each.section);
 	if (cut.length) console.log(`NOT COMPLETE: ${cut.join(', ')} (see above)`);
 	if (file) console.log(`\nResults in ${file}`);
@@ -1099,7 +1101,7 @@ async function main() {
 			obsidian = result.obsidian ?? obsidian;
 			for (const each of result.results) all.push({ ...each, section });
 			const failed = result.results.filter((each) => !each.ok).length;
-			say(`${section}: ${result.results.length - failed} passed, ${failed} failed, in ${result.minutes ?? 0} min${result.ended === 'done' ? '' : ` (${result.ended})`}`);
+			say(`${section}: ${result.results.length - failed} passed, ${failed} failed, in ${result.seconds} s${result.ended === 'done' ? '' : ` (${result.ended})`}`);
 			// Several windows' misses would mix here, so the run lists them at its end.
 			if (!worker) printFails(result.results);
 			if (result.ended === 'done' && result.results.length === 0) {

@@ -9354,9 +9354,8 @@
 					// --- A range of cells' right-click menu, and a grip's click selecting its row or column, on the plugin's table
 					// (STA-118): the range's menu against Obsidian's own range's with the switch off, item by item, the Format
 					// submenu's checkmarks included, then the grips. Real presses, right-clicks, drags and keys through the window's
-					// debugger, with Obsidian drawing its menus. The menu's Cut, Copy and Paste reach the system clipboard, so it's
-					// saved first and put back after. Run alone with window.__checkCellsOnly and
-					// __checkRangeMenusOnly all true.
+					// debugger, with Obsidian drawing its menus. The menu's Cut, Copy and Paste reach a pretend clipboard (`board`), so
+					// the Mac's isn't read or written. Run alone with window.__checkCellsOnly and __checkRangeMenusOnly both true.
 					preview.use(true);
 					preview.setClickSelects(true);
 					await sleep(400);
@@ -9367,8 +9366,32 @@
 					const config = app.vault.config;
 					const hadNative = Object.hasOwn(config, 'nativeMenus');
 					const nativeBefore = config.nativeMenus;
-					const board = window.electron?.clipboard ?? window.electron?.remote?.clipboard;
-					const boardBefore = board && { text: board.readText(), html: board.readHTML(), rtf: board.readRTF(), image: board.readImage() };
+					// The pretend clipboard (BMT-230). The plugin's menu and Obsidian's own both call cut, copy and paste on the window's
+					// Electron contents, which would use the Mac's clipboard. For this section each sends the element with the keys the
+					// same event the browser would, carrying what's kept here. `contents` is held throughout, since Electron keeps the
+					// object only while something does, and a new one would have its own three back. A run cut off here leaves the
+					// stand-ins in the window, so each carries the original it replaced.
+					const contents = window.electron?.remote?.getCurrentWebContents?.();
+					const originals = Object.fromEntries(['cut', 'copy', 'paste'].map((type) => [type, contents?.[type]?.original ?? contents?.[type]]));
+					const board = {
+						kept: null,
+						calls: [],
+						clear() {
+							this.kept = null;
+							this.calls = [];
+						},
+						text() {
+							return this.kept?.['text/plain'] ?? null;
+						},
+						send(type) {
+							this.calls.push(type);
+							const transfer = new DataTransfer();
+							if (type === 'paste') for (const [kind, value] of Object.entries(this.kept ?? {})) transfer.setData(kind, value);
+							const event = new ClipboardEvent(type, { clipboardData: transfer, bubbles: true, cancelable: true });
+							document.activeElement.dispatchEvent(event);
+							if (type !== 'paste' && event.defaultPrevented) this.kept = Object.fromEntries(transfer.types.map((kind) => [kind, transfer.getData(kind)]));
+						},
+					};
 					const codes = { Escape: 27, Enter: 13, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Delete: 46 };
 					const modifiers = (o) => (o.meta ? 4 : 0) | (o.shift ? 8 : 0);
 					const key = async (name, o = {}) => {
@@ -9574,6 +9597,12 @@
 					};
 					let view;
 					try {
+						for (const type of Object.keys(originals)) {
+							const standIn = Object.assign(() => board.send(type), { original: originals[type] });
+							if (contents) contents[type] = standIn;
+							// Without it, the checks would use the Mac's clipboard, so none of them run.
+							if (window.electron?.remote?.getCurrentWebContents?.()[type] !== standIn) throw new Error(`the pretend clipboard didn't take the window's ${type}`);
+						}
 						config.nativeMenus = false;
 						app.updateUseNativeMenu();
 						const text = notesAtStart.get('Cell moves.md');
@@ -9651,10 +9680,10 @@
 							// The clipboard: what Copy and Cut put there, and what Paste writes from it, onto Tomato's two rows.
 							const clipboardFor = async (on) => {
 								const out = {};
-								board?.clear();
-								out.copy = await runItem(on, FERN, ['Copy'], text, async () => board?.readText() ?? null);
-								board?.clear();
-								out.cut = await runItem(on, FERN, ['Cut'], text, async () => board?.readText() ?? null);
+								board.clear();
+								out.copy = await runItem(on, FERN, ['Copy'], text, async () => board.text());
+								board.clear();
+								out.cut = await runItem(on, FERN, ['Cut'], text, async () => board.text());
 								view = await seedTrays(on, text);
 								await rangeIn(view, on, FERN.from, FERN.moves, FERN.to);
 								await rightClick(inCell(cellIn(view, on, 1, 2)));
@@ -9662,13 +9691,14 @@
 								await closeMenus();
 								await leave(view);
 								out.paste = await runItem(on, { from: [3, 1], moves: ['ArrowRight', 'ArrowDown'], to: [4, 2] }, ['Paste'], text);
+								out.calls = board.calls.join();
 								return out;
 							};
 							const clipOff = await clipboardFor(false);
 							const clipOn = await clipboardFor(true);
-							check('Own 168: the menu\'s Copy puts the range on the clipboard, as Obsidian\'s does, and changes nothing', !!board && clipOn.copy.chosen && clipOn.copy.after === clipOff.copy.after && !!clipOn.copy.after && clipOn.copy.table === trays, { on: clipOn.copy, off: clipOff.copy });
+							check('Own 168: the menu\'s Copy puts the range on the clipboard, as Obsidian\'s does, and changes nothing', clipOn.copy.chosen && clipOn.copy.after === clipOff.copy.after && !!clipOn.copy.after && clipOn.copy.table === trays, { on: clipOn.copy, off: clipOff.copy });
 							check('Own 168: the menu\'s Cut copies the same and clears the cells, as Obsidian\'s does', clipOn.cut.chosen && clipOn.cut.after === clipOff.cut.after && !!clipOn.cut.after && clipOn.cut.table === clipOff.cut.table && clipOn.cut.table !== trays && clipOn.cut.undone, { on: clipOn.cut, off: clipOff.cut });
-							check('Own 168: the menu\'s Paste writes the copied cells over Tomato\'s two rows, as Obsidian\'s does', clipOn.paste.chosen && clipOn.paste.table === clipOff.paste.table && clipOn.paste.table !== trays && clipOn.paste.undone, { on: clipOn.paste, off: clipOff.paste });
+							check('Own 168: the menu\'s Paste writes the copied cells over Tomato\'s two rows, as Obsidian\'s does', clipOn.calls === 'cut,copy,paste' && clipOff.calls === clipOn.calls && clipOn.paste.chosen && clipOn.paste.table === clipOff.paste.table && clipOn.paste.table !== trays && clipOn.paste.undone, { on: clipOn.paste, off: clipOff.paste, calls: [clipOn.calls, clipOff.calls] });
 
 							// Own 169 (step 3): Format › Bold, Highlight › Red and Clear formatting on the range, against Obsidian's range: the cells afterwards, and the
 							// submenu's checkmarks once it's on, read from a second right-click.
@@ -9771,13 +9801,13 @@
 							check('Own 257: Format › Bold and Highlight › Default on Tomato, selected, write what their commands write, the cell still selected, show their checkmarks once on, and Undo takes each back', cellMisses.length === 0, Object.fromEntries(cellMisses.map((name) => [name, cellFormats[name]])));
 							// Copy on Fern, then Paste on Tomato; then Cut on Fern.
 							const cellClip = {};
-							board?.clear();
+							board.clear();
 							view = await seedTrays(true, text);
 							await selectCell(view, 1, 1);
 							await rightClick(inCell(cellIn(view, true, 1, 1)));
 							cellClip.copied = await choose(['Copy']);
 							await closeMenus();
-							cellClip.board = board?.readText() ?? null;
+							cellClip.board = board.text();
 							await selectCell(view, 3, 1);
 							await rightClick(inCell(cellIn(view, true, 3, 1)));
 							cellClip.pasted = await choose(['Paste']);
@@ -9794,8 +9824,9 @@
 							cellClip.fern = tableText(view, 'Seed trays').split('\n')[2] ?? '';
 							await undo();
 							cellClip.cutUndone = await putBack(view);
+							cellClip.calls = board.calls.join();
 							await leave(view);
-							check('Own 257: a selected cell\'s Copy, then Paste on Tomato, writes Fern there, and its Cut empties Fern; Undo takes each back', !!board && cellClip.copied && cellClip.pasted && cellClip.cut && /Fern/.test(cellClip.board ?? '') && /^\| B1 +\| \[\[Watering schedule\\\|Fern\]\]/.test(cellClip.tomato) && /^\| A1 +\| +\|/.test(cellClip.fern) && cellClip.pasteUndone && cellClip.cutUndone, cellClip);
+							check('Own 257: a selected cell\'s Copy, then Paste on Tomato, writes Fern there, and its Cut empties Fern; Undo takes each back', cellClip.calls === 'copy,paste,cut' && cellClip.copied && cellClip.pasted && cellClip.cut && /Fern/.test(cellClip.board ?? '') && /^\| B1 +\| \[\[Watering schedule\\\|Fern\]\]/.test(cellClip.tomato) && /^\| A1 +\| +\|/.test(cellClip.fern) && cellClip.pasteUndone && cellClip.cutUndone, cellClip);
 						});
 
 						// Own 264 (BMT-211): on a link, Copy shows once, the plugin's, which copies the cell and not the link's words: on
@@ -9804,22 +9835,22 @@
 							const linkCopy = {};
 							const fernLink = (view) => under(view, 'Seed trays').cellElement({ row: 1, column: 1 })?.querySelector('a.internal-link');
 							view = await seedTrays(true, text);
-							board?.clear();
+							board.clear();
 							await rightClick(centre(fernLink(view)));
 							linkCopy.cell = { at: where(view), titles: titlesOf(menusShown()[0]) };
 							linkCopy.chosen = await choose(['Copy']);
 							await closeMenus();
-							linkCopy.board = board?.readText() ?? null;
+							linkCopy.board = board.text();
 							await leave(view);
 							// The same with Fern's cell selected first: a press on a link would give the link the keyboard.
 							view = await seedTrays(true, text);
-							board?.clear();
+							board.clear();
 							await selectCell(view, 1, 1);
 							await rightClick(centre(fernLink(view)));
 							linkCopy.selected = { at: where(view), titles: titlesOf(menusShown()[0]) };
 							await choose(['Copy']);
 							await closeMenus();
-							linkCopy.selected.board = board?.readText() ?? null;
+							linkCopy.selected.board = board.text();
 							await leave(view);
 							view = await seedTrays(true, text);
 							await click(inCell(under(view, 'Seed trays').cellElement({ row: 1, column: 0 })));
@@ -9831,7 +9862,7 @@
 							await leave(view);
 							const copiesIn = ({ titles }) => titles.filter((title) => title === 'Copy').length;
 							const linkItems = ({ titles }) => titles.includes('Open in new tab') && titles.includes('Rename...');
-							check('Own 264: a right-click on Fern\'s link shows Copy once, with the link\'s own items, and Copy puts the cell\'s Markdown on the clipboard', !!board && linkCopy.cell.at === '1,1' && copiesIn(linkCopy.cell) === 1 && linkItems(linkCopy.cell) && linkCopy.chosen && linkCopy.board.includes('[[Watering schedule'), linkCopy);
+							check('Own 264: a right-click on Fern\'s link shows Copy once, with the link\'s own items, and Copy puts the cell\'s Markdown on the clipboard', linkCopy.cell.at === '1,1' && copiesIn(linkCopy.cell) === 1 && linkItems(linkCopy.cell) && linkCopy.chosen && !!linkCopy.board?.includes('[[Watering schedule'), linkCopy);
 							check('Own 264: with Fern\'s cell selected first, a right-click on its link keeps it selected, and Copy puts the same on the clipboard', linkCopy.selected.at === '1,1' && copiesIn(linkCopy.selected) === 1 && linkCopy.selected.board === linkCopy.board, linkCopy);
 							check('Own 264: a right-click on a link inside a range shows Copy once, with the link\'s own items, and the range stays', linkCopy.rangeBefore === '1,1 from 1,0' && linkCopy.range.at === linkCopy.rangeBefore && copiesIn(linkCopy.range) === 1 && linkItems(linkCopy.range) && linkCopy.range.titles.includes('Clear cells'), linkCopy);
 
@@ -10024,15 +10055,7 @@
 						if (hadNative) config.nativeMenus = nativeBefore;
 						else delete config.nativeMenus;
 						app.updateUseNativeMenu();
-						if (board && boardBefore) {
-							board.clear();
-							const data = {};
-							if (boardBefore.text) data.text = boardBefore.text;
-							if (boardBefore.html) data.html = boardBefore.html;
-							if (boardBefore.rtf) data.rtf = boardBefore.rtf;
-							if (boardBefore.image && !boardBefore.image.isEmpty()) data.image = boardBefore.image;
-							if (Object.keys(data).length) board.write(data);
-						}
+						if (contents) for (const [type, original] of Object.entries(originals)) contents[type] = original;
 						view = await open('Watering schedule');
 						await sleep(300);
 						for (const name of touched) {

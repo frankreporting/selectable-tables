@@ -13,24 +13,28 @@ import { fileURLToPath } from 'node:url';
 import { longestFirst, mergeRerun } from './check-share.mjs';
 import { summarize } from './check-summary.mjs';
 
-const TOOL = process.env.OBSIDIAN_VAULT_TOOL ?? path.join(homedir(), '.claude/skills/automate-obsidian/scripts/obsidian-vault.mjs');
+export const TOOL = process.env.OBSIDIAN_VAULT_TOOL ?? path.join(homedir(), '.claude/skills/automate-obsidian/scripts/obsidian-vault.mjs');
 const VAULTS = path.join(homedir(), 'Library/Application Support/obsidian/obsidian.json');
 /** What runs in each window. A test can stand in for it. */
 const RUNNER = fileURLToPath(new URL('./run-check.mjs', import.meta.url));
-const NOTES = 'test-vault/Selectable Tables Test';
+export const NOTES = 'test-vault/Selectable Tables Test';
+export const PLUGIN = '.obsidian/plugins/selectable-tables';
 const FRONT = '/tmp/obsidian-front.lock';
 const nameOf = (n) => `BMT Check ${n}`;
 const isCopy = (folder) => /^BMT Check \d+$/.test(path.basename(folder));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The vaults Obsidian lists, with their IDs. Read from its own file, since a call to a closed vault opens it. */
-export function listedVaults() {
+/** The vaults Obsidian lists, with their IDs, or null when its list can't be read, as when it's caught being written. */
+export function readVaults() {
 	try {
 		return Object.entries(JSON.parse(readFileSync(VAULTS, 'utf8')).vaults ?? {}).map(([id, vault]) => ({ id, path: vault.path, open: vault.open === true }));
-	} catch {
-		return [];
+	} catch (error) {
+		return error.code === 'ENOENT' ? [] : null;
 	}
 }
+
+/** The same, with none for a list that can't be read. Read from Obsidian's own file, since a call to a closed vault opens it. */
+export const listedVaults = () => readVaults() ?? [];
 
 /** Whether a vault, by ID, name or folder, has a window. A call to one that hasn't would open it, or start Obsidian. */
 export function isOpen(vault) {
@@ -48,7 +52,7 @@ const othersSilent = (answer) => {
 };
 
 /** One call to the vault tool: its exit code and what it said. In a group of its own, so Ctrl+C doesn't cut it midway. */
-function tool(command, onStart = () => {}) {
+export function tool(command, onStart = () => {}) {
 	return new Promise((resolve) => {
 		const child = spawn(process.execPath, [TOOL, ...command], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 		onStart(child);
@@ -108,7 +112,7 @@ const silentCode = (names, destroy) => `(async () => {
  * pane fails checks that have nothing wrong. A window sized while minimized instead falls to 1 frame a second for good
  * the next time a sidebar moves, as two sections move one. A hidden one doesn't (BMT-191, Obsidian 1.16.2).
  */
-const SIZE_COPY = `(async () => {
+export const SIZE_COPY = `(async () => {
 	const { screen, getCurrentWindow } = require('electron').remote;
 	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 	const win = getCurrentWindow();
@@ -121,7 +125,7 @@ const SIZE_COPY = `(async () => {
 })()`;
 
 /** In the test vault's window: deletes what Obsidian keeps for a vault by its ID after it's off its list. */
-const forgetCode = (ids) => `(async () => {
+export const forgetCode = (ids) => `(async () => {
 	const ids = ${JSON.stringify(ids)};
 	const ours = (name) => ids.some((id) => name.startsWith(id));
 	for (const { name } of await indexedDB.databases()) {
@@ -134,7 +138,8 @@ const forgetCode = (ids) => `(async () => {
 	return JSON.stringify({ done: true });
 })()`;
 
-const frontOwner = () => {
+/** Who holds the front lock, or null. */
+export const frontOwner = () => {
 	try {
 		return Object.fromEntries(readFileSync(`${FRONT}/owner`, 'utf8').split('\n').filter(Boolean).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
 	} catch {
@@ -143,7 +148,7 @@ const frontOwner = () => {
 };
 
 /** Whether a front lock was left behind, by the skill's rule: its process ended, its time passed, or a minute with no owner. */
-function frontAbandoned(owner) {
+export function frontAbandoned(owner) {
 	if (!owner) return existsSync(FRONT) && Date.now() - statSync(FRONT).mtimeMs > 60_000;
 	if (/^\d+$/.test(owner.until) && Number(owner.until) * 1000 < Date.now()) return true;
 	if (!/^\d+$/.test(owner.pid)) return false;
@@ -248,24 +253,41 @@ export async function closeCopies({ say, evaluate, json, vault, userSaidGo, mine
 	return [];
 }
 
-/** Makes copy `n` from scratch: git's notes, the generated ones, the test vault's look, and this repo's build. */
-function makeCopy(n, repo, testVault) {
-	const folder = path.join(repo, 'test-vault', 'copies', String(n));
-	const vault = path.join(folder, nameOf(n));
-	rmSync(folder, { recursive: true, force: true });
+/**
+ * Fills an empty folder with a copy of the test vault: its notes, as git has them last committed or, with `asSaved`, as
+ * this folder's files are now, the generated notes, the look of the test vault at `testVault`, and this repo's build.
+ */
+export function fillVault(vault, { repo, testVault, asSaved = false }) {
 	mkdirSync(vault, { recursive: true });
 	const must = (run, what) => {
 		if (run.status !== 0) throw new Error(`${what} failed: ${String(run.stderr || run.error || run.stdout).slice(0, 500)}`);
 		return run;
 	};
-	const notes = must(spawnSync('git', ['-C', repo, 'archive', 'HEAD', NOTES], { maxBuffer: 1 << 28 }), "reading git's notes");
-	must(spawnSync('tar', ['-x', '-C', vault, '--strip-components=2'], { input: notes.stdout }), "copying git's notes");
+	if (asSaved) {
+		const files = must(spawnSync('git', ['-C', repo, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', NOTES], { encoding: 'utf8' }), "listing git's notes");
+		for (const file of files.stdout.split('\0').filter(Boolean)) {
+			const from = path.join(repo, file);
+			// One deleted here and not yet committed.
+			if (existsSync(from)) cpSync(from, path.join(vault, path.relative(NOTES, file)));
+		}
+	} else {
+		const notes = must(spawnSync('git', ['-C', repo, 'archive', 'HEAD', NOTES], { maxBuffer: 1 << 28 }), "reading git's notes");
+		must(spawnSync('tar', ['-x', '-C', vault, '--strip-components=2'], { input: notes.stdout }), "copying git's notes");
+	}
 	must(spawnSync(process.execPath, ['scripts/make-table-notes.mjs', '--if-missing', vault], { cwd: repo, encoding: 'utf8' }), 'writing the large notes');
 	for (const each of ['themes', 'snippets', 'appearance.json', 'core-plugins.json']) {
 		const from = path.join(testVault, '.obsidian', each);
 		if (existsSync(from)) cpSync(from, path.join(vault, '.obsidian', each), { recursive: true });
 	}
-	must(spawnSync(process.execPath, ['scripts/install-test-vault.mjs', '--to', path.join(vault, '.obsidian/plugins/selectable-tables')], { cwd: repo, encoding: 'utf8' }), 'copying the build');
+	must(spawnSync(process.execPath, ['scripts/install-test-vault.mjs', '--to', path.join(vault, PLUGIN)], { cwd: repo, encoding: 'utf8' }), 'copying the build');
+}
+
+/** Makes copy `n` from scratch. */
+function makeCopy(n, repo, testVault) {
+	const folder = path.join(repo, 'test-vault', 'copies', String(n));
+	const vault = path.join(folder, nameOf(n));
+	rmSync(folder, { recursive: true, force: true });
+	fillVault(vault, { repo, testVault });
 	return vault;
 }
 

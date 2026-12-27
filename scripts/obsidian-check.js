@@ -125,14 +125,14 @@
 	const macChars = { Escape: '\u001b', Enter: '\r', Tab: '\t', Backspace: '\u007f', ArrowUp: '\uf700', ArrowDown: '\uf701', ArrowLeft: '\uf702', ArrowRight: '\uf703', Home: '\uf729', End: '\uf72b', PageUp: '\uf72c', PageDown: '\uf72d' };
 	const macChar = (name) => macChars[name] ?? (name.length === 1 ? name.toLowerCase() : '');
 	// Two ways to send a key or the mouse, each taking what the debugger's Input.dispatchKeyEvent and
-	// Input.dispatchMouseEvent take, so a section changes over by which of the two it calls.
+	// Input.dispatchMouseEvent take.
 	//
 	// The debugger gives the page the keyboard before each event, even when the page has it. Where the browser can't show a
 	// caret at the page's selection, as it can't deep in a long table, that moves the selection to the note's top, and the
-	// table is deselected (BMT-195). A hand's keys and presses don't do it, and neither do the window's own, which *drags*,
-	// *cellDrags* and *cellEdits* send. The other sections still use the debugger (BMT-228). Scroll and tap gestures, input
-	// methods' keys and inserted text have only the debugger, and so does a mouse move meant to give the page the keyboard
-	// back, in `appSwitch` and Own 262.
+	// table is deselected (BMT-195). A hand's keys and presses don't do it, and neither do the window's own, so every section
+	// sends those (BMT-228). Scroll and tap gestures, input methods' keys and inserted text have only the debugger, and so
+	// does a mouse move meant to give the page the keyboard back, in `appSwitch` and Own 262. After an error, `letGo` uses
+	// it too, since it answers whatever state the page is in.
 	const byDebugger = {
 		key: (event) => cdp.sendCommand('Input.dispatchKeyEvent', event),
 		mouse: (event) => cdp.sendCommand('Input.dispatchMouseEvent', event),
@@ -148,7 +148,8 @@
 		// Electron's call returns before the page has the event, where the debugger's waits until it's handled. So this waits
 		// for it to reach the window, then for the task that handles it to end. The
 		// listeners go on past any stand-in a check put on `window.addEventListener`. A point outside the window never
-		// arrives, as no pointer gets there, where the debugger sends the page one anyway.
+		// arrives, as no pointer gets there, where the debugger sends the page one anyway. While a press holds a scrollbar's
+		// thumb the browser keeps the moves to itself, so those are sent with `heard: false`, and not waited for.
 		async function send(event, arrivesAs) {
 			let stop;
 			const arrived = new Promise((resolve) => {
@@ -176,7 +177,7 @@
 				// The key's text, which the browser drops when the page has handled the key. The next event comes after it.
 				if (type === 'char' || (type === 'keyDown' && text)) contents.sendInputEvent({ ...event, type: 'char' });
 			},
-			async mouse({ type, x, y, button = 'none', buttons, clickCount = 0, modifiers, deltaX = 0, deltaY = 0 }) {
+			async mouse({ type, x, y, button = 'none', buttons, clickCount = 0, modifiers, deltaX = 0, deltaY = 0, heard = true }) {
 				const point = { x: Math.round(x), y: Math.round(y) };
 				if (type === 'mouseWheel') {
 					// Electron counts a scroll down or right as negative.
@@ -185,26 +186,32 @@
 				// Which buttons are down is the event's own to say: a press has its button down, a release not.
 				const down = type === 'mousePressed' ? (buttons ?? 0) | (buttonBits[button] ?? 0) : type === 'mouseReleased' ? (buttons ?? 0) & ~(buttonBits[button] ?? 0) : (buttons ?? 0);
 				const event = { ...point, modifiers: [...keysHeld(modifiers), ...buttonsHeld(down)], ...(button === 'none' ? {} : { button }) };
+				if (!heard) {
+					contents.sendInputEvent({ ...event, type: 'mouseMove' });
+					return;
+				}
 				if (type === 'mouseMoved') return send({ ...event, type: 'mouseMove' }, ['pointermove', 'mousemove']);
 				if (type === 'mousePressed') return send({ ...event, type: 'mouseDown', clickCount }, ['pointerdown', 'mousedown']);
 				return send({ ...event, type: 'mouseUp', clickCount }, ['pointerup', 'mouseup']);
 			},
 		};
 	})();
-	async function real(key, { altKey, ctrlKey, metaKey, shiftKey } = {}, wait = settle, by = byDebugger) {
+	async function real(key, { altKey, ctrlKey, metaKey, shiftKey } = {}, wait = settle) {
 		const modifiers = (altKey ? 1 : 0) | (ctrlKey ? 2 : 0) | (metaKey ? 4 : 0) | (shiftKey ? 8 : 0);
 		const event = { key, code: key, windowsVirtualKeyCode: virtualKeys[key], modifiers, unmodifiedText: macChar(key) };
-		await by.key({ ...event, type: 'rawKeyDown' });
-		await by.key({ ...event, type: 'keyUp' });
+		await byWindow.key({ ...event, type: 'rawKeyDown' });
+		await byWindow.key({ ...event, type: 'keyUp' });
 		await wait();
 	}
 	// Typing as the keyboard sends it: each key's keydown, then its text. An event sent to one element types nothing.
 	async function realType(text) {
 		for (const char of text) {
+			// A capital with Shift down, as a hand types it: without it the keydown has the small letter.
+			const modifiers = /[A-Z]/.test(char) ? 8 : 0;
 			const [code, virtual] = char === ' ' ? ['Space', 32] : /\d/.test(char) ? [`Digit${char}`, char.charCodeAt(0)] : [`Key${char.toUpperCase()}`, char.toUpperCase().charCodeAt(0)];
-			const event = { key: char, code, text: char, unmodifiedText: char, windowsVirtualKeyCode: virtual };
-			await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
-			await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+			const event = { key: char, code, text: char, unmodifiedText: char, windowsVirtualKeyCode: virtual, modifiers };
+			await byWindow.key({ ...event, type: 'keyDown' });
+			await byWindow.key({ ...event, type: 'keyUp' });
 		}
 		await settle();
 	}
@@ -214,19 +221,19 @@
 	async function realCompose({ key, code, altKey }, steps, commit) {
 		const event = { key, code, windowsVirtualKeyCode: 229, modifiers: altKey ? 1 : 0 };
 		try {
-			await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
+			await byDebugger.key({ ...event, type: 'rawKeyDown' });
 			for (const text of steps) await cdp.sendCommand('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
 		} finally {
 			await cdp.sendCommand('Input.insertText', { text: commit });
-			await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+			await byDebugger.key({ ...event, type: 'keyUp' });
 		}
 		await settle();
 	}
 	async function realClick(el) {
 		const { left, top, width, height } = el.getBoundingClientRect();
 		const point = { x: left + width / 2, y: top + height / 2, button: 'left', clickCount: 1 };
-		await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mousePressed' });
-		await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' });
+		await byWindow.mouse({ ...point, type: 'mousePressed' });
+		await byWindow.mouse({ ...point, type: 'mouseReleased' });
 		await sleep(400);
 	}
 	// What each transaction an action sends says about where it came from.
@@ -390,13 +397,13 @@
 		await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
 		await cdp.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false });
 		for (const [key, code, windowsVirtualKeyCode] of [['Meta', 'MetaLeft', 91], ['Shift', 'ShiftLeft', 16], ['Alt', 'AltLeft', 18], ['Control', 'ControlLeft', 17]]) {
-			await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });
+			await byDebugger.key({ type: 'keyUp', key, code, windowsVirtualKeyCode });
 		}
 		// Escape first, which ends a drag with nothing moved.
 		const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, unmodifiedText: macChar('Escape') };
-		await cdp.sendCommand('Input.dispatchKeyEvent', { ...escape, type: 'rawKeyDown' });
-		await cdp.sendCommand('Input.dispatchKeyEvent', { ...escape, type: 'keyUp' });
-		await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 3, y: 3, button: 'left', clickCount: 1 });
+		await byDebugger.key({ ...escape, type: 'rawKeyDown' });
+		await byDebugger.key({ ...escape, type: 'keyUp' });
+		await byDebugger.mouse({ type: 'mouseReleased', x: 3, y: 3, button: 'left', clickCount: 1 });
 		await settle();
 		for (let i = 0; i < 5 && document.querySelector('.menu'); i++) {
 			Array.from(document.querySelectorAll('.menu')).pop().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
@@ -512,11 +519,11 @@
 			// A row's handle is in the page only while the pointer is over its row (BMT-152): a check that presses one moves the
 			// pointer onto the row's first cell first, then finds the handle the plugin put there, in the cell or in its copy on
 			// top, a frozen column's or a pinned row's.
-			const rowGripOf = async (model, row, by = byDebugger) => {
+			const rowGripOf = async (model, row) => {
 				const cell = model.cellElement({ row, column: 0 });
 				if (!cell) return null;
 				const r = cell.getBoundingClientRect();
-				await by.mouse({ type: 'mouseMoved', x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2) });
+				await byWindow.mouse({ type: 'mouseMoved', x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2) });
 				await frames(2);
 				return Array.from(document.querySelectorAll('.selectable-tables-moving-grip')).find((grip) => grip.isConnected && model.cellAt(grip)?.row === row) ?? null;
 			};
@@ -565,8 +572,8 @@
 			// The window loses the keyboard to another app and gets it back, as the page sees it (BMT-229): a real `blur`, once
 			// focus emulation no longer hides it, then the browser's own `focus`, which the debugger's mouse move gives the page,
 			// or `back` instead. Keys and presses sent through the debugger give the page the focus again each time, which moves
-			// the page's selection just as coming back does (BMT-195), so around a switch both go through `sent`.
-			const appSwitch = async (back = () => cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 3 })) => {
+			// the page's selection just as coming back does (BMT-195), so around a switch both go through `sent`, which doesn't wait for the page.
+			const appSwitch = async (back = () => byDebugger.mouse({ type: 'mouseMoved', x: 3, y: 3 })) => {
 				await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false });
 				let left = false;
 				try {
@@ -724,8 +731,8 @@
 						const rightClick = async (el) => {
 							const { left, top, width, height } = el.getBoundingClientRect();
 							const point = { x: left + width / 2, y: top + height / 2, button: 'right', clickCount: 1 };
-							await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mousePressed' });
-							await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' });
+							await byWindow.mouse({ ...point, type: 'mousePressed' });
+							await byWindow.mouse({ ...point, type: 'mouseReleased' });
 							await sleep(500);
 						};
 						try {
@@ -1201,7 +1208,7 @@
 						return { x: Math.round(r.left + Math.min(300, r.width / 2)), y: Math.round(y) };
 					};
 					const pointAt = async (point) => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y });
+						await byWindow.mouse({ type: 'mouseMoved', x: point.x, y: point.y });
 						if (document.querySelector('.popover.hover-popover')) previews.open++;
 					};
 					const swipe = async (dx, dy = 0, at = null) => {
@@ -1214,7 +1221,7 @@
 					const wheelAt = async (el, deltaX, deltaY, modifiers = 0) => {
 						const point = plainPoint(el);
 						await pointAt(point);
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x, y: point.y, deltaX, deltaY, modifiers });
+						await byWindow.mouse({ type: 'mouseWheel', x: point.x, y: point.y, deltaX, deltaY, modifiers });
 						await sleep(200);
 						await frames(3);
 					};
@@ -1328,8 +1335,8 @@
 						const box = shownBoxes(big)[0].parentElement.getBoundingClientRect();
 						const row = drawnRow(100).getBoundingClientRect();
 						const point = { x: box.left + 4, y: row.top + row.height / 2, button: 'left', clickCount: 1 };
-						await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mousePressed' });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' });
+						await byWindow.mouse({ ...point, type: 'mousePressed' });
+						await byWindow.mouse({ ...point, type: 'mouseReleased' });
 						await sleep(400);
 					}
 					await swipe(250, 0);
@@ -1979,7 +1986,7 @@
 				if (!window.__checkFrozenCellsOnly && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly && !window.__checkLinksOnly && !window.__checkDefaultFreezeOnly && !window.__checkOneHeaderOnly && !window.__checkLayoutsOnly && !window.__checkSelectsOnly) {
 					// --- Editing a cell of the plugin's table (STA-81): a press or Enter opens it in Obsidian's own editor,
 					// borrowed, and every change goes to the note as Obsidian's own cell writes it. Real keys and presses, through
-					// the window's debugger, since the cell's editor is Obsidian's. Run alone with window.__checkCellsOnly = true.
+					// the window. Run alone with window.__checkCellsOnly = true.
 					preview.use(true);
 					await sleep(400);
 					const codes = { Escape: 27, Enter: 13, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
@@ -1987,14 +1994,14 @@
 						const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (shift ? 8 : 0);
 						const code = codes[name] ?? name.toUpperCase().charCodeAt(0);
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: code, modifiers, autoRepeat: !!repeat, unmodifiedText: macChar(name) };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await settle();
 					};
 					const clickAt = async ({ x, y }) => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 						await sleep(300);
 					};
 					// The drawn cell holding a text, and where its text ends on screen.
@@ -2064,8 +2071,8 @@
 					const typeFast = async (text) => {
 						for (const char of text) {
 							const event = { key: char, code: `Key${char.toUpperCase()}`, text: char, unmodifiedText: char, windowsVirtualKeyCode: char.toUpperCase().charCodeAt(0) };
-							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
-							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+							await byWindow.key({ ...event, type: 'keyDown' });
+							await byWindow.key({ ...event, type: 'keyUp' });
 						}
 					};
 					const has = (view, text) => lineOf(view, text) !== null;
@@ -2566,7 +2573,7 @@
 						const event = { key: 'k', code: 'KeyK', windowsVirtualKeyCode: 229 };
 						let waited = false;
 						try {
-							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
+							await byDebugger.key({ ...event, type: 'rawKeyDown' });
 							await cdp.sendCommand('Input.imeSetComposition', { text: 'k', selectionStart: 1, selectionEnd: 1 });
 							const b1 = view.state.doc.toString().indexOf('| B1') + 4;
 							view.dispatch({ changes: { from: b1, insert: 'Q' }, annotations: remote.of(true) });
@@ -2574,7 +2581,7 @@
 							waited = oc(view)?.view.composing === true;
 						} finally {
 							await cdp.sendCommand('Input.insertText', { text: 'か' });
-							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+							await byDebugger.key({ ...event, type: 'keyUp' });
 						}
 						await sleep(300);
 						const after = oc(view)?.texts();
@@ -2712,8 +2719,8 @@
 							await openText(view, 'Tomato');
 							const r = oc(view).view.contentDOM.getBoundingClientRect();
 							const point = { x: r.left + 8, y: r.top + r.height / 2, button: 'right', clickCount: 1 };
-							await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mousePressed' });
-							await cdp.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' });
+							await byWindow.mouse({ ...point, type: 'mousePressed' });
+							await byWindow.mouse({ ...point, type: 'mouseReleased' });
 							await sleep(500);
 							const menu = Array.from(document.querySelectorAll('.menu')).pop();
 							menuItems = Array.from(menu?.querySelectorAll('.menu-item-title') ?? []).map((item) => item.textContent);
@@ -2821,9 +2828,9 @@
 						view = await open('Cell moves');
 						await restore(view, cellsText);
 						const pressAt = async ({ x, y }) => {
-							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+							await byWindow.mouse({ type: 'mouseMoved', x, y });
+							await byWindow.mouse({ type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+							await byWindow.mouse({ type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 						};
 						await openText(view, 'Tomato');
 						await typeFast('abcde');
@@ -2852,8 +2859,8 @@
 							'a click outside the table': async () => (await pressAt(belowTable()), await frames(2)),
 							'a right-click in the cell': async () => {
 								const r = oc(view).view.dom.getBoundingClientRect();
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: r.left + 5, y: r.top + r.height / 2, button: 'right', clickCount: 1 });
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: r.left + 5, y: r.top + r.height / 2, button: 'right', clickCount: 1 });
+								await byWindow.mouse({ type: 'mousePressed', x: r.left + 5, y: r.top + r.height / 2, button: 'right', clickCount: 1 });
+								await byWindow.mouse({ type: 'mouseReleased', x: r.left + 5, y: r.top + r.height / 2, button: 'right', clickCount: 1 });
 								await frames(2);
 							},
 							'a key with Cmd and Ctrl, as a hotkey has': () => key('j', { meta: true, ctrl: true }),
@@ -2979,7 +2986,7 @@
 
 				if ((!window.__checkCellsOnly || window.__checkFrozenCellsOnly) && !window.__checkEditsOnly && !window.__checkClicksOnly) {
 					// --- Cells of the plugin's frozen tables (STA-92): selecting, opening and freezing cells where frozen rows and
-					// columns pin, on a computer. Real keys and presses through the window's debugger. Run alone with
+					// columns pin, on a computer. Real keys and presses through the window. Run alone with
 					// window.__checkCellsOnly and __checkFrozenCellsOnly both true.
 					preview.use(true);
 					await sleep(400);
@@ -2989,14 +2996,14 @@
 						const code = codes[name] ?? name.toUpperCase().charCodeAt(0);
 						const text = name.length === 1 && !(modifiers & 6) ? name : '';
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: code, modifiers, autoRepeat: !!repeat, unmodifiedText: macChar(name), text };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: text ? 'keyDown' : 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await settle();
 					};
 					const pointAt = async ({ x, y }, button = 'left') => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: 1 });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mousePressed', x, y, button, clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseReleased', x, y, button, clickCount: 1 });
 						await sleep(350);
 					};
 					const middle = (el, dx = null) => {
@@ -3128,7 +3135,7 @@
 						await key('Enter');
 						// As fast as a held key repeats, a few frames apart: each press is looked at once the page has drawn it.
 						const quick = async (name, repeat) => {
-							await cdp.sendCommand('Input.dispatchKeyEvent', { key: name, code: name, windowsVirtualKeyCode: { ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[name], type: 'rawKeyDown', autoRepeat: repeat });
+							await byWindow.key({ key: name, code: name, windowsVirtualKeyCode: { ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[name], type: 'rawKeyDown', autoRepeat: repeat });
 							await frames(3);
 						};
 						const moves = [];
@@ -3144,7 +3151,7 @@
 							await quick('ArrowUp', i > 0);
 							if (plants.cell.row >= 2) moves.push(['↑', clear(view, plants)]);
 						}
-						for (const name of ['ArrowDown', 'ArrowRight', 'ArrowUp']) await cdp.sendCommand('Input.dispatchKeyEvent', { key: name, code: name, type: 'keyUp' });
+						for (const name of ['ArrowDown', 'ArrowRight', 'ArrowUp']) await byWindow.key({ key: name, code: name, type: 'keyUp' });
 						await settle();
 						const tableTop = firstBox(plants).querySelector('table').getBoundingClientRect().top;
 						check('Own 65: holding ↓, → and ↑ in Plants keeps the selected cell clear of the pinned rows and the frozen column', moves.every(([, at]) => at === 'clear'), moves.filter(([, at]) => at !== 'clear'));
@@ -3701,9 +3708,9 @@
 						const watchedTop = watched?.getBoundingClientRect().top;
 						const tallBefore = deepHead()?.getBoundingClientRect().height ?? 0;
 						const shiftEnter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...shiftEnter, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...shiftEnter, type: 'char', text: '\r' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...shiftEnter, type: 'keyUp' });
+						await byWindow.key({ ...shiftEnter, type: 'rawKeyDown' });
+						await byWindow.key({ ...shiftEnter, type: 'char', text: '\r' });
+						await byWindow.key({ ...shiftEnter, type: 'keyUp' });
 						await settle();
 						await realType('w');
 						await sleep(300);
@@ -4357,7 +4364,7 @@
 				if (!window.__checkCellsOnly || window.__checkEditsOnly) {
 					// --- Editing rows and columns of the plugin's table (STA-97): the right-click menu's Row, Column and Sort items,
 					// the table commands, and Tab and Enter adding a row, each against Obsidian's own table with the switch off. Real
-					// keys and presses through the window's debugger. Run alone with window.__checkCellsOnly and
+					// keys and presses through the window. Run alone with window.__checkCellsOnly and
 					// __checkEditsOnly all true.
 					preview.use(true);
 					await sleep(400);
@@ -4367,18 +4374,18 @@
 						const code = codes[name] ?? name.toUpperCase().charCodeAt(0);
 						const text = name.length === 1 && !(modifiers & 6) ? name : '';
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: code, modifiers, autoRepeat: !!repeat, unmodifiedText: macChar(name), text };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: text ? 'keyDown' : 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await settle();
 					};
 					const pointAt = async ({ x, y }, button = 'left') => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: 1 });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mousePressed', x, y, button, clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseReleased', x, y, button, clickCount: 1 });
 						await sleep(350);
 					};
 					const hover = async ({ x, y }) => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
 						await sleep(450);
 					};
 					const middle = (el, dx = null) => {
@@ -4865,8 +4872,8 @@
 							await pointAt(middle(anyCell, 6), 'right');
 							const sortItem = itemIn(menusShown()[0], 'Sort by column (A to Z)');
 							const sortStart = performance.now();
-							if (sortItem) await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...middle(sortItem, 10), button: 'left', clickCount: 1 });
-							if (sortItem) await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...middle(sortItem, 10), button: 'left', clickCount: 1 });
+							if (sortItem) await byWindow.mouse({ type: 'mousePressed', ...middle(sortItem, 10), button: 'left', clickCount: 1 });
+							if (sortItem) await byWindow.mouse({ type: 'mouseReleased', ...middle(sortItem, 10), button: 'left', clickCount: 1 });
 							await frames(2);
 							const sortMs = Math.round(performance.now() - sortStart);
 							await sleep(600);
@@ -5098,7 +5105,7 @@
 							};
 							const out = {};
 							// A row's handle comes in with the pointer over its row (BMT-152): over Basil's first cell, not yet on the handle.
-							const basilGrip = on ? await rowGripOf(tableAt(view, null), 2, byWindow) : gripOf(view, false, null, 'row', 2);
+							const basilGrip = on ? await rowGripOf(tableAt(view, null), 2) : gripOf(view, false, null, 'row', 2);
 							for (const [name, el] of [['basil', basilGrip], ['room', gripOf(view, on, null, 'column', 1)], ['below', widget.querySelector('.table-row-btn')], ['side', widget.querySelector('.table-col-btn')]]) {
 								out[name] = { box: rel(el), resting: el && getComputedStyle(el).opacity };
 								if (el) await hoverAt(centre(el));
@@ -5259,7 +5266,7 @@
 								await leaveAll(view);
 								const text = view.state.doc.toString();
 								const out = {};
-								const cactus = on ? await rowGripOf(tableAt(view, null), 3, byWindow) : gripOf(view, false, null, 'row', 3);
+								const cactus = on ? await rowGripOf(tableAt(view, null), 3) : gripOf(view, false, null, 'row', 3);
 								const from = centre(cactus);
 								await press(from);
 								const fern = cellOf(view, on, null, 1, 0).getBoundingClientRect();
@@ -5316,7 +5323,7 @@
 								await leaveAll(view);
 								const out = {};
 								for (const [kind, index] of [['row', 2], ['column', 1]]) {
-									const p = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index, byWindow) : gripOf(view, on, null, kind, index));
+									const p = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index) : gripOf(view, on, null, kind, index));
 									await press(p, 'right');
 									await release(p, 'right');
 									await sleep(200);
@@ -5325,7 +5332,7 @@
 									await closeMenus();
 									await leaveAll(view);
 									if (!on) continue;
-									const q = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index, byWindow) : gripOf(view, on, null, kind, index));
+									const q = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index) : gripOf(view, on, null, kind, index));
 									await press(q);
 									await release(q);
 									await sleep(200);
@@ -5420,7 +5427,7 @@
 							await sleep(300);
 							{
 								const text = view.state.doc.toString();
-								const grip = await rowGripOf(tableAt(view, null), 3, byWindow);
+								const grip = await rowGripOf(tableAt(view, null), 3);
 								const from = centre(grip);
 								await press(from);
 								const fern = cellOf(view, true, null, 1, 0).getBoundingClientRect();
@@ -5496,7 +5503,7 @@
 							const tidyText = view.state.doc.toString();
 							const linesBefore = bigLines();
 							const pane = view.scrollDOM.getBoundingClientRect();
-							const rowGrip = await rowGripOf(models(view)[0], 3, byWindow);
+							const rowGrip = await rowGripOf(models(view)[0], 3);
 							const rowFrom = centre(rowGrip);
 							preview.profile.on = true;
 							preview.profile.drag = 0;
@@ -5624,7 +5631,7 @@
 								const hit = document.elementFromPoint(pane.left + 100, pane.top + 260)?.closest('tr');
 								const rowIndex = hit ? (on ? tableAt(view, 'Plants').cellAt(hit.cells[0])?.row : hit.rowIndex) : null;
 								out.row = rowIndex;
-								const rowGripEl = rowIndex ? (on ? await rowGripOf(tableAt(view, 'Plants'), rowIndex, byWindow) : gripOf(view, false, 'Plants', 'row', rowIndex)) : null;
+								const rowGripEl = rowIndex ? (on ? await rowGripOf(tableAt(view, 'Plants'), rowIndex) : gripOf(view, false, 'Plants', 'row', rowIndex)) : null;
 								if (rowGripEl) {
 									const from = centre(rowGripEl);
 									const above = cellOf(view, on, 'Plants', rowIndex - 1, 0).getBoundingClientRect();
@@ -6010,7 +6017,7 @@
 								// finds nothing new.
 								const gripFor = async (r) => {
 									for (let i = 0; i < 3; i++) {
-										const grip = await rowGripOf(model(), r, byWindow);
+										const grip = await rowGripOf(model(), r);
 										if (grip) return grip;
 										await hoverAt({ x: 5, y: 5 });
 									}
@@ -6173,7 +6180,7 @@
 									// Step 1: Row 300's handle dragged five rows down and let go, then Cmd+Z.
 									let grip = null;
 									for (let i = 0; i < 3 && !grip; i++) {
-										grip = await rowGripOf(model(), 300, byWindow);
+										grip = await rowGripOf(model(), 300);
 										if (!grip) await hoverAt({ x: 5, y: 5 });
 									}
 									const from = centre(grip);
@@ -6200,9 +6207,9 @@
 									undoDrag.againSelects = await selects(() => rowSelected(300));
 									undoDrag.again = view.state.doc.toString() === text;
 									// The keys go on from the row Undo selected: ↑ ends the range at its first cell, ↓ goes to the row below.
-									await real('ArrowUp', {}, settle, byWindow);
+									await real('ArrowUp');
 									const up = selection();
-									await real('ArrowDown', {}, settle, byWindow);
+									await real('ArrowDown');
 									const down = selection();
 									undoDrag.keys = { up, down, ok: up.cell?.row === 300 && up.cell.column === 0 && !up.anchor && down.cell?.row === 301 && down.cell.column === 0 };
 									undoDrag.drawn = { crashed: crashed(view), rows: rowsRight(view).length };
@@ -6264,7 +6271,7 @@
 									await leaveAll(view);
 									// Step 7: Cactus dragged above Fern, a click in the text below the table, then Cmd+Z: Cactus goes back,
 									// selected as a row.
-									const cactus = await rowGripOf(model(), 3, byWindow);
+									const cactus = await rowGripOf(model(), 3);
 									const from = centre(cactus);
 									await press(from);
 									const fern = cellOf(view, true, null, 1, 0).getBoundingClientRect();
@@ -6367,7 +6374,7 @@
 								const pressRow = async () => {
 									const a = m.lineArea(pane.top + pane.height / 2);
 									const row = m.cellAt(document.elementFromPoint(a.strip + 60, pane.top + pane.height * 0.5)?.closest('td'))?.row;
-									const grip = row ? await rowGripOf(m, row, byWindow) : null;
+									const grip = row ? await rowGripOf(m, row) : null;
 									if (!grip) return null;
 									const from = centre(grip);
 									await press(from);
@@ -6580,17 +6587,17 @@
 					};
 					const oc = (view) => preview.openCell(view);
 					const pointAt = async ({ x, y }) => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 						await sleep(400);
 						await frames(3);
 					};
 					const escape = async () => {
 						for (let i = 0; i < 2; i++) {
 							const event = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, unmodifiedText: macChar('Escape') };
-							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+							await byWindow.key({ ...event, type: 'rawKeyDown' });
+							await byWindow.key({ ...event, type: 'keyUp' });
 							await sleep(200);
 						}
 					};
@@ -6916,7 +6923,7 @@
 					// --- A range of cells on the plugin's table (STA-14): Shift with an arrow or a jump grows it from the selected
 					// cell, it's drawn with Obsidian's classes for its own range on the rows in the page and on the pinned copies, and
 					// Copy puts it on the clipboard as Obsidian copies its own range. Real keys and presses through the window's
-					// debugger. Copy is read from a copy event carrying its own DataTransfer, so the clipboard isn't touched. Run alone
+					// own input. Copy is read from a copy event carrying its own DataTransfer, so the clipboard isn't touched. Run alone
 					// with window.__checkCellsOnly and __checkRangesOnly both true.
 					preview.use(true);
 					await sleep(400);
@@ -6929,15 +6936,15 @@
 						const code = codes[name] ?? name.toUpperCase().charCodeAt(0);
 						const text = name.length === 1 && !(modifiers & 6) ? name : '';
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: code, modifiers, unmodifiedText: macChar(name), text };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: text ? 'keyDown' : 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await settle();
 					};
 					const shift = { shift: true };
 					const pointAt = async ({ x, y }) => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 						await sleep(400);
 						await frames(3);
 					};
@@ -7344,10 +7351,8 @@
 							seamEdges.picked = where(view) === `100,${columnsWide - 1}`;
 							seamEdges.cell = row100 ? await edgesOf(row100) : null;
 							seamEdges.steps = [where(view)];
-							// Shift+↑ dispatched to the note: through the window's debugger, a key deep in a long table drops the selected
-							// cell in a minimized window (BMT-179).
 							for (let i = 0; i < 3; i++) {
-								await press(view, 'ArrowUp', { shiftKey: true });
+								await key('ArrowUp', shift);
 								seamEdges.steps.push(where(view));
 							}
 							seamEdges.range = { at: where(view), ...(row100 ? await edgesOf(row100) : {}) };
@@ -7721,7 +7726,7 @@
 							await release(leaveDry);
 							alone.plus = noRange();
 							await leaveAll(view);
-							const grip = await rowGripOf(model, 3, byWindow);
+							const grip = await rowGripOf(model, 3);
 							const gripAt = await centreOf(grip);
 							await press(gripAt);
 							await glide(gripAt, { x: gripAt.x, y: basil.y }, {}, 4);
@@ -8472,7 +8477,7 @@
 					// Italic and the rest act on the cells' text, add and take off as Obsidian's own range does, keep a table Obsidian
 					// wrote lined up and a freeze mark where it is, and the line commands still leave a selected cell alone. Each is
 					// compared with Obsidian's own range doing the same with the switch off. Real keys and presses through the window's
-					// debugger, and the palette's commands through `executeCommandById`. Run alone with
+					// own input, and the palette's commands through `executeCommandById`. Run alone with
 					// window.__checkCellsOnly and __checkFormattingOnly both true.
 					preview.use(true);
 					await sleep(400);
@@ -8492,14 +8497,14 @@
 					const key = async (name, o = {}) => {
 						const text = name.length === 1 && !o.meta ? name : '';
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: codes[name] ?? name.toUpperCase().charCodeAt(0), modifiers: modifiers(o), unmodifiedText: macChar(name), text };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: text ? 'keyDown' : 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await sleep(o.wait ?? 160);
 					};
 					const shift = { shift: true };
 					const meta = { meta: true };
 					const round = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
-					const mouse = (type, p, o = {}) => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...round(p), button: type === 'mouseMoved' && !o.held ? 'none' : 'left', buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers: 0 });
+					const mouse = (type, p, o = {}) => byWindow.mouse({ type, ...round(p), button: type === 'mouseMoved' && !o.held ? 'none' : 'left', buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers: 0 });
 					const press = async (p) => {
 						await mouse('mouseMoved', p);
 						await mouse('mousePressed', p);
@@ -8874,7 +8879,7 @@
 					// --- Clicks on the plugin's table (STA-112): a click selects a cell and a double-click opens it, a click on the
 					// cell already selected opens it, and a drag in an open cell selects only its text. With the plugin's own switch
 					// off, which only the checks use (BMT-137), a click opens a cell, as before. Real presses, releases and keys through
-					// the window's debugger, and taps under a phone's layout. The sections before this one run with the switch off. Run
+					// the window, and taps under a phone's layout. The sections before this one run with the switch off. Run
 					// alone with window.__checkCellsOnly and __checkClicksOnly both true.
 					preview.use(true);
 					preview.setClickSelects(true);
@@ -8888,7 +8893,7 @@
 					const nativeBefore = config.nativeMenus;
 					const round = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
 					const modifiers = (o) => (o.meta ? 4 : 0) | (o.shift ? 8 : 0);
-					const mouse = (type, p, o = {}) => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...round(p), button: o.button ?? (type === 'mouseMoved' && !o.held ? 'none' : 'left'), buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : o.button === 'right' ? 2 : 1, clickCount: type === 'mouseMoved' ? 0 : (o.count ?? 1), modifiers: modifiers(o) });
+					const mouse = (type, p, o = {}) => byWindow.mouse({ type, ...round(p), button: o.button ?? (type === 'mouseMoved' && !o.held ? 'none' : 'left'), buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : o.button === 'right' ? 2 : 1, clickCount: type === 'mouseMoved' ? 0 : (o.count ?? 1), modifiers: modifiers(o) });
 					const press = async (p, o = {}) => {
 						await mouse('mouseMoved', p);
 						await mouse('mousePressed', p, o);
@@ -8924,8 +8929,8 @@
 					const codes = { Escape: 27, ArrowRight: 39 };
 					const key = async (name, o = {}) => {
 						const event = { key: name, code: name, windowsVirtualKeyCode: codes[name] ?? 0, modifiers: modifiers(o), unmodifiedText: macChar(name), text: '' };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await sleep(200);
 					};
 					const leaveAll = async (view) => {
@@ -9399,7 +9404,7 @@
 							await sent.select(view, far(), 1500, 1);
 							const other = far().cellElement({ row: 1498, column: 0 })?.getBoundingClientRect();
 							const pressBack = (p) => async () => {
-								const moved = cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(p.x), y: Math.round(p.y) });
+								const moved = byDebugger.mouse({ type: 'mouseMoved', x: Math.round(p.x), y: Math.round(p.y) });
 								sent.press(p);
 								await moved;
 							};
@@ -9441,7 +9446,7 @@
 					// --- A range of cells' right-click menu, and a grip's click selecting its row or column, on the plugin's table
 					// (STA-118): the range's menu against Obsidian's own range's with the switch off, item by item, the Format
 					// submenu's checkmarks included, then the grips. Real presses, right-clicks, drags and keys through the window's
-					// debugger, with Obsidian drawing its menus. The menu's Cut, Copy and Paste reach a pretend clipboard (`board`), so
+					// own input, with Obsidian drawing its menus. The menu's Cut, Copy and Paste reach a pretend clipboard (`board`), so
 					// the Mac's isn't read or written. Run alone with window.__checkCellsOnly and __checkRangeMenusOnly both true.
 					preview.use(true);
 					preview.setClickSelects(true);
@@ -9483,13 +9488,13 @@
 					const modifiers = (o) => (o.meta ? 4 : 0) | (o.shift ? 8 : 0);
 					const key = async (name, o = {}) => {
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: codes[name] ?? name.toUpperCase().charCodeAt(0), modifiers: modifiers(o), unmodifiedText: macChar(name), text: '' };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await sleep(o.wait ?? 200);
 					};
 					const shift = { shift: true };
 					const round = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
-					const mouse = (type, p, o = {}) => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...round(p), button: type === 'mouseMoved' && !o.held ? 'none' : (o.button ?? 'left'), buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : o.button === 'right' ? 2 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers: 0 });
+					const mouse = (type, p, o = {}) => byWindow.mouse({ type, ...round(p), button: type === 'mouseMoved' && !o.held ? 'none' : (o.button ?? 'left'), buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : o.button === 'right' ? 2 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers: 0 });
 					const press = async (p, o = {}) => {
 						await mouse('mouseMoved', p);
 						await sleep(120);
@@ -10158,7 +10163,7 @@
 					// --- Typing on a selected cell of the plugin's table (STA-13): it replaces the cell's text, as a spreadsheet does.
 					// The cell opens emptied inside the key's own event and the key types there, a dead key's and an input method's
 					// composition included, and one Undo puts the old text back. A table selected whole still types below it. Real
-					// presses and keys through the window's debugger, a simulated composition always finished with Input.insertText.
+					// presses and keys through the window, a simulated composition always finished with Input.insertText.
 					// Run alone with window.__checkCellsOnly and __checkTypingOnly both true.
 					preview.use(true);
 					preview.setClickSelects(true);
@@ -10168,7 +10173,7 @@
 					for (const name of touched) onDiskBefore[name] = await app.vault.read(app.vault.getAbstractFileByPath(`${name}.md`));
 					const plugin = app.plugins.plugins['selectable-tables'];
 					const round = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
-					const mouse = (type, p, o = {}) => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...round(p), button: type === 'mouseMoved' && !o.held ? 'none' : 'left', buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers: 0 });
+					const mouse = (type, p, o = {}) => byWindow.mouse({ type, ...round(p), button: type === 'mouseMoved' && !o.held ? 'none' : 'left', buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers: 0 });
 					const press = async (p) => {
 						await mouse('mouseMoved', p);
 						await mouse('mousePressed', p);
@@ -10193,8 +10198,8 @@
 					const codes = { Escape: 27, Enter: 13 };
 					const key = async (name, { meta } = {}) => {
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: codes[name] ?? name.toUpperCase().charCodeAt(0), modifiers: meta ? 4 : 0, unmodifiedText: macChar(name), text: '' };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await sleep(250);
 					};
 					const where = (view) => {
@@ -10524,7 +10529,7 @@
 				}
 				if ((!window.__checkCellsOnly || window.__checkLinksOnly) && !window.__checkEditsOnly && !window.__checkDragsOnly && !window.__checkShadesOnly && !window.__checkRangesOnly && !window.__checkCellDragsOnly && !window.__checkCellEditsOnly && !window.__checkFormattingOnly && !window.__checkClicksOnly && !window.__checkRangeMenusOnly && !window.__checkTypingOnly) {
 					// --- Following links (BMT-59): Obsidian's four link commands on a selected cell of the plugin's table, and in an
-					// open one, through their default hotkeys as real keys through the window's debugger, in Links in cells. Every
+					// open one, through their default hotkeys as real keys through the window, in Links in cells. Every
 					// open is recorded by spies on app.workspace.openLinkText and window.open, so no tab, split, window or browser
 					// opens. Obsidian draws its menus. Run alone with window.__checkCellsOnly and __checkLinksOnly both true.
 					preview.use(true);
@@ -10535,14 +10540,14 @@
 						const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (shift ? 8 : 0);
 						const code = codes[name] ?? name.toUpperCase().charCodeAt(0);
 						const event = { key: name, code: name, windowsVirtualKeyCode: code, modifiers, unmodifiedText: macChar(name), text: '' };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await settle();
 					};
 					const pointAt = async ({ x, y }) => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 						await sleep(350);
 					};
 					const middle = (el, dx = null) => {
@@ -10759,7 +10764,7 @@
 
 						// --- Hovering a link (BMT-143): the pointer resting on a link in a cell of the plugin's table shows its preview only
 						// with Cmd held, as a link in the note's text does, or as Page preview's Editing view switch says, and never with
-						// Page preview off in Core plugins. Real pointer moves and keys through the window's debugger, in Links in cells.
+						// Page preview off in Core plugins. Real pointer moves and keys through the window, in Links in cells.
 						// The switch is set in memory, and the core plugin turned off and on through app.internalPlugins, not Settings,
 						// which opens a window of its own; both are put back.
 						await part(async () => {
@@ -10782,13 +10787,13 @@
 									return { x: r.left + Math.min(r.width / 2, 20), y: r.top + r.height / 2 };
 								};
 								const moveTo = async ({ x, y }, meta = false) => {
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(x), y: Math.round(y), modifiers: meta ? 4 : 0 });
+									await byWindow.mouse({ type: 'mouseMoved', x: Math.round(x), y: Math.round(y), modifiers: meta ? 4 : 0 });
 									await sleep(30);
 								};
 								const pressMeta = async () => {
 									const event = { key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91 };
-									await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown', modifiers: 4 });
-									await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp', modifiers: 0 });
+									await byWindow.key({ ...event, type: 'rawKeyDown', modifiers: 4 });
+									await byWindow.key({ ...event, type: 'keyUp', modifiers: 0 });
 								};
 								const shownWithin = async (ms) => {
 									const end = performance.now() + ms;
@@ -10852,12 +10857,12 @@
 									await leave();
 									opened.length = 0;
 									const fernAt = onLink(fernLink());
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(fernAt.x), y: Math.round(fernAt.y), button: 'left', clickCount: 1 });
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(fernAt.x), y: Math.round(fernAt.y), button: 'left', clickCount: 1 });
+									await byWindow.mouse({ type: 'mousePressed', x: Math.round(fernAt.x), y: Math.round(fernAt.y), button: 'left', clickCount: 1 });
+									await byWindow.mouse({ type: 'mouseReleased', x: Math.round(fernAt.x), y: Math.round(fernAt.y), button: 'left', clickCount: 1 });
 									await sleep(300);
 									const clicked = opened.splice(0);
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(fernAt.x), y: Math.round(fernAt.y), button: 'right', clickCount: 1 });
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(fernAt.x), y: Math.round(fernAt.y), button: 'right', clickCount: 1 });
+									await byWindow.mouse({ type: 'mousePressed', x: Math.round(fernAt.x), y: Math.round(fernAt.y), button: 'right', clickCount: 1 });
+									await byWindow.mouse({ type: 'mouseReleased', x: Math.round(fernAt.x), y: Math.round(fernAt.y), button: 'right', clickCount: 1 });
 									await sleep(300);
 									const rightTitles = menusShown().flatMap(titlesOf);
 									await closeMenus();
@@ -11190,20 +11195,20 @@
 							const after = against();
 							check('Header 9: a fast scroll down 6,000 px draws nothing in the header again, places its track fewer than 30 times, and leaves it whole where rows pin', drawn === 0 && writes < 30 && lined(after) && Math.abs(after.top) <= 0.5 && crashed(view) === 0, { drawn, writes, after });
 
-							// --- Presses on the header (BMT-170), each a real one through the window's debugger, deep in the table. The header
+							// --- Presses on the header (BMT-170), each a real one through the window, deep in the table. The header
 							// lies beside the note's text, so every press is heard on the header itself, and acts on the real cell. The same
 							// presses were made on a block's copy too while there was one (BMT-170), and the header answered each the same.
 							const codes = { Escape: 27, Enter: 13, Tab: 9 };
 							const key = async (name) => {
 								const event = { key: name, code: name, windowsVirtualKeyCode: codes[name] };
-								await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-								await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+								await byWindow.key({ ...event, type: 'rawKeyDown' });
+								await byWindow.key({ ...event, type: 'keyUp' });
 								await settle();
 							};
 							const mouse = async ({ x, y }, { button = 'left', count = 1, modifiers = 0 } = {}) => {
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: count, modifiers });
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: count, modifiers });
+								await byWindow.mouse({ type: 'mouseMoved', x, y, modifiers });
+								await byWindow.mouse({ type: 'mousePressed', x, y, button, clickCount: count, modifiers });
+								await byWindow.mouse({ type: 'mouseReleased', x, y, button, clickCount: count, modifiers });
 								await sleep(300);
 								await frames(3);
 							};
@@ -11238,8 +11243,8 @@
 							const putBack = async () => {
 								for (let i = 0; i < 4 && view.state.doc.toString() !== textBefore; i++) {
 									const event = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 4, commands: ['undo'] };
-									await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-									await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+									await byWindow.key({ ...event, type: 'rawKeyDown' });
+									await byWindow.key({ ...event, type: 'keyUp' });
 									await sleep(500);
 								}
 								const undone = view.state.doc.toString() === textBefore;
@@ -11323,13 +11328,13 @@
 								// A drag across cells makes a range, and Shift with a click stretches it.
 								const from = inCell(0, 1);
 								const to = inCell(0, 3);
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', clickCount: 1 });
+								await byWindow.mouse({ type: 'mouseMoved', x: from.x, y: from.y });
+								await byWindow.mouse({ type: 'mousePressed', x: from.x, y: from.y, button: 'left', clickCount: 1 });
 								for (let i = 1; i <= 8; i++) {
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(from.x + ((to.x - from.x) * i) / 8), y: from.y, button: 'left', buttons: 1 });
+									await byWindow.mouse({ type: 'mouseMoved', x: Math.round(from.x + ((to.x - from.x) * i) / 8), y: from.y, button: 'left', buttons: 1 });
 									await frames(2);
 								}
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to.x, y: to.y, button: 'left', clickCount: 1 });
+								await byWindow.mouse({ type: 'mouseReleased', x: to.x, y: to.y, button: 'left', clickCount: 1 });
 								await sleep(300);
 								await frames(3);
 								out.dragged = now();
@@ -11349,7 +11354,7 @@
 								// The column grips in the band above the pinned header: a click selects the column, a drag moves it.
 								const gripOf = async (column) => {
 									const cell = inCell(0, column);
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cell.x, y: cell.y });
+									await byWindow.mouse({ type: 'mouseMoved', x: cell.x, y: cell.y });
 									await frames(3);
 									const grip = topCell(0, column).querySelector('.table-col-drag-handle');
 									const r = grip?.getBoundingClientRect();
@@ -11367,12 +11372,12 @@
 								const landOn = topCell(0, 4).getBoundingClientRect();
 								if (grip2) {
 									const end = { x: Math.round(landOn.left + landOn.width * 0.75), y: grip2.y };
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: grip2.x, y: grip2.y, button: 'left', clickCount: 1 });
+									await byWindow.mouse({ type: 'mousePressed', x: grip2.x, y: grip2.y, button: 'left', clickCount: 1 });
 									for (let i = 1; i <= 10; i++) {
-										await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(grip2.x + ((end.x - grip2.x) * i) / 10), y: grip2.y, button: 'left', buttons: 1 });
+										await byWindow.mouse({ type: 'mouseMoved', x: Math.round(grip2.x + ((end.x - grip2.x) * i) / 10), y: grip2.y, button: 'left', buttons: 1 });
 										await frames(2);
 									}
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: end.x, y: end.y, button: 'left', clickCount: 1 });
+									await byWindow.mouse({ type: 'mouseReleased', x: end.x, y: end.y, button: 'left', clickCount: 1 });
 									await sleep(700);
 									await frames(6);
 								}
@@ -11391,13 +11396,13 @@
 								// A sideways swipe with the pointer over the pinned rows moves the table; a wheel down scrolls the note.
 								const over = inCell(0, 3);
 								top = view.scrollDOM.scrollTop;
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: over.x, y: over.y });
+								await byWindow.mouse({ type: 'mouseMoved', x: over.x, y: over.y });
 								await cdp.sendCommand('Input.synthesizeScrollGesture', { x: over.x, y: over.y, xDistance: -240, yDistance: 0, speed: 1200, gestureSourceType: 'mouse', preventFling: true });
 								await sleep(300);
 								await frames(4);
 								out.swiped = { onTop: over.onTop, scroll: round(model.sideways().scroll), moved: moved(), lined: lined(against()) };
 								const hit = document.elementFromPoint(over.x, over.y);
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: over.x, y: over.y, deltaX: 0, deltaY: 300 });
+								await byWindow.mouse({ type: 'mouseWheel', x: over.x, y: over.y, deltaX: 0, deltaY: 300 });
 								await sleep(400);
 								await frames(4);
 								out.wheeled = { onTop: !!hit && !!rail()?.box.contains(hit), moved: moved(), scroll: round(model.sideways().scroll) };
@@ -11422,19 +11427,19 @@
 									const innerAt = inner && onLink(inner);
 									const hitLink = !!innerAt && document.elementFromPoint(innerAt.x, innerAt.y) === inner;
 									if (innerAt) {
-										await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: innerAt.x - 3, y: innerAt.y });
+										await byWindow.mouse({ type: 'mouseMoved', x: innerAt.x - 3, y: innerAt.y });
 										await sleep(900);
 									}
 									const plain = previewsShown().length;
 									if (innerAt) {
-										await cdp.sendCommand('Input.dispatchKeyEvent', { key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91, type: 'rawKeyDown', modifiers: 4 });
-										await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: innerAt.x, y: innerAt.y, modifiers: 4 });
+										await byWindow.key({ key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91, type: 'rawKeyDown', modifiers: 4 });
+										await byWindow.mouse({ type: 'mouseMoved', x: innerAt.x, y: innerAt.y, modifiers: 4 });
 										for (let i = 0; i < 20 && !previewsShown().length; i++) await sleep(100);
 									}
 									const withCmd = previewsShown().length;
-									await cdp.sendCommand('Input.dispatchKeyEvent', { key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91, type: 'keyUp', modifiers: 0 });
+									await byWindow.key({ key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91, type: 'keyUp', modifiers: 0 });
 									const away = inCell(0, 2);
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: away.x, y: away.y });
+									await byWindow.mouse({ type: 'mouseMoved', x: away.x, y: away.y });
 									for (let i = 0; i < 30 && previewsShown().length; i++) await sleep(100);
 									for (const popover of previewsShown()) popover.remove();
 									const before = now();
@@ -11983,8 +11988,8 @@
 								await settled();
 								const back = { ...openNow(), top: atTop() };
 								found.open = { was, opened, splitNow, back };
-								await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-								await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+								await byWindow.key({ type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+								await byWindow.key({ type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 								await settled(400);
 							}
 							app.vault.setConfig('readableLineLength', readableWas);
@@ -12016,7 +12021,7 @@
 									side.expand();
 									await sleep(60);
 									const r = view.scrollDOM.getBoundingClientRect();
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), deltaX: 0, deltaY: 400 });
+									await byWindow.mouse({ type: 'mouseWheel', x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), deltaX: 0, deltaY: 400 });
 									await sleep(60);
 									const wheeled = atTop();
 									await settled(1200);
@@ -12251,9 +12256,9 @@
 						if (!r) return null;
 						const x = r.left + r.width / 2;
 						const y = r.top + r.height / 2;
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 						await sleep(350);
 						const selected = preview.cells(view)?.selected;
 						return selected ? `${selected.row},${selected.column}` : null;
@@ -12264,11 +12269,11 @@
 						await frames(3);
 						return ran;
 					};
-					// Cmd+Z, a real key through the window's debugger, with the note's keyboard.
+					// Cmd+Z, a real key through the window, with the note's keyboard.
 					const undo = async () => {
 						const event = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 4, unmodifiedText: 'z', text: '' };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await sleep(400);
 						await frames(3);
 					};
@@ -12392,14 +12397,14 @@
 						const code = codes[name] ?? name.toUpperCase().charCodeAt(0);
 						const text = name.length === 1 && !(modifiers & 6) ? name : '';
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: code, modifiers, unmodifiedText: macChar(name), text };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: text ? 'keyDown' : 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await settle();
 					};
 					const pointAt = async ({ x, y }) => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseMoved', x, y });
+						await byWindow.mouse({ type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+						await byWindow.mouse({ type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 						await sleep(350);
 					};
 					const where = (view) => {
@@ -12575,10 +12580,10 @@
 						const clickCellAt = async (model, row, column, count = 1) => {
 							const at = middleOf(model.drawnCell({ row, column }));
 							if (!at) return;
-							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+							await byWindow.mouse({ type: 'mouseMoved', ...at });
 							for (let clickCount = 1; clickCount <= count; clickCount++) {
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', clickCount });
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount });
+								await byWindow.mouse({ type: 'mousePressed', ...at, button: 'left', clickCount });
+								await byWindow.mouse({ type: 'mouseReleased', ...at, button: 'left', clickCount });
 							}
 							await sleep(300);
 						};
@@ -12646,29 +12651,29 @@
 							const bar = view.scrollDOM;
 							const barBox = bar.getBoundingClientRect();
 							const barX = barBox.right - 5;
-							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: barBox.left + barBox.width / 2, y: barBox.top + barBox.height / 2, deltaX: 0, deltaY: 40 });
+							await byWindow.mouse({ type: 'mouseWheel', x: barBox.left + barBox.width / 2, y: barBox.top + barBox.height / 2, deltaX: 0, deltaY: 40 });
 							await sleep(100);
 							const range = bar.scrollHeight - bar.clientHeight;
 							const thumb = Math.max(20, (bar.clientHeight * bar.clientHeight) / bar.scrollHeight);
 							const perPx = range / (bar.clientHeight - thumb);
 							let barY = barBox.top + thumb / 2 + (bar.scrollTop / range) * (bar.clientHeight - thumb);
-							await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY });
+							await byWindow.mouse({ type: 'mouseMoved', x: barX, y: barY });
 							await sleep(300);
 							const dragFrom = bar.scrollTop;
 							let pressedMid = null;
 							const dragged = await watch(async () => {
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: barX, y: barY, button: 'left', buttons: 1, clickCount: 1 });
+								await byWindow.mouse({ type: 'mousePressed', x: barX, y: barY, button: 'left', buttons: 1, clickCount: 1 });
 								const start = performance.now();
 								let last = start;
 								while (performance.now() - start < 1000) {
 									await sleep(16);
 									const now = performance.now();
-									barY += (8000 * (now - last)) / 1000 / perPx;
+									barY = Math.min(window.innerHeight - 1, barY + (8000 * (now - last)) / 1000 / perPx);
 									last = now;
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: barX, y: barY, button: 'left', buttons: 1 });
+									await byWindow.mouse({ type: 'mouseMoved', x: barX, y: barY, button: 'left', buttons: 1, heard: false });
 								}
 								pressedMid = preview.pressState(view);
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: barX, y: barY, button: 'left', buttons: 0, clickCount: 1 });
+								await byWindow.mouse({ type: 'mouseReleased', x: barX, y: barY, button: 'left', buttons: 0, clickCount: 1 });
 							});
 							const released = preview.pressState(view);
 							const barMoved = Math.round(bar.scrollTop - dragFrom);
@@ -12954,9 +12959,9 @@
 							const pressOn = async (el, button = 'left') => {
 								const at = middleOf(el);
 								if (!at) return false;
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, clickCount: 1 });
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, clickCount: 1 });
+								await byWindow.mouse({ type: 'mouseMoved', ...at });
+								await byWindow.mouse({ type: 'mousePressed', ...at, button, clickCount: 1 });
+								await byWindow.mouse({ type: 'mouseReleased', ...at, button, clickCount: 1 });
 								await sleep(300);
 								return true;
 							};
@@ -12971,7 +12976,7 @@
 								await pressOn(model.drawnCell({ row, column }), 'right');
 								const item = menuItem(menusShown()[0], 'Column');
 								if (!item) return [];
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...middleOf(item) });
+								await byWindow.mouse({ type: 'mouseMoved', ...middleOf(item) });
 								for (let i = 0; i < 20 && menusShown().length < 2; i++) await sleep(100);
 								await sleep(150);
 								return menusShown().length > 1 ? titlesOf(menusShown().at(-1)) : [];
@@ -13117,8 +13122,8 @@
 						const typeKey = async (char) => {
 							const [code, virtual, modifiers = 0] = KEYS[char] ?? [/\d/.test(char) ? `Digit${char}` : `Key${char.toUpperCase()}`, char.toUpperCase().charCodeAt(0), /[A-Z]/.test(char) ? 8 : 0];
 							const event = { key: char, code, text: char, unmodifiedText: char, windowsVirtualKeyCode: virtual, modifiers };
-							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
-							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+							await byWindow.key({ ...event, type: 'keyDown' });
+							await byWindow.key({ ...event, type: 'keyUp' });
 						};
 						const typeText = async (text) => {
 							for (const char of text) await typeKey(char);
@@ -13348,10 +13353,10 @@
 								const event = { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 0, unmodifiedText: macChar('ArrowDown') };
 								const until = performance.now() + 2000;
 								for (let repeat = false; performance.now() < until; repeat = true) {
-									await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, autoRepeat: repeat, type: 'rawKeyDown' });
+									await byWindow.key({ ...event, autoRepeat: repeat, type: 'rawKeyDown' });
 									await sleep(33);
 								}
-								await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+								await byWindow.key({ ...event, type: 'keyUp' });
 							});
 							const heldTo = where(view);
 							await sleep(500);
@@ -13459,10 +13464,10 @@
 								target = { row: middle.row, top: r.top, bars: td.matches(BARS) };
 								const x = Math.round(r.left + 8);
 								const y = Math.round(r.top + r.height / 2);
-								await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+								await byWindow.mouse({ type: 'mouseMoved', x, y });
 								for (const clickCount of [1, 2]) {
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount });
-									await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount });
+									await byWindow.mouse({ type: 'mousePressed', x, y, button: 'left', clickCount });
+									await byWindow.mouse({ type: 'mouseReleased', x, y, button: 'left', clickCount });
 								}
 							});
 							const opened = { open: preview.openCell(view)?.cell ?? null, list: target ? listNow(models(view)[0], target.row + 1, 2) : null, at: where(view) };

@@ -6327,6 +6327,19 @@
 								const start = heading ? text.indexOf(`## ${heading}`) : 0;
 								const model = () => models(view).find((each) => each.from > start);
 								const first = view.state.doc.lineAt(model().from).number;
+								// The table's cells by row, the header first, without the settings its header holds; how many of its table
+								// settings its first cell holds and the whole header; and the freeze they give. A drop can write an old freeze in its new form, which
+								// widens a column and pads every row again, so what moved is read by cells, not by lines.
+								const cellsNow = () => {
+									const doc = view.state.doc;
+									const cells = (line) => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
+									const SETTING = /<!--\s*table\s*:.*?-->|%%freeze[^%]*%%/g;
+									const head = cells(doc.line(first).text);
+									const rows = [head.map((cell) => cell.replace(SETTING, '').trim())];
+									for (let n = first + 2; n <= doc.lines && doc.line(n).text.startsWith('|'); n++) rows.push(cells(doc.line(n).text));
+									return { rows, settings: `${[head[0], head.join('|')].map((each) => each.match(SETTING)?.length ?? 0).join(' of ')}, ${frozenAs(head[0])}` };
+								};
+								const sameCells = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 								const pane = view.scrollDOM.getBoundingClientRect();
 								const round = (n) => Math.round(n * 10) / 10;
 								const lines = () => view.scrollDOM.querySelectorAll('.table-drag-target');
@@ -6446,9 +6459,11 @@
 											const now = m.cellElement({ row: 1, column: 1 }).getBoundingClientRect();
 											const line = lines()[0]?.getBoundingClientRect();
 											out.row.onRow1 = { line: line ? round(line.top - now.top) : null };
-											const moved = view.state.doc.line(first + 1 + row).text;
+											const { rows, settings } = cellsNow();
 											await release(to);
-											out.row.dropped = view.state.doc.line(first + 2).text === moved;
+											const after = cellsNow();
+											out.row.settings = after.settings;
+											out.row.dropped = row > 1 && sameCells(after.rows, [rows[0], rows[row], ...rows.slice(1, row), ...rows.slice(row + 1)]) && settings.startsWith('1 of 1') && after.settings === settings;
 											await key('z', { meta: true });
 											await sleep(300);
 											out.row.undone = view.state.doc.toString() === text;
@@ -6514,10 +6529,12 @@
 										await frames(3);
 										const line = lines()[0]?.getBoundingClientRect();
 										out.column.atStart = { line: line ? round(line.left - name.left) : null, onTop: onTop(m, 'column') };
-										const header = view.state.doc.line(first).text.split('|');
+										const { rows, settings } = cellsNow();
 										await release(to);
-										const after = view.state.doc.line(first).text.split('|');
-										out.column.dropped = after[1]?.trim() === header[column + 1]?.trim() && after[2]?.trim() === header[1]?.trim();
+										// Every row's cells move, and the table's settings stay in its first cell, once.
+										const after = cellsNow();
+										out.column.settings = after.settings;
+										out.column.dropped = sameCells(after.rows, rows.map((row) => [row[column], ...row.slice(0, column), ...row.slice(column + 1)])) && settings.startsWith('1 of 1') && after.settings === settings;
 										await frames(4);
 										const now = model();
 										out.column.frozen = now.pins.room.columns === area.frozen.columns && now.pins.stripEdge(now.rtl) !== null && (now.drawnCell({ row: 0, column: 0 })?.textContent ?? '').trim() === (now.cellElement({ row: 0, column: 0 })?.textContent ?? '-').trim();
@@ -6858,7 +6875,7 @@
 							const frameShots = [];
 							const onFrame = (_event, method, params) => {
 								if (method !== 'Page.screencastFrame') return;
-								frameShots.push(params.data);
+								frameShots.push({ data: params.data, at: Math.round(performance.now()), scroll: Math.round(view.scrollDOM.scrollTop) });
 								cdp.sendCommand('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
 							};
 							cdp.on('message', onFrame);
@@ -6879,8 +6896,8 @@
 							const sampleX = column ? column.right - 4 : 0;
 							const top = port(view) + big.pins.room.height;
 							const bottom = view.scrollDOM.getBoundingClientRect().bottom - 40;
-							const screens = { frames: frameShots.length, faint: 0, bands: 0 };
-							for (const data of frameShots) {
+							const screens = { frames: frameShots.length, faint: 0, bands: 0, missed: [] };
+							for (const [n, { data, at, scroll }] of frameShots.entries()) {
 								const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'image/png' }));
 								const scale = bitmap.width / window.innerWidth;
 								const canvas = new OffscreenCanvas(1, bitmap.height);
@@ -6895,7 +6912,11 @@
 								for (let y = top + 24; y < top + 40; y += 1) below.push(luma(y));
 								below.sort((a, b) => a - b);
 								const background = below[below.length >> 1];
-								if (!(luma(top + 2) < background - 4)) screens.faint++;
+								if (!(luma(top + 2) < background - 4)) {
+									screens.faint++;
+									// The first few such frames: which, when, where the note was, and the pixels from above the pinned rows' end down.
+									if (screens.missed.length < 6) screens.missed.push({ n, ms: at - frameShots[0].at, scroll, background: Math.round(background), pixels: Array.from({ length: 24 }, (_, i) => Math.round(luma(top - 6 + i))).join(' ') });
+								}
 								let run = 0;
 								for (let y = top + 12; y < bottom; y += 1 / scale) {
 									run = luma(y) < background - 4 ? run + 1 : 0;
@@ -7036,7 +7057,9 @@
 					const cellsIn = (html) => (html.match(/<t[dh][\s>]/g) ?? []).length;
 					const withoutMarks = (text) => text.replace(/(<!--\s*table\s*:.*?-->|%%freeze[^%]*%%)\s*/g, '');
 					const tableCells = (markdown) => markdown.split('\n').filter((line, i) => i !== 1).map((line) => line.replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim()));
-					// How many of a box's pixels are the accent color the range's frame is drawn in, from the window's own picture.
+					// How much of each of a cell's sides shows a line in the color the range's frame is drawn in, from 0 to 1, in the
+					// window's own picture: of the lines of pixels along that side, within 3 px of it, the one with the most. The
+					// cell's text isn't read, since a theme can draw it in the frame's color, as Baseline does.
 					const accent = (() => {
 						const probe = document.body.createDiv();
 						probe.style.color = 'var(--table-selection-border-color)';
@@ -7044,15 +7067,40 @@
 						probe.remove();
 						return { r, g, b };
 					})();
-					const framePixels = async (el) => {
+					const frameSides = async (el) => {
 						// The frame lies over the cell's border, just outside its box.
 						const r = el.getBoundingClientRect();
 						const shot = await window.electron.remote.getCurrentWebContents().capturePage({ x: Math.round(r.left) - 3, y: Math.round(r.top) - 3, width: Math.round(r.width) + 6, height: Math.round(r.height) + 6 });
 						const bytes = shot.toBitmap();
-						let count = 0;
+						const size = shot.getSize();
+						const scale = Math.sqrt(bytes.length / 4 / (size.width * size.height));
+						const width = Math.round(size.width * scale);
+						const height = Math.round(size.height * scale);
+						// The picture's own pixels to a pixel of the page.
+						const deep = Math.round((width / (Math.round(r.width) + 6)) * 6);
 						// The bitmap is BGRA.
-						for (let i = 0; i < bytes.length; i += 4) if (Math.abs(bytes[i + 2] - accent.r) + Math.abs(bytes[i + 1] - accent.g) + Math.abs(bytes[i] - accent.b) < 60) count++;
-						return { count, width: shot.getSize().width };
+						const framed = (x, y) => {
+							const i = (y * width + x) * 4;
+							return Math.abs(bytes[i + 2] - accent.r) + Math.abs(bytes[i + 1] - accent.g) + Math.abs(bytes[i] - accent.b) < 60;
+						};
+						// Each side's lines without their ends, where the sides beside it cross them.
+						const most = (length, at) => {
+							let best = 0;
+							for (let line = 0; line < deep; line++) {
+								let count = 0;
+								for (let i = deep; i < length - deep; i++) if (at(line, i)) count++;
+								best = Math.max(best, count / (length - 2 * deep));
+							}
+							return Math.round(best * 100) / 100;
+						};
+						return {
+							top: most(width, (line, i) => framed(i, line)),
+							bottom: most(width, (line, i) => framed(i, height - 1 - line)),
+							left: most(height, (line, i) => framed(line, i)),
+							right: most(height, (line, i) => framed(width - 1 - line, i)),
+							width,
+							height,
+						};
 					};
 					let view = await open('Cell moves');
 					try {
@@ -7098,8 +7146,9 @@
 							const width = getComputedStyle(corner).getPropertyValue('--table-selection-border-width').trim();
 							const css = { corner: [after(corner).borderTopWidth, after(corner).borderInlineStartWidth, after(corner).borderBottomWidth], inner: [after(inner).borderTopWidth, after(inner).borderInlineStartWidth], tint: [after(corner).backgroundColor, after(inner).backgroundColor], width };
 							check('Own 111: app.css draws a range from Obsidian\'s classes: its edges framed, inside cells tinted only', where(view) === '3,2 from 1,0' && css.corner[0] === width && css.corner[1] === width && css.corner[2] === '0px' && css.inner.every((w) => w === '0px') && css.tint.every((c) => c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent'), css);
-							const ink = { corner: await framePixels(corner), inner: await framePixels(inner) };
-							check('Own 111: the window\'s picture shows the frame on the range\'s edge cell and none inside it', ink.corner.count > ink.corner.width && ink.inner.count < ink.inner.width / 4, ink);
+							const ink = { corner: await frameSides(corner), inner: await frameSides(inner) };
+							const none = (share) => share < 0.05;
+							check('Own 111: the window\'s picture shows the frame on the range\'s edge cell and none inside it', ink.corner.top > 0.95 && ink.corner.left > 0.95 && none(ink.corner.bottom) && none(ink.corner.right) && [ink.inner.top, ink.inner.bottom, ink.inner.left, ink.inner.right].every(none), ink);
 							check('Own 111: the selected table\'s tint stays off while a range shows', !tint({ el: model.boxes[0] }), model.boxes[0].className);
 							await leave(view);
 						});
@@ -12380,6 +12429,14 @@
 									break;
 								}
 							}
+							// The scroll itself: how far it went, how many frames stood still in the middle of it, which start the plugin's
+							// reading of its speed anew, the longest frame, in ms, and the longest stretch with no still frame.
+							const steps = frameLog.slice(1).map((f, i) => [Math.abs(f[1] - frameLog[i][1]), f[0] - frameLog[i][0]]);
+							const inScroll = steps.slice(steps.findIndex(([px]) => px > 0.5), steps.findLastIndex(([px]) => px > 0.5) + 1);
+							let unbroken = 0;
+							let stretch = 0;
+							for (const [px, ms] of inScroll) unbroken = Math.max(unbroken, (stretch = px > 0.5 ? stretch + ms : 0));
+							const scroll = { px: Math.round(inScroll.reduce((sum, [px]) => sum + px, 0)), ms: Math.round(inScroll.reduce((sum, [, ms]) => sum + ms, 0)), still: inScroll.filter(([px]) => px <= 0.5).length, longest: Math.round(Math.max(0, ...inScroll.map(([, ms]) => ms))), unbroken: Math.round(unbroken) };
 							const lastBars = frameLog.filter((f) => f[2] > 0).at(-1);
 							const changed = [];
 							let moved = 0;
@@ -12394,7 +12451,7 @@
 								const [top, at] = tops.get(tr);
 								if (at >= stopped && r.bottom > paneNow.top && r.top < paneNow.bottom) moved = Math.max(moved, Math.abs(r.top - top));
 							}
-							return { frames: frameLog.length, barFrames: frameLog.filter((f) => f[2] > 0).length, contentsAfterStop: lastBars ? Math.round(lastBars[0] - stopped) : null, barsLeft: barCount(), compared, changed: changed.slice(0, 5), moved: Math.round(moved * 100) / 100 };
+							return { frames: frameLog.length, scroll, barFrames: frameLog.filter((f) => f[2] > 0).length, contentsAfterStop: lastBars ? Math.round(lastBars[0] - stopped) : null, barsLeft: barCount(), compared, changed: changed.slice(0, 5), moved: Math.round(moved * 100) / 100 };
 						};
 						const gesture = (speed, distance) => {
 							const pane = view.scrollDOM.getBoundingClientRect();
@@ -13392,8 +13449,16 @@
 
 						await part(async () => {
 							await openLong('BMT-205 Wrapping table');
-							await toRow(30);
-							const wrapping = await watch(() => gesture(8000, 12000));
+							// Bars wait for a quarter second of scrolling with no frame standing still, so a scroll broken up into shorter
+							// stretches shows none, and says nothing: it's made again, up to three times, and the results name each try. One
+							// that ran on past that and showed no bars is a miss.
+							const tries = [];
+							do {
+								await toRow(30);
+								tries.push(await watch(() => gesture(8000, 12000)));
+							} while (tries.length < 4 && tries.at(-1).barFrames === 0 && tries.at(-1).scroll.unbroken < 350);
+							const wrapping = tries.at(-1);
+							if (tries.length > 1) results.push({ name: `Selects 32 made its scroll ${tries.length} times, since it was broken up: ${tries.map(({ barFrames, scroll }) => `${barFrames} frames with bars, ${scroll.still} standing still, ${scroll.unbroken} ms at most between them`).join('; ')}`, ok: true });
 							const wrappingRows = rowsRight(view).slice(0, 5);
 							await openLong('Table 50 by 8');
 							await toRow(0);

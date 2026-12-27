@@ -1,31 +1,6 @@
 [
 	{
-		"name": "Own 248: held there, the note scrolls up until the table's top is back, with no",
-		"themes": ["Baseline"],
-		"issue": "BMT-225",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 250: once the table is at its start, the line shows on the first frozen",
-		"themes": ["Baseline"],
-		"issue": "BMT-225",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
 		"name": "Own 107: scrolled with real input across two joins, every frame the screen gets",
-		"themes": ["Baseline"],
-		"issue": "BMT-225",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 111: the window's picture shows the frame on the range's edge cell and none",
-		"themes": ["Baseline"],
-		"issue": "BMT-225",
-		"sometimes": true,
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Selects 32: in BMT-205 Wrapping table, whose cells wrap, bars give way to",
 		"themes": ["Baseline"],
 		"issue": "BMT-225",
 		"sometimes": true,

@@ -2,7 +2,7 @@
 	{
 		"name": "Own 107: scrolled with real input across two joins, every frame the screen gets",
 		"themes": ["Baseline"],
-		"issue": "BMT-225",
+		"issue": "BMT-232",
 		"sometimes": true,
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	}

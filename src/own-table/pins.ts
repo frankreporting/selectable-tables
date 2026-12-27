@@ -1029,6 +1029,13 @@ export class Pins {
 		this.source = null;
 	}
 
+	/** A drawn body row's copy among the frozen columns, or null with none, or one that shows bars. */
+	frozenCopy(tr: HTMLTableRowElement): HTMLTableRowElement | null {
+		const block = this.host.pinBlocks.find((each) => each?.tbody === tr.parentElement);
+		const copy = block ? this.stripCopy(block, tr) : null;
+		return copy && !showsBars(copy) ? copy : null;
+	}
+
 	/** A copied row's real row, for a press on it: a strip's copy of a drawn row. */
 	realRow(tr: HTMLTableRowElement): HTMLTableRowElement | null {
 		for (const block of this.host.pinBlocks) {

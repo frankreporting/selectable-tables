@@ -9,15 +9,38 @@ export const PILLS_CLASS = 'selectable-tables-pills';
 export const PILL_CLASS = 'selectable-tables-pill';
 /** A pill whose value isn't on its column's list: gray. */
 const UNLISTED_CLASS = 'is-unlisted';
+/** A pill's own color, for one that isn't among Obsidian's eight. */
+const COLOR_VARIABLE = '--selectable-tables-pill-color';
 /** One of Obsidian's eight colors as select-mark.ts gives it, which a class of its own in styles.css draws. */
 const NAMED = new Map<string, string>(OBSIDIAN_COLORS.map((name) => [`var(--color-${name})`, `${PILL_CLASS}-${name}`]));
 
 /** A value's pill, in its color, or gray with none: in a cell, or in its column's list (value-list.ts). */
 export function makePill(dom: DomHelpers, { text, color }: Pill): HTMLSpanElement {
-	const named = color === null ? UNLISTED_CLASS : NAMED.get(color);
+	const named = classOf(color);
 	const pill = dom.createSpan({ cls: named ? ['multi-select-pill', PILL_CLASS, named] : ['multi-select-pill', PILL_CLASS], text });
-	if (color !== null && !named) pill.setCssProps({ '--selectable-tables-pill-color': color });
+	if (color !== null && !named) pill.setCssProps({ [COLOR_VARIABLE]: color });
 	return pill;
+}
+
+/** The class that draws a pill's color, or undefined for a color set on the pill itself. */
+const classOf = (color: string | null) => (color === null ? UNLISTED_CLASS : NAMED.get(color));
+
+/**
+ * Gives a drawn select cell's pills the colors its column's changed list gives them, in place, touching only those whose
+ * color changed (BMT-222): the same values draw as wide and as tall in any color, so nothing is laid out or measured again.
+ */
+export function recolorPills(cell: HTMLElement, pills: readonly Pill[]): void {
+	const drawn = cell.querySelectorAll<HTMLElement>(`.${PILL_CLASS}`);
+	if (drawn.length !== pills.length) return;
+	pills.forEach(({ color }, index) => {
+		const pill = drawn[index]!;
+		const named = classOf(color);
+		if (named ? pill.hasClass(named) : pill.style.getPropertyValue(COLOR_VARIABLE) === color) return;
+		pill.removeClass(UNLISTED_CLASS, ...NAMED.values());
+		pill.style.removeProperty(COLOR_VARIABLE);
+		if (named) pill.addClass(named);
+		else pill.setCssProps({ [COLOR_VARIABLE]: color! });
+	});
 }
 
 /**

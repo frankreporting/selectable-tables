@@ -12430,8 +12430,9 @@
 					};
 					const note = 'Select columns';
 					const bigNote = 'Select table 2000 by 12';
+					const settingsNote = 'Table settings';
 					const textBefore = {};
-					for (const name of [note, bigNote]) {
+					for (const name of [note, bigNote, settingsNote]) {
 						const file = app.vault.getAbstractFileByPath(`${name}.md`);
 						if (file) textBefore[name] = await app.vault.read(file);
 					}
@@ -13023,6 +13024,182 @@
 
 							progress('selects: Select table 2000 by 12');
 						});
+						// A column's list changed in its open header cell (BMT-222), with the pause a cell holds typing for: at each pause
+						// the pills take the new list, and the cell stays open, in the page, with the keyboard and the caret where it was.
+						const KEYS = { ' ': ['Space', 32], '(': ['Digit9', 57, 8], ')': ['Digit0', 48, 8], '<': ['Comma', 188, 8], '>': ['Period', 190, 8], '!': ['Digit1', 49, 8], ':': ['Semicolon', 186, 8], '-': ['Minus', 189], ',': ['Comma', 188] };
+						const typeKey = async (char) => {
+							const [code, virtual, modifiers = 0] = KEYS[char] ?? [/\d/.test(char) ? `Digit${char}` : `Key${char.toUpperCase()}`, char.toUpperCase().charCodeAt(0), /[A-Z]/.test(char) ? 8 : 0];
+							const event = { key: char, code, text: char, unmodifiedText: char, windowsVirtualKeyCode: virtual, modifiers };
+							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
+							await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						};
+						const typeText = async (text) => {
+							for (const char of text) await typeKey(char);
+						};
+						const pauseTyping = async () => {
+							await sleep(900);
+							await frames(3);
+						};
+						// Double-clicks a header cell, and says whether it opened.
+						const openHead = async (model, column) => {
+							await clickCellAt(model, 0, column, 2);
+							const open = preview.openCell(view);
+							return !!open && open.cell.row === 0 && open.cell.column === column;
+						};
+						// Selects a piece of the open cell's text, `from` characters into the match, or puts the caret there.
+						const pickText = (piece, from = 0, to = piece.length) => {
+							const editor = preview.openCell(view)?.view;
+							const at = editor ? editor.state.doc.toString().indexOf(piece) : -1;
+							if (at >= 0) editor.dispatch({ selection: { anchor: at + from, head: at + to } });
+							return at >= 0;
+						};
+						// The open cell: whether it's `was`, still in its row in the page with the keyboard, and the text before its caret.
+						const openNow = (was) => {
+							const open = preview.openCell(view);
+							if (!open) return null;
+							const { main } = open.view.state.selection;
+							return { same: open === was, inPage: open.element.isConnected && open.view.dom.isConnected && open.model.holdsOpen(open.element), keys: open.view.hasFocus && document.activeElement === open.view.contentDOM, caret: open.view.state.doc.sliceString(Math.max(0, main.head - 14), main.head), held: open.holding() };
+						};
+						const stays = (now, caret) => !!now?.same && now.inPage && now.keys && !now.held && now.caret.endsWith(caret);
+						// Each value a column's cells draw, with its pill's color as drawn, `gray` for one off the list.
+						const colorOfPill = (pill) => {
+							const drawn = getComputedStyle(pill);
+							const is = drawn.getPropertyValue('--selectable-tables-pill-color').trim();
+							return pill.classList.contains('is-unlisted') ? 'gray' : (COLORS.find((name) => is === drawn.getPropertyValue(`--color-${name}`).trim()) ?? is);
+						};
+						const colorsOf = (cells) => Array.from(new Set(cells.flatMap((cell) => Array.from(cell?.querySelectorAll('.selectable-tables-pill') ?? [], (pill) => `${pill.textContent}=${colorOfPill(pill)}`)))).sort().join('|');
+						const drawnColors = (model, column) => colorsOf(model.drawnRows().filter(({ tr }) => tr.isConnected).map(({ tr }) => tr.cells[column]));
+						await part(async () => {
+							progress('selects: a list changed in its open header cell');
+							preview.setClickSelects(true);
+							holdFor();
+							view = await open(settingsNote);
+							let table = await show(view, 'New settings');
+							// Step 1: To Do turns blue at the pause, then Done purple, the cell open throughout.
+							const first = { before: drawnColors(table, 1), opened: await openHead(table, 1) };
+							let cell = preview.openCell(view);
+							pickText('To Do', 5);
+							await typeText(' (blue)');
+							await pauseTyping();
+							first.blue = { now: openNow(cell), colors: drawnColors(under(view, 'New settings'), 1), pills: pillsWrong(view), header: headerCell(view, under(view, 'New settings'), 1) };
+							pickText('green');
+							await typeText('purple');
+							await pauseTyping();
+							first.purple = { now: openNow(cell), colors: drawnColors(under(view, 'New settings'), 1), pills: pillsWrong(view) };
+							check('Selects 34: in New settings\' open Status header cell, (blue) typed after To Do and a pause turn its pills blue, and Done (green) made (purple) turns Done\'s purple, the cell in the page with the keyboard and its caret where it was', first.opened && first.before === 'Done=green|In Progress=orange|To Do=red' && stays(first.blue.now, 'To Do (blue)') && first.blue.colors === 'Done=green|In Progress=orange|To Do=blue' && first.blue.pills.count === 0 && first.blue.header.includes('To Do (blue), In Progress') && stays(first.purple.now, '(purple') && first.purple.colors === 'Done=purple|In Progress=orange|To Do=blue' && first.purple.pills.count === 0 && crashed(view) === 0, first);
+
+							// Step 2: another cell pressed, then the header cell opens again the first time, and Escape takes a change at once.
+							table = under(view, 'New settings');
+							await clickCellAt(table, 3, 2);
+							const again = { at: where(view), closed: !preview.openCell(view) };
+							again.opened = await openHead(table, 1);
+							pickText('blue');
+							await typeText('pink');
+							await key('Escape');
+							await frames(3);
+							again.after = { open: !!preview.openCell(view), colors: drawnColors(under(view, 'New settings'), 1), pills: pillsWrong(view), at: where(view) };
+							check('Selects 35: after a press on a Notes cell, a double-click opens the Status header cell again at once, and (blue) made (pink) then Escape has To Do\'s pills pink, the cell selected', again.at === '3,2' && again.closed && again.opened && !again.after.open && again.after.at === '0,1' && again.after.colors === 'Done=purple|In Progress=orange|To Do=pink' && again.after.pills.count === 0, again);
+
+							// Step 4: Enter and Tab before the pause.
+							const left = {};
+							for (const [name, was, color, to] of [['Enter', 'pink', 'cyan', '1,1'], ['Tab', 'cyan', 'yellow', '0,2']]) {
+								const opened = await openHead(under(view, 'New settings'), 1);
+								pickText(was);
+								await typeText(color);
+								await key(name);
+								await sleep(200);
+								const open = preview.openCell(view);
+								left[name] = { opened, colors: drawnColors(under(view, 'New settings'), 1), pills: pillsWrong(view), next: open ? `${open.cell.row},${open.cell.column}` : where(view), keys: open ? openNow(open).inPage && openNow(open).keys : !!listNow()?.keys, color, to };
+								await key('Escape');
+							}
+							check('Selects 36: a color changed in the open Status header cell, then Enter or Tab before a pause, shows as the cell closes, and the next cell has the keyboard: Enter\'s the list under Status, Tab\'s the open Notes header', Object.values(left).every((one) => one.opened && one.colors.includes(`To Do=${one.color}`) && one.pills.count === 0 && one.next === one.to && one.keys), left);
+							await leave(view);
+							await restore(view, textBefore[settingsNote]);
+
+							// Step 6: Undo in the open cell, then after leaving it.
+							table = await show(view, 'New settings');
+							const undo = { opened: await openHead(table, 1) };
+							cell = preview.openCell(view);
+							pickText('green');
+							await typeText('purple');
+							await pauseTyping();
+							undo.typed = drawnColors(under(view, 'New settings'), 1);
+							for (let i = 0; i < 4 && view.state.doc.toString() !== textBefore[settingsNote]; i++) await key('z', { meta: true });
+							await pauseTyping();
+							undo.back = { now: openNow(cell), text: view.state.doc.toString() === textBefore[settingsNote], colors: drawnColors(under(view, 'New settings'), 1), pills: pillsWrong(view) };
+							pickText('green');
+							await typeText('purple');
+							await key('Escape');
+							undo.left = drawnColors(under(view, 'New settings'), 1);
+							for (let i = 0; i < 4 && view.state.doc.toString() !== textBefore[settingsNote]; i++) await key('z', { meta: true });
+							await frames(3);
+							undo.after = { open: !!preview.openCell(view), text: view.state.doc.toString() === textBefore[settingsNote], colors: drawnColors(under(view, 'New settings'), 1), pills: pillsWrong(view) };
+							check('Selects 37: Cmd+Z in the open Status header cell takes a color back, its pills with it, the cell still open; after Escape, Cmd+Z takes it back at once', undo.opened && undo.typed.includes('Done=purple') && undo.back.now?.same && undo.back.now.inPage && undo.back.now.keys && undo.back.text && undo.back.colors === first.before && undo.back.pills.count === 0 && undo.left.includes('Done=purple') && !undo.after.open && undo.after.text && undo.after.colors === first.before && undo.after.pills.count === 0, undo);
+							await leave(view);
+							await restore(view, textBefore[settingsNote]);
+
+							// Step 8: the note in two panes, both recolored at the pause; and a freeze typed in the Name header cell.
+							await show(view, 'New settings');
+							const second = app.workspace.getLeaf('split', 'vertical');
+							const both = {};
+							try {
+								await second.openFile(app.vault.getAbstractFileByPath(`${settingsNote}.md`), { state: { mode: 'source', source: false } });
+								await sleep(500);
+								const other = second.view.editor.cm;
+								await show(other, 'New settings');
+								view.focus();
+								both.opened = await openHead(under(view, 'New settings'), 1);
+								cell = preview.openCell(view);
+								pickText('green');
+								await typeText('purple');
+								await pauseTyping();
+								both.now = openNow(cell);
+								both.colors = [view, other].map((each) => drawnColors(under(each, 'New settings'), 1));
+								both.pills = [view, other].map((each) => pillsWrong(each).count);
+								await key('Escape');
+								// A list changed in the other pane while this one's header cell is open.
+								both.reopened = await openHead(under(view, 'New settings'), 1);
+								const head = other.state.doc.lineAt(under(other, 'New settings').from);
+								const orange = head.from + head.text.indexOf('To Do') + 5;
+								other.dispatch({ changes: { from: orange, insert: ' (cyan)' }, userEvent: 'input.type' });
+								await pauseTyping();
+								const taken = preview.openCell(view);
+								both.taken = { now: openNow(taken), text: taken?.view.state.doc.toString().includes('To Do (cyan)'), colors: drawnColors(under(view, 'New settings'), 1) };
+								await key('Escape');
+							} finally {
+								second.detach();
+								await sleep(400);
+							}
+							view.focus();
+							table = await show(view, 'New settings');
+							both.freeze = { opened: await openHead(table, 0), was: table.pins.frozen.rows };
+							cell = preview.openCell(view);
+							pickText('freeze 1 row', 7, 12);
+							await typeText('2 rows');
+							await pauseTyping();
+							Object.assign(both.freeze, { now: openNow(cell), rows: under(view, 'New settings').pins.frozen.rows });
+							check('Selects 38: with the note in two panes, a color changed in the open Status header cell shows in both at the pause, and one changed in the other pane comes into the open cell; freeze 1 row made 2 rows in the open Name header cell freezes the second row, the cell still open', both.opened && stays(both.now, '(purple') && both.colors.every((colors) => colors.includes('Done=purple')) && both.pills.every((count) => count === 0) && both.reopened && both.taken.now?.inPage && both.taken.now.keys && both.taken.text && both.taken.colors.includes('To Do=cyan') && both.freeze.opened && both.freeze.was === 1 && both.freeze.rows === 2 && stays(both.freeze.now, '2 rows') && crashed(view) === 0, both);
+							await leave(view);
+							await restore(view, textBefore[settingsNote]);
+
+							// Step 5: a list made in Rooms' open Floor header cell, then taken out.
+							view = await open(note);
+							const rooms = { opened: await openHead(await show(view, 'Rooms'), 1) };
+							cell = preview.openCell(view);
+							pickText('Floor', 5);
+							await typeText(' <!-- column: select Ground, First -->');
+							await pauseTyping();
+							rooms.made = { now: openNow(cell), colors: drawnColors(under(view, 'Rooms'), 1), pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5) };
+							pickText(' <!-- column: select Ground, First -->');
+							await key('Backspace');
+							await pauseTyping();
+							rooms.gone = { now: openNow(cell), pills: drawnColors(under(view, 'Rooms'), 1), wrong: pillsWrong(view), texts: under(view, 'Rooms').drawnRows().map(({ tr }) => tr.cells[1].textContent.trim()).join('|'), rows: rowsRight(view).slice(0, 5) };
+							check('Selects 39: a list typed after Floor in its open header cell draws its cells as pills at the pause, Second gray, and taken out again they\'re plain text, the cell open throughout', rooms.opened && stays(rooms.made.now, '-->') && rooms.made.colors === 'First=orange|Ground=red|Second=gray' && rooms.made.pills.count === 0 && rooms.made.heights.count === 0 && rooms.made.rows.length === 0 && stays(rooms.gone.now, 'Floor') && rooms.gone.pills === '' && rooms.gone.wrong.count === 0 && rooms.gone.texts === 'Ground|First|Ground|Second' && rooms.gone.rows.length === 0 && crashed(view) === 0, rooms);
+							await leave(view);
+							await restore(view, textBefore[note]);
+							preview.setClickSelects(false);
+							holdFor(0);
+						});
 						await part(async () => {
 							view = await open(bigNote);
 							// The table starts below 40 lines of text, past what the parser reads when the note opens: it's scrolled to first.
@@ -13263,6 +13440,66 @@
 							// cells wrap, and none in a table of 50 rows. A selected cell keeps its outline, and a press on a table's cell
 							// brings the contents in at once.
 							progress('selects: bars in tables without select columns');
+						});
+						await part(async () => {
+							// Step 7: the pinned Status header cell around row 1,000 of the long table.
+							progress('selects: a list changed in the long table\'s pinned header cell');
+							preview.setClickSelects(true);
+							holdFor();
+							await openLong(bigNote);
+							for (let i = 0; i < 30 && !big; i++) {
+								view.dispatch({ effects: view.constructor.scrollIntoView(view.state.doc.toString().indexOf('\n|') + 1, { y: 'start' }) });
+								await sleep(150);
+								big = models(view)[0];
+							}
+							await drawTable(view, () => models(view)[0]);
+							await toRow(1000);
+							const long = { opened: await openHead(big, 1), before: drawnColors(big, 1) };
+							const cell = preview.openCell(view);
+							const pane = view.scrollDOM.getBoundingClientRect();
+							const shown = () => big.drawnRows().filter(({ tr }) => { const r = tr.getBoundingClientRect(); return tr.isConnected && r.bottom > pane.top + 150 && r.top < pane.bottom; });
+							const rowsBefore = shown().map(({ row, tr }) => [row, tr.getBoundingClientRect().top]);
+							const placed = pickText('blue');
+							await typeText('pink');
+							await pauseTyping();
+							// The pinned rows' copy and its corner, and the frozen columns' copies beside the rows.
+							const pinnedColors = () => colorsOf(Array.from(view.dom.querySelectorAll('.selectable-tables-copy-table tbody > tr, .selectable-tables-corner tbody > tr'), (tr) => tr.cells[1]));
+							const stripColors = () => colorsOf(big.boxes.filter((box) => box.isConnected).flatMap((box) => Array.from(box.querySelectorAll('.selectable-tables-strip tbody > tr:not(.selectable-tables-spacer)'), (tr) => tr.cells[1])));
+							const topOf = (row) => big.drawnRows().find((each) => each.row === row)?.tr.getBoundingClientRect().top ?? 1e6;
+							const all = 'Blocked=red|Done=green|In Progress=pink|To Do=red';
+							long.recolored = { now: openNow(cell), colors: drawnColors(big, 1), strip: stripColors(), pinned: pinnedColors(), pills: pillsWrong(view), heights: heightsWrong(view), moved: Math.max(...rowsBefore.map(([row, top]) => Math.abs(topOf(row) - top))), rows: rowsBefore.length };
+							view.scrollDOM.scrollTop += 3000;
+							await sleep(800);
+							await frames(3);
+							long.scrolled = { now: openNow(cell), colors: drawnColors(big, 1), strip: stripColors(), pills: pillsWrong(view), rows: rowsRight(view).slice(0, 5) };
+							check('Selects 40: around row 1,000 of Select table 2000 by 12, a color changed in the pinned Status header cell shows at the pause on the rows, the pinned rows and the frozen columns\' copy, no row moving, and on rows scrolled to after, the cell still open', long.opened && placed && long.before.includes('In Progress=blue') && stays(long.recolored.now, '(pink') && long.recolored.colors === all && long.recolored.strip === all && long.recolored.pinned === 'In Progress=pink' && long.recolored.pills.count === 0 && long.recolored.heights.count === 0 && long.recolored.rows > 5 && long.recolored.moved <= 1 && long.scrolled.now?.same && long.scrolled.now.inPage && long.scrolled.colors === all && long.scrolled.strip === all && long.scrolled.pills.count === 0 && long.scrolled.rows.length === 0 && crashed(view) === 0, long);
+
+							// A list taken out and made again there: the multi-select Tags column's cells change height, and the rows on screen,
+							// measured before, stay where they were.
+							await key('Escape');
+							await toRow(1050);
+							const turned = { opened: await openHead(big, 2) };
+							const tagsCell = preview.openCell(view);
+							pickText('multiselect', 11);
+							// The row at the pane's top, under the pinned rows, stays; those after it move by the rows' own changes in height.
+							const topRow = () => {
+								const first = big.drawnRows().find(({ tr }) => { const r = tr.getBoundingClientRect(); return tr.isConnected && r.top <= pane.top && r.bottom > pane.top; });
+								return [first?.row, first?.tr.getBoundingClientRect().top];
+							};
+							const tallest = () => Math.max(...shown().map(({ tr }) => tr.getBoundingClientRect().height));
+							for (const [name, change] of [['off', () => typeText('q')], ['on', () => key('Backspace')]]) {
+								await sleep(700);
+								const [row, top] = topRow();
+								const height = tallest();
+								await change();
+								await pauseTyping();
+								turned[name] = { now: openNow(tagsCell), row, moved: Math.round((topOf(row) - top) * 100) / 100, tallest: [height, tallest()], pills: pillsWrong(view), heights: heightsWrong(view), colors: drawnColors(big, 2).split('|').filter(Boolean).length, strip: stripColors().length > 0, rows: rowsRight(view).slice(0, 5) };
+							}
+							check('Selects 41: there, the Tags header cell\'s multiselect mark broken and mended turns its cells to text and back to pills, the row at the pane\'s top staying where it was, the cell still open', turned.opened && stays(turned.off.now, 'multiselectq') && stays(turned.on.now, 'multiselect') && [turned.off, turned.on].every((one) => Math.abs(one.moved) <= 1 && one.pills.count === 0 && one.heights.count === 0 && one.rows.length === 0) && turned.off.colors === 0 && turned.on.colors > 3 && crashed(view) === 0, turned);
+							await leave(view);
+							await restore(view, textBefore[bigNote]);
+							preview.setClickSelects(false);
+							holdFor(0);
 						});
 						await part(async () => {
 							await openLong('Table 2000 by 12');

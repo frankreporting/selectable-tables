@@ -5,9 +5,9 @@ import { CELL_CLASS, HOLDS_CELL_CLASS } from '../editor/cells';
 import { type Bounds, boundsOf, type Grid, sameCell, writesCell } from '../editor/decide';
 import { OWN_BORDERS_CLASS } from '../editor/freeze';
 import { markedCells } from '../editor/freeze-mark';
-import { hasSelects, selectsOf, type SelectList, splitValues } from '../editor/select-mark';
+import { hasSelects, pillsOf, selectsOf, type SelectList, splitValues } from '../editor/select-mark';
 import { barClasses, barPlaceOf, barsRow, fillBars, INSET_VARIABLES, readsRtl, showsBars } from './bars';
-import { fillPills, SELECT_CELL_CLASS } from './pills';
+import { fillPills, recolorPills, SELECT_CELL_CLASS } from './pills';
 import { readRowLook, type RowRead } from '../editor/theme-paint';
 import { type DrawnTable, openCells } from '../editor/layout';
 import { type Cell, cellSource, rowCells, type Span } from '../editor/table-text';
@@ -449,6 +449,10 @@ export class Model implements Span, DrawnTable, DragTable {
 	/** The batch each rendered row came from, unloaded once none of its rows is kept. */
 	private readonly batchOf = new WeakMap<HTMLTableRowElement, Batch>();
 	private headText: string | null = null;
+	/** The header is to be drawn again though its text is the same, as after Align, around its open cell. */
+	private headStale = false;
+	/** Select columns whose list changed: their drawn pills take their new colors on the next refresh (BMT-222). */
+	private readonly relisted = new Set<number>();
 	/**
 	 * The table's direction, from its header's first cell, as Obsidian sets it on its table's box: a table whose first
 	 * cell reads right to left runs right to left, its first column at the right.
@@ -1547,7 +1551,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		const realigned = aligns.some((align, c) => align !== this.aligns[c]);
 		this.aligns = aligns;
 		this.metrics = metrics;
-		// A select list made, changed or taken away changes how its column's cells draw and measure: every row is drawn anew.
+		// A select list made, changed or taken away changes how its column's cells draw and measure.
 		const selects = selectsOf(headLine, columns);
 		const selectsKey = JSON.stringify(selects);
 		const reselected = selectsKey !== this.selectsKey;
@@ -1565,12 +1569,15 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.stale = false;
 		this.generation++;
 		this.text = doc;
-		if (changedColumns || reselected) this.redrawAll();
-		else if (realigned) {
-			// Only the delimiter row changed, as Align does: a row's text is the same, so each drawn row, the header and the
-			// open cell's row included, is drawn again, in place, with its column's new alignment.
-			for (const row of this.rendered.keys()) this.dirty.add(row);
-			this.headText = null;
+		// Lists taken since the last draw count too: a change worked out and then replaced leaves them here.
+		const recolors = this.relisted.size > 0;
+		this.relisted.clear();
+		if (changedColumns) this.redrawAll();
+		else if (realigned || reselected || recolors) {
+			// A row's text can be the same, as when Align changes only the delimiter row: the header is drawn again too, in
+			// place.
+			this.redrawRows();
+			this.headStale = true;
 		}
 		this.checkRows = true;
 		this.todo = true;
@@ -1578,9 +1585,12 @@ export class Model implements Span, DrawnTable, DragTable {
 	}
 
 	private measureRow(line: string): Words[] {
-		return cellsOf(line, this.columns).map((text, column) =>
-			this.selects[column] ? measurePills(splitValues(text), this.metrics!, measure) : this.withMedia(text, false, measureCell(text, this.metrics!, false, measure)),
-		);
+		return cellsOf(line, this.columns).map((text, column) => this.measureBody(text, column));
+	}
+
+	/** A body cell's words: its pills', in a select column. */
+	private measureBody(text: string, column: number): Words {
+		return this.selects[column] ? measurePills(splitValues(text), this.metrics!, measure) : this.withMedia(text, false, measureCell(text, this.metrics!, false, measure));
 	}
 
 	/** A cell's words, as wide as its picture or player measured, once it has been. */
@@ -1755,9 +1765,10 @@ export class Model implements Span, DrawnTable, DragTable {
 		// The table may have a column fewer: its columns are counted again from every row, as `shape` does.
 		if (headWidth < this.columns && is.length < this.columns && (narrower || rowCells(oldHead).length >= this.columns)) return false;
 		const headChanged = !sameCells(oldHead, head, this.columns, -1);
-		// A select list made, changed or taken away changes how its column's cells measure and draw: the shape is worked out again.
-		if (headChanged && JSON.stringify(selectsOf(head, this.columns)) !== this.selectsKey) return false;
-		let taller = false;
+		// With no cell open, a list made or taken away fits the columns again too: the shape is worked out again, which keeps the
+		// rows' measured heights through both, and the rows are drawn again in place.
+		if (headChanged && !this.openRow && selectsOf(head, this.columns).some((list, column) => !list !== !this.selects[column])) return false;
+		let taller = headChanged && this.relist(doc, now, head);
 		if (headChanged) {
 			this.headWords = cellsOf(head, this.columns).map((text) => this.withMedia(text, true, measureCell(text, this.metrics!, true, measure)));
 			const was = this.headHeight;
@@ -1773,6 +1784,87 @@ export class Model implements Span, DrawnTable, DragTable {
 		// for a row that grows or shrinks in the strip and the frozen rows' copies.
 		if (this.refit() || taller) this.pins.measure();
 		return true;
+	}
+
+	/**
+	 * Takes the header's select lists, if they changed, around an open cell, which stays in the page (BMT-222): a list
+	 * changed in its own header cell redrew the whole table, header included, which took the open cell off it. A list whose
+	 * colors or values changed only recolors its column's pills, which measure the same. A column that became a select
+	 * column, or no longer is one, has its cells measured and its rows drawn again. A row that has been drawn keeps the
+	 * height it was drawn at until then, so the draw knows how far the rows on screen would move, and keeps them still. Says
+	 * whether any row's height changed.
+	 */
+	private relist(doc: Text, now: TableLines, head: string): boolean {
+		const selects = selectsOf(head, this.columns);
+		const key = JSON.stringify(selects);
+		if (key === this.selectsKey) return false;
+		const turned: number[] = [];
+		selects.forEach((list, column) => {
+			const was = this.selects[column] ?? null;
+			if (!list !== !was) turned.push(column);
+			else if (list && JSON.stringify(list) !== JSON.stringify(was)) this.relisted.add(column);
+		});
+		this.selects = selects;
+		this.selectsKey = key;
+		this.releaseSpare();
+		if (!turned.length) return false;
+		let changed = false;
+		// Rows above the pane's top in its block keep their height too, drawn or not: a block grows downward.
+		const top = this.atTop?.row ?? 0;
+		const { first } = blockRows(this.count, blockOf(this.count, top));
+		this.rowWords.forEach((cells, row) => {
+			const texts = cellsOf(doc.line(now.header + 2 + row).text, this.columns);
+			for (const column of turned) cells[column] = this.measureBody(texts[column] ?? '', column);
+			const still = this.heights.measured(row) || (row >= first && row < top);
+			if (!still && this.heights.set(row, rowHeight(cells, this.widths, this.metrics!, false), false)) changed = true;
+		});
+		// The blocks are decorated again for CodeMirror to take their heights, as for new widths (`refit`).
+		if (changed) this.generation++;
+		this.redrawRows();
+		this.remeasure = true;
+		return changed;
+	}
+
+	/**
+	 * Every drawn row is drawn again, in place: the open cell's row keeps its open cell. Each forgets the text it was drawn
+	 * from, so it's drawn again even if rows put in or taken out before then clear `dirty`, as in a pane whose table is off
+	 * the page.
+	 */
+	private redrawRows(): void {
+		this.releaseSpare();
+		for (const [row, tr] of this.rendered) {
+			this.dirty.add(row);
+			this.drawnFrom.delete(tr);
+		}
+	}
+
+	/** Rows kept from before, matched by their text alone, are let go: they'd come back drawn as they were. */
+	private releaseSpare(): void {
+		for (const tr of this.spare.values()) this.release(tr);
+		this.spare.clear();
+	}
+
+	/** The pills drawn in columns whose list changed take their new colors, and the frozen columns' copies of them. */
+	private recolor(): void {
+		const columns = Array.from(this.relisted);
+		this.relisted.clear();
+		const doc = this.view!.state.doc;
+		const { header } = linesOf(doc, this);
+		for (const [row, tr] of this.rendered) {
+			// A row about to be drawn again takes them then, as one that shows bars does.
+			if (row >= this.count || this.dirty.has(row) || showsBars(tr)) continue;
+			const texts = cellsOf(doc.line(header + 2 + row).text, this.columns);
+			const copy = this.pins.frozenCopy(tr);
+			for (const column of columns) {
+				const list = this.selects[column];
+				if (!list || (tr === this.openRow && column === this.openColumn)) continue;
+				const pills = pillsOf(list, texts[column] ?? '');
+				for (const drawn of [tr, copy]) {
+					const cell = drawn?.cells[column];
+					if (cell) recolorPills(cell, pills);
+				}
+			}
+		}
 	}
 
 	/**
@@ -1815,8 +1907,7 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * drawn on the next measure.
 	 */
 	private shiftRows(at: number, removed: number, added: number): void {
-		for (const tr of this.spare.values()) this.release(tr);
-		this.spare.clear();
+		this.releaseSpare();
 		if (added) this.remeasure = true;
 		if (removed === added) return;
 		const moved: [number, HTMLTableRowElement][] = [];
@@ -2049,7 +2140,8 @@ export class Model implements Span, DrawnTable, DragTable {
 				} else if (!this.drawnAs(tr, doc.line(header + 2 + row).text)) this.dirty.add(row);
 			}
 		}
-		if (doc.lineAt(this.from).text !== this.headText) this.renderHead();
+		if (this.relisted.size) this.recolor();
+		if (this.headStale || doc.lineAt(this.from).text !== this.headText) this.renderHead();
 		this.arrange();
 		this.schedule(this.dirty.size > 0 || this.remeasure);
 		this.remeasure = false;
@@ -2079,9 +2171,8 @@ export class Model implements Span, DrawnTable, DragTable {
 			tr.remove();
 			this.release(tr);
 		}
-		for (const tr of this.spare.values()) this.release(tr);
+		this.releaseSpare();
 		this.rendered.clear();
-		this.spare.clear();
 		this.drawn = { first: 0, end: 0 };
 		this.headText = null;
 		this.todo = true;
@@ -2461,7 +2552,9 @@ export class Model implements Span, DrawnTable, DragTable {
 		const old = thead.firstElementChild;
 		// Padding alone changes nothing drawn, and an open header cell keeps its row: the others are drawn again in it.
 		const kept = old?.instanceOf(HTMLTableRowElement) && this.headText !== null ? old : null;
-		if (kept && sameCells(this.headText!, text, this.columns, kept === this.openRow ? this.openColumn : -1)) {
+		const stale = this.headStale;
+		this.headStale = false;
+		if (kept && !stale && sameCells(this.headText!, text, this.columns, kept === this.openRow ? this.openColumn : -1)) {
 			this.headText = text;
 			return;
 		}
@@ -2840,7 +2933,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		}
 		if (built) {
 			this.apply();
-			if (view.state.doc.lineAt(this.from).text !== this.headText) this.renderHead();
+			if (this.headStale || view.state.doc.lineAt(this.from).text !== this.headText) this.renderHead();
 		}
 		const fresh = this.drawRows(need, fast, changedRows);
 		this.drawn = { first, end };

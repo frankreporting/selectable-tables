@@ -1,25 +1,5 @@
 [
 	{
-		"name": "Own 239: in Frozen table 2000 by 12, Row 300 dragged five rows down lands there",
-		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 239: the frozen column's copy of Row 300 shows the range too",
-		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 240: Cmd+Shift+Z moves Row 300 down five rows again, selected there, and",
-		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 240: after Undo, the keys go on from Row 300, and the drawing matches the",
-		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
 		"name": "Own 248: held there, the note scrolls up until the table's top is back, with no",
 		"themes": ["Baseline"],
 		"issue": "BMT-225",
@@ -45,27 +25,10 @@
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	},
 	{
-		"name": "Own 129: deep in Frozen table 2000 by 12, a drag from a body cell onto the",
-		"themes": ["Baseline"],
-		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 129: held at the pane's bottom, the range grows past two more seams, drawn",
-		"themes": ["Baseline"],
-		"issue": "BMT-195",
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
 		"name": "Selects 32: in BMT-205 Wrapping table, whose cells wrap, bars give way to",
 		"themes": ["Baseline"],
 		"issue": "BMT-225",
 		"sometimes": true,
-		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
-	},
-	{
-		"name": "Own 144: Backspace on a cell 1,500 rows down empties it",
-		"issue": "BMT-195",
 		"seen": { "date": "2026-12-23", "plugin": "2f46daa", "obsidian": "1.16.2" }
 	}
 ]

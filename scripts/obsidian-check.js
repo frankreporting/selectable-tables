@@ -124,11 +124,78 @@
 	// first item with no key of its own, About Obsidian, whose dialog then holds every Obsidian window until someone answers it.
 	const macChars = { Escape: '\u001b', Enter: '\r', Tab: '\t', Backspace: '\u007f', ArrowUp: '\uf700', ArrowDown: '\uf701', ArrowLeft: '\uf702', ArrowRight: '\uf703', Home: '\uf729', End: '\uf72b', PageUp: '\uf72c', PageDown: '\uf72d' };
 	const macChar = (name) => macChars[name] ?? (name.length === 1 ? name.toLowerCase() : '');
-	async function real(key, { altKey, ctrlKey, metaKey, shiftKey } = {}, wait = settle) {
+	// Two ways to send a key or the mouse, each taking what the debugger's Input.dispatchKeyEvent and
+	// Input.dispatchMouseEvent take, so a section changes over by which of the two it calls.
+	//
+	// The debugger gives the page the keyboard before each event, even when the page has it. Where the browser can't show a
+	// caret at the page's selection, as it can't deep in a long table, that moves the selection to the note's top, and the
+	// table is deselected (BMT-195). A hand's keys and presses don't do it, and neither do the window's own, which *drags*,
+	// *cellDrags* and *cellEdits* send. The other sections still use the debugger (BMT-228). Scroll and tap gestures, input
+	// methods' keys and inserted text have only the debugger, and so does a mouse move meant to give the page the keyboard
+	// back, in `appSwitch` and Own 262.
+	const byDebugger = {
+		key: (event) => cdp.sendCommand('Input.dispatchKeyEvent', event),
+		mouse: (event) => cdp.sendCommand('Input.dispatchMouseEvent', event),
+	};
+	const byWindow = (() => {
+		const contents = window.electron.remote.getCurrentWebContents();
+		// Electron's names for the keys whose own names it doesn't know.
+		const keyNames = { ArrowLeft: 'Left', ArrowUp: 'Up', ArrowRight: 'Right', ArrowDown: 'Down', ' ': 'Space', Meta: 'Command' };
+		const held = (bits, names) => names.filter((name, i) => name && bits & (1 << i));
+		const keysHeld = (bits = 0) => held(bits, ['alt', 'control', 'meta', 'shift']);
+		const buttonBits = { left: 1, right: 2, middle: 4 };
+		const buttonsHeld = (bits) => held(bits, ['leftButtonDown', 'rightButtonDown', 'middleButtonDown']);
+		// Electron's call returns before the page has the event, where the debugger's waits until it's handled. So this waits
+		// for it to reach the window, then for the task that handles it to end. The
+		// listeners go on past any stand-in a check put on `window.addEventListener`. A point outside the window never
+		// arrives, as no pointer gets there, where the debugger sends the page one anyway.
+		async function send(event, arrivesAs) {
+			let stop;
+			const arrived = new Promise((resolve) => {
+				const got = (e) => e.isTrusted && resolve(true);
+				for (const type of arrivesAs) EventTarget.prototype.addEventListener.call(window, type, got, true);
+				const limit = setTimeout(() => resolve(false), 5000);
+				stop = () => {
+					clearTimeout(limit);
+					for (const type of arrivesAs) EventTarget.prototype.removeEventListener.call(window, type, got, true);
+				};
+			});
+			try {
+				contents.sendInputEvent(event);
+				if (!(await arrived)) throw new Error(`the page never got the ${event.type} sent to its window (${event.keyCode ?? `${event.x},${event.y}, in a window of ${window.innerWidth} by ${window.innerHeight}`})`);
+			} finally {
+				stop();
+			}
+			await new Promise((resolve) => setTimeout(resolve));
+		}
+		return {
+			async key({ type, key, text, modifiers, autoRepeat }) {
+				const event = { keyCode: keyNames[key] ?? key, modifiers: [...keysHeld(modifiers), ...(autoRepeat ? ['isAutoRepeat'] : [])] };
+				if (type === 'keyUp') return send({ ...event, type: 'keyUp' }, ['keyup']);
+				if (type !== 'char') await send({ ...event, type: 'keyDown' }, ['keydown']);
+				// The key's text, which the browser drops when the page has handled the key. The next event comes after it.
+				if (type === 'char' || (type === 'keyDown' && text)) contents.sendInputEvent({ ...event, type: 'char' });
+			},
+			async mouse({ type, x, y, button = 'none', buttons, clickCount = 0, modifiers, deltaX = 0, deltaY = 0 }) {
+				const point = { x: Math.round(x), y: Math.round(y) };
+				if (type === 'mouseWheel') {
+					// Electron counts a scroll down or right as negative.
+					return send({ ...point, type: 'mouseWheel', deltaX: -deltaX, deltaY: -deltaY, hasPreciseScrollingDeltas: true, canScroll: true, modifiers: keysHeld(modifiers) }, ['wheel']);
+				}
+				// Which buttons are down is the event's own to say: a press has its button down, a release not.
+				const down = type === 'mousePressed' ? (buttons ?? 0) | (buttonBits[button] ?? 0) : type === 'mouseReleased' ? (buttons ?? 0) & ~(buttonBits[button] ?? 0) : (buttons ?? 0);
+				const event = { ...point, modifiers: [...keysHeld(modifiers), ...buttonsHeld(down)], ...(button === 'none' ? {} : { button }) };
+				if (type === 'mouseMoved') return send({ ...event, type: 'mouseMove' }, ['pointermove', 'mousemove']);
+				if (type === 'mousePressed') return send({ ...event, type: 'mouseDown', clickCount }, ['pointerdown', 'mousedown']);
+				return send({ ...event, type: 'mouseUp', clickCount }, ['pointerup', 'mouseup']);
+			},
+		};
+	})();
+	async function real(key, { altKey, ctrlKey, metaKey, shiftKey } = {}, wait = settle, by = byDebugger) {
 		const modifiers = (altKey ? 1 : 0) | (ctrlKey ? 2 : 0) | (metaKey ? 4 : 0) | (shiftKey ? 8 : 0);
 		const event = { key, code: key, windowsVirtualKeyCode: virtualKeys[key], modifiers, unmodifiedText: macChar(key) };
-		await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-		await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+		await by.key({ ...event, type: 'rawKeyDown' });
+		await by.key({ ...event, type: 'keyUp' });
 		await wait();
 	}
 	// Typing as the keyboard sends it: each key's keydown, then its text. An event sent to one element types nothing.
@@ -445,11 +512,11 @@
 			// A row's handle is in the page only while the pointer is over its row (BMT-152): a check that presses one moves the
 			// pointer onto the row's first cell first, then finds the handle the plugin put there, in the cell or in its copy on
 			// top, a frozen column's or a pinned row's.
-			const rowGripOf = async (model, row) => {
+			const rowGripOf = async (model, row, by = byDebugger) => {
 				const cell = model.cellElement({ row, column: 0 });
 				if (!cell) return null;
 				const r = cell.getBoundingClientRect();
-				await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2) });
+				await by.mouse({ type: 'mouseMoved', x: Math.round(r.left + Math.min(20, r.width / 2)), y: Math.round(r.top + r.height / 2) });
 				await frames(2);
 				return Array.from(document.querySelectorAll('.selectable-tables-moving-grip')).find((grip) => grip.isConnected && model.cellAt(grip)?.row === row) ?? null;
 			};
@@ -555,6 +622,21 @@
 					const cells = preview.cells(view);
 					return cells?.selected?.row === row && cells.selected.column === column && !cells.anchor;
 				},
+			};
+			// Before a key that types, deletes or pastes in one of the 2,000-row notes: stops the check unless one of its cells is
+			// selected or open. With neither, the key takes the note's own text, and once emptied a note (BMT-193). The page's
+			// selection has to be in the table too: moved out of it, the plugin keeps the cell only until the key reads it.
+			const cellForKey = (name, { meta } = {}) => {
+				const edits = /^(?:Backspace|Delete|Enter)$/.test(name) || (name.length === 1 && (!meta || /[xv]/i.test(name)));
+				const note = app.workspace.activeEditor;
+				if (!edits || !/2000 by 12$/.test(note?.file?.basename ?? '')) return;
+				const cm = note.editor.cm;
+				if (preview.openCell(cm)) return;
+				const cell = preview.cells(cm)?.selected;
+				const page = document.getSelection();
+				const at = page?.focusNode && cm.contentDOM.contains(page.focusNode) ? cm.posAtDOM(page.focusNode, page.focusOffset) : -1;
+				if (cell && models(cm).some((model) => tableSelected(cm, model) && at >= model.from && at <= model.to)) return;
+				throw new Error(`${name} wasn't pressed: no cell was selected in ${note.file.basename} (${cell ? `the page's selection had left ${cell.row},${cell.column}'s table` : 'none selected'})`);
 			};
 			// Every drawn row shows its own line: the text it was drawn from is that line's now.
 			const rowsRight = (view) => {
@@ -4920,12 +5002,13 @@
 				}
 				if ((!window.__checkCellsOnly || window.__checkDragsOnly) && !window.__checkEditsOnly && !window.__checkClicksOnly) {
 					// --- Drag handles and + buttons on the plugin's table (STA-98): Obsidian's grips on each row and column and its
-					// + buttons, rebuilt, each against Obsidian's own table with the switch off. Real presses and pointer moves
-					// through the window's debugger. Run alone with window.__checkCellsOnly and __checkDragsOnly both true.
+					// + buttons, rebuilt, each against Obsidian's own table with the switch off. Real presses, pointer
+					// moves and keys through the window (`byWindow`). Run alone with window.__checkCellsOnly and __checkDragsOnly both
+					// true.
 					const at = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
-					const mouse = (type, p, buttons = 1, button = 'left') => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...at(p), button, buttons, clickCount: 1 });
+					const mouse = (type, p, buttons = 1, button = 'left') => byWindow.mouse({ type, ...at(p), button, buttons, clickCount: 1 });
 					const hoverAt = async (p) => {
-						await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at(p), button: 'none', buttons: 0 });
+						await byWindow.mouse({ type: 'mouseMoved', ...at(p), button: 'none', buttons: 0 });
 						await sleep(250);
 					};
 					const press = async (p, button = 'left') => {
@@ -4951,10 +5034,11 @@
 					};
 					const codes = { Escape: 27 };
 					const key = async (name, { meta, shift } = {}) => {
+						cellForKey(name, { meta });
 						const modifiers = (meta ? 4 : 0) | (shift ? 8 : 0);
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: codes[name] ?? name.toUpperCase().charCodeAt(0), modifiers, unmodifiedText: macChar(name), text: '' };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await sleep(300);
 					};
 					const leaveAll = async (view) => {
@@ -5014,7 +5098,7 @@
 							};
 							const out = {};
 							// A row's handle comes in with the pointer over its row (BMT-152): over Basil's first cell, not yet on the handle.
-							const basilGrip = on ? await rowGripOf(tableAt(view, null), 2) : gripOf(view, false, null, 'row', 2);
+							const basilGrip = on ? await rowGripOf(tableAt(view, null), 2, byWindow) : gripOf(view, false, null, 'row', 2);
 							for (const [name, el] of [['basil', basilGrip], ['room', gripOf(view, on, null, 'column', 1)], ['below', widget.querySelector('.table-row-btn')], ['side', widget.querySelector('.table-col-btn')]]) {
 								out[name] = { box: rel(el), resting: el && getComputedStyle(el).opacity };
 								if (el) await hoverAt(centre(el));
@@ -5175,7 +5259,7 @@
 								await leaveAll(view);
 								const text = view.state.doc.toString();
 								const out = {};
-								const cactus = on ? await rowGripOf(tableAt(view, null), 3) : gripOf(view, false, null, 'row', 3);
+								const cactus = on ? await rowGripOf(tableAt(view, null), 3, byWindow) : gripOf(view, false, null, 'row', 3);
 								const from = centre(cactus);
 								await press(from);
 								const fern = cellOf(view, on, null, 1, 0).getBoundingClientRect();
@@ -5232,7 +5316,7 @@
 								await leaveAll(view);
 								const out = {};
 								for (const [kind, index] of [['row', 2], ['column', 1]]) {
-									const p = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index) : gripOf(view, on, null, kind, index));
+									const p = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index, byWindow) : gripOf(view, on, null, kind, index));
 									await press(p, 'right');
 									await release(p, 'right');
 									await sleep(200);
@@ -5241,7 +5325,7 @@
 									await closeMenus();
 									await leaveAll(view);
 									if (!on) continue;
-									const q = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index) : gripOf(view, on, null, kind, index));
+									const q = centre(on && kind === 'row' ? await rowGripOf(tableAt(view, null), index, byWindow) : gripOf(view, on, null, kind, index));
 									await press(q);
 									await release(q);
 									await sleep(200);
@@ -5336,7 +5420,7 @@
 							await sleep(300);
 							{
 								const text = view.state.doc.toString();
-								const grip = await rowGripOf(tableAt(view, null), 3);
+								const grip = await rowGripOf(tableAt(view, null), 3, byWindow);
 								const from = centre(grip);
 								await press(from);
 								const fern = cellOf(view, true, null, 1, 0).getBoundingClientRect();
@@ -5412,7 +5496,7 @@
 							const tidyText = view.state.doc.toString();
 							const linesBefore = bigLines();
 							const pane = view.scrollDOM.getBoundingClientRect();
-							const rowGrip = await rowGripOf(models(view)[0], 3);
+							const rowGrip = await rowGripOf(models(view)[0], 3, byWindow);
 							const rowFrom = centre(rowGrip);
 							preview.profile.on = true;
 							preview.profile.drag = 0;
@@ -5540,7 +5624,7 @@
 								const hit = document.elementFromPoint(pane.left + 100, pane.top + 260)?.closest('tr');
 								const rowIndex = hit ? (on ? tableAt(view, 'Plants').cellAt(hit.cells[0])?.row : hit.rowIndex) : null;
 								out.row = rowIndex;
-								const rowGripEl = rowIndex ? (on ? await rowGripOf(tableAt(view, 'Plants'), rowIndex) : gripOf(view, false, 'Plants', 'row', rowIndex)) : null;
+								const rowGripEl = rowIndex ? (on ? await rowGripOf(tableAt(view, 'Plants'), rowIndex, byWindow) : gripOf(view, false, 'Plants', 'row', rowIndex)) : null;
 								if (rowGripEl) {
 									const from = centre(rowGripEl);
 									const above = cellOf(view, on, 'Plants', rowIndex - 1, 0).getBoundingClientRect();
@@ -5556,7 +5640,8 @@
 								const bed = gripOf(view, on, 'Plants', 'column', 1);
 								const bedAt = bed && centre(bed);
 								out.columnReachable = !!bed && document.elementFromPoint(bedAt.x, bedAt.y) === bed || !!bed?.contains(document.elementFromPoint(bedAt.x, bedAt.y));
-								if (bed) {
+								// Obsidian's own is above the window, where no pointer reaches.
+								if (bed && (on || out.columnReachable)) {
 									const sown = cellOf(view, on, 'Plants', 0, 2).getBoundingClientRect();
 									await press(bedAt);
 									await glide(bedAt, { x: sown.left + sown.width / 2, y: bedAt.y });
@@ -5925,7 +6010,7 @@
 								// finds nothing new.
 								const gripFor = async (r) => {
 									for (let i = 0; i < 3; i++) {
-										const grip = await rowGripOf(model(), r);
+										const grip = await rowGripOf(model(), r, byWindow);
 										if (grip) return grip;
 										await hoverAt({ x: 5, y: 5 });
 									}
@@ -6088,7 +6173,7 @@
 									// Step 1: Row 300's handle dragged five rows down and let go, then Cmd+Z.
 									let grip = null;
 									for (let i = 0; i < 3 && !grip; i++) {
-										grip = await rowGripOf(model(), 300);
+										grip = await rowGripOf(model(), 300, byWindow);
 										if (!grip) await hoverAt({ x: 5, y: 5 });
 									}
 									const from = centre(grip);
@@ -6115,9 +6200,9 @@
 									undoDrag.againSelects = await selects(() => rowSelected(300));
 									undoDrag.again = view.state.doc.toString() === text;
 									// The keys go on from the row Undo selected: ↑ ends the range at its first cell, ↓ goes to the row below.
-									await real('ArrowUp');
+									await real('ArrowUp', {}, settle, byWindow);
 									const up = selection();
-									await real('ArrowDown');
+									await real('ArrowDown', {}, settle, byWindow);
 									const down = selection();
 									undoDrag.keys = { up, down, ok: up.cell?.row === 300 && up.cell.column === 0 && !up.anchor && down.cell?.row === 301 && down.cell.column === 0 };
 									undoDrag.drawn = { crashed: crashed(view), rows: rowsRight(view).length };
@@ -6179,7 +6264,7 @@
 									await leaveAll(view);
 									// Step 7: Cactus dragged above Fern, a click in the text below the table, then Cmd+Z: Cactus goes back,
 									// selected as a row.
-									const cactus = await rowGripOf(model(), 3);
+									const cactus = await rowGripOf(model(), 3, byWindow);
 									const from = centre(cactus);
 									await press(from);
 									const fern = cellOf(view, true, null, 1, 0).getBoundingClientRect();
@@ -6282,7 +6367,7 @@
 								const pressRow = async () => {
 									const a = m.lineArea(pane.top + pane.height / 2);
 									const row = m.cellAt(document.elementFromPoint(a.strip + 60, pane.top + pane.height * 0.5)?.closest('td'))?.row;
-									const grip = row ? await rowGripOf(m, row) : null;
+									const grip = row ? await rowGripOf(m, row, byWindow) : null;
 									if (!grip) return null;
 									const from = centre(grip);
 									await press(from);
@@ -7367,7 +7452,7 @@
 					// --- Dragging across cells on the plugin's table (STA-35): a press that reaches another cell selects a range,
 					// through frozen rows and columns and across blocks of rows, with the note scrolling at the pane's edges and the
 					// table sliding at its sides; Shift with a press extends, and four clicks select every cell. Real presses, pointer
-					// moves and keys through the window's debugger. Run alone with window.__checkCellsOnly and
+					// moves and keys through the window (`byWindow`). Run alone with window.__checkCellsOnly and
 					// __checkCellDragsOnly all true.
 					preview.use(true);
 					await sleep(400);
@@ -7377,7 +7462,7 @@
 					const round = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
 					const modifiers = (o) => (o.meta ? 4 : 0) | (o.shift ? 8 : 0);
 					// The pointer held down or not, with Shift or not; `count` is the click's count, for four quick clicks.
-					const mouse = (type, p, o = {}) => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...round(p), button: o.button ?? (type === 'mouseMoved' && !o.held ? 'none' : 'left'), buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : o.button === 'right' ? 2 : 1, clickCount: type === 'mouseMoved' ? 0 : (o.count ?? 1), modifiers: modifiers(o) });
+					const mouse = (type, p, o = {}) => byWindow.mouse({ type, ...round(p), button: o.button ?? (type === 'mouseMoved' && !o.held ? 'none' : 'left'), buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : o.button === 'right' ? 2 : 1, clickCount: type === 'mouseMoved' ? 0 : (o.count ?? 1), modifiers: modifiers(o) });
 					const press = async (p, o = {}) => {
 						await mouse('mouseMoved', p);
 						await mouse('mousePressed', p, o);
@@ -7401,9 +7486,10 @@
 					};
 					const codes = { Escape: 27, C: 67 };
 					const key = async (name, o = {}) => {
+						cellForKey(name, o);
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: codes[name] ?? 0, modifiers: modifiers(o), unmodifiedText: macChar(name), text: '' };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await sleep(200);
 					};
 					const leaveAll = async (view) => {
@@ -7635,7 +7721,7 @@
 							await release(leaveDry);
 							alone.plus = noRange();
 							await leaveAll(view);
-							const grip = await rowGripOf(model, 3);
+							const grip = await rowGripOf(model, 3, byWindow);
 							const gripAt = await centreOf(grip);
 							await press(gripAt);
 							await glide(gripAt, { x: gripAt.x, y: basil.y }, {}, 4);
@@ -7913,7 +7999,7 @@
 					// --- Clearing, cutting and pasting a selected cell or a range of cells on the plugin's table (STA-117): Backspace
 					// and Delete empty it, or delete a range's rows or columns, Cut copies then does the same, and Paste writes text into
 					// a cell or cells copied from a table over the cells there, each against Obsidian's own range doing the same with
-					// the switch off. Real keys, presses and drags through the window's debugger; the clipboard is read and written
+					// the switch off. Real keys, presses and drags through the window (`byWindow`); the clipboard is read and written
 					// through copy, cut and paste events carrying their own DataTransfer, so it isn't touched. Run alone with
 					// window.__checkCellsOnly and __checkCellEditsOnly both true.
 					preview.use(true);
@@ -7924,16 +8010,17 @@
 					const codes = { Escape: 27, Enter: 13, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Delete: 46 };
 					const modifiers = (o) => (o.meta ? 4 : 0) | (o.shift ? 8 : 0);
 					const key = async (name, o = {}) => {
+						cellForKey(name, o);
 						const text = name.length === 1 && !o.meta ? name : '';
 						const event = { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: codes[name] ?? name.toUpperCase().charCodeAt(0), modifiers: modifiers(o), unmodifiedText: macChar(name), text };
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown' });
-						await cdp.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+						await byWindow.key({ ...event, type: text ? 'keyDown' : 'rawKeyDown' });
+						await byWindow.key({ ...event, type: 'keyUp' });
 						await sleep(o.wait ?? 160);
 					};
 					const shift = { shift: true };
 					const meta = { meta: true };
 					const round = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
-					const mouse = (type, p, o = {}) => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...round(p), button: type === 'mouseMoved' && !o.held ? 'none' : 'left', buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers: 0 });
+					const mouse = (type, p, o = {}) => byWindow.mouse({ type, ...round(p), button: type === 'mouseMoved' && !o.held ? 'none' : 'left', buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !o.held) ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers: 0 });
 					const press = async (p) => {
 						await mouse('mouseMoved', p);
 						await mouse('mousePressed', p);
@@ -8320,8 +8407,8 @@
 							// in the pane and holds still for two frames, as the note settles after the jump. If it isn't selected the run
 							// stops here, before any key: Cmd+Shift+arrows and Backspace on the note would take its text instead. It's
 							// selected as a hand selects it, by a click that selects it (BMT-137). Opened and closed with Escape, as
-							// `selectCell` does, the keyboard came back to the note, and in the minimized test window the browser then put the
-							// page's selection at the note's top, deep in a long table, so the next key acted from the note's start (BMT-193).
+							// `selectCell` does, the keyboard came back to the note, and the debugger's next key then put the page's selection
+							// at the note's top, so that key acted from the note's start (BMT-193, BMT-195).
 							const selectFar = async (row) => {
 								if (!(await drawTable(view, big))) throw new Error(`Own 144: Table 2000 by 12 wasn't drawn after its start was brought into the pane`);
 								// Back to the table's start sideways: earlier checks may have slid it.

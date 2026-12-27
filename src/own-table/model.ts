@@ -1985,10 +1985,10 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * sits outside the note's text: a press on its copy of a frozen row acts on the real cell, as one on a strip's copy does.
 	 */
 	wire(dom: HTMLElement, header = false): void {
-		// A click on a cell selects it, and a double-click opens it with the caret where it landed, or with the setting
-		// *Click to select a cell* off, a click opens it (cell-drag.ts, `clickCell`); a press beside the cells selects the
-		// whole table. The browser moves no caret and starts no selection: the press's default is prevented, apart from a
-		// link's, the table's own scrollbar's, and the open cell's editor's.
+		// A click on a cell selects it, and a double-click opens it with the caret where it landed (cell-drag.ts,
+		// `clickCell`); a press beside the cells selects the whole table. The browser moves
+		// no caret and starts no selection: the press's default is prevented, apart from a link's, the table's own
+		// scrollbar's, and the open cell's editor's.
 		const onScrollbar = (event: MouseEvent) => event.target === dom && (event.offsetX >= dom.clientWidth || event.offsetY >= dom.clientHeight);
 		const inEditor = (target: Element) => {
 			const editor = target.closest('.cm-editor');
@@ -2028,15 +2028,15 @@ export class Model implements Span, DrawnTable, DragTable {
 				return;
 			}
 			if (event.pointerType === 'mouse' && !header) hold(event);
-			// A press on a cell, or in the open cell's text, becomes a drag across cells once the pointer reaches another cell.
+			// A press on a cell, but not on the open one, becomes a drag across cells once the pointer reaches another cell.
 			const target = event.target as Element;
 			if (event.button !== 0 || event.pointerType === 'touch' || onScrollbar(event) || target.closest(`a, ${BUTTONS}`)) return;
 			const cell = this.cellPressed(target, event.clientX, event.clientY);
-			if (cell) tableControls()?.pressCell(this, event, cell, inEditor(target));
+			if (cell) tableControls()?.pressCell(this, event, cell);
 		});
 		dom.addEventListener('mousedown', hold);
 		// Four quick clicks on a cell select every cell, as in Obsidian's table: the open cell's text included, where the
-		// second and third select a word and a line.
+		// third selects a line.
 		dom.addEventListener(
 			'click',
 			(event) => {

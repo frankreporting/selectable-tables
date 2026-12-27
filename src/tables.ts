@@ -11,7 +11,7 @@ import { ownTables } from './own-table';
 import { addAtEnd, addRowFrom, clearCells, gripItems, pasteCells, pasteIntoCell, selectCommands, tableCommands, tableItems } from './own-table/table-commands';
 import { tidyCommand } from './own-table/tidy-table';
 import { startDrag } from './own-table/drag';
-import { clickCell, clickSelectsCells, pressCell, selectEvery, setClickSelects } from './own-table/cell-drag';
+import { clickCell, pressCell, selectEvery } from './own-table/cell-drag';
 import { setTableControls } from './own-table/grips';
 import { formattingOnCells, giveBackAll, swatchIcon } from './own-table/formatting';
 import { rangeItems, selectionItems } from './own-table/range-menu';
@@ -219,10 +219,6 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 		clickCell,
 		selectEvery,
 	});
-	// A click on a cell selects it, and a double-click opens it. Only the check script turns that off, through `debug`, to
-	// check a click opening a cell.
-	setClickSelects(true);
-	plugin.register(() => setClickSelects(true));
 	// Every table with no freeze of its own freezes as the settings say, while *Freeze tables* is on (BMT-140).
 	setDefaultFreeze(defaultOf(saved));
 	plugin.register(() => setDefaultFreeze(null));
@@ -260,7 +256,7 @@ export async function drawTables(plugin: Plugin, extensions: Extension[]): Promi
 	// and the tables' insides. The timing scripts in .dev/measure, which compare against builds from before the relaunch,
 	// read it as `preview` too.
 	const record = (state: EditorState) => state.field(selectedRecord, false) ?? null;
-	const debug = { isOn: () => on, use, breakCopy, cellFormatter, clickSelects: clickSelectsCells, setClickSelects, record, ...own.debug };
+	const debug = { isOn: () => on, use, breakCopy, cellFormatter, record, ...own.debug };
 	Object.assign(plugin, { debug, preview: debug });
 	whenStyled(plugin, () => use(true));
 }

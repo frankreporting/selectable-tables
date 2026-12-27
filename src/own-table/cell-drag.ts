@@ -15,8 +15,8 @@ import { profile, timed } from './profile';
  * `selectRange`): the pointer moves the range's far corner, the cell moved to last.
  *
  * A press that stays in one cell is a click, which selects the cell or opens it (`clickCell`): the range starts only once
- * the pointer reaches another cell. With the setting *Click to select a cell* on, the default, a press in the open cell
- * stays in its text, where its editor selects text however far the pointer goes. From then on, a frame loop finds the
+ * the pointer reaches another cell. A press in the open cell stays in its text, where its editor selects text however
+ * far the pointer goes. From then on, a frame loop finds the
  * cell drawn under the pointer, a pinned copy's being its real cell, kept to the table's part on the screen so a pointer
  * past its edge takes the nearest cell, and scrolls the note near the pane's bottom
  * or just under the pinned rows, and the table near its sides, as a dragged handle does (drag.ts). The table may be drawn
@@ -44,49 +44,32 @@ export interface CellDragTable extends Span {
 let current: CellDrag | null = null;
 
 /**
- * The setting *Click to select a cell*, set by tables.ts from the plugin's data: a click on a cell selects it, and a
- * double-click opens it. Off, a click opens a cell, as in Obsidian.
- */
-let clickSelects = true;
-
-/** On a note's editor while the setting is on: the pointer is an arrow over the plugin's cells, as a click only selects. */
-export const CLICKS_CLASS = 'selectable-tables-click-selects';
-
-export function setClickSelects(on: boolean): void {
-	clickSelects = on;
-}
-
-export function clickSelectsCells(): boolean {
-	return clickSelects;
-}
-
-/**
  * A press on a cell of the plugin's table, with the left button of a mouse or a pen: a drag across cells, if the pointer
- * reaches another one. `inOpenCell` is a press in the open cell's own text, where the editor selects text until then. With
- * Shift, the range runs at once from the selected cell, the range's first cell, or the open cell, to the one pressed.
+ * reaches another one. A press in the open cell starts none. With Shift, the range runs at once from the selected cell,
+ * the range's first cell, or the open cell, to the one pressed.
  */
-export function pressCell(table: CellDragTable, event: PointerEvent, cell: Cell, inOpenCell: boolean): void {
+export function pressCell(table: CellDragTable, event: PointerEvent, cell: Cell): void {
 	const view = table.view;
 	if (!view || !event.isPrimary || event.button !== 0 || event.pointerType === 'touch') return;
 	current?.end();
 	// The open cell's text is the text layer: a drag from it, or from the cell's space around it, never makes a range.
-	if (clickSelects && isOpen(view, table, cell)) return;
-	const anchor = event.shiftKey && !inOpenCell ? anchorIn(view, table) : null;
+	if (isOpen(view, table, cell)) return;
+	const anchor = event.shiftKey ? anchorIn(view, table) : null;
 	current = new CellDrag(table, view, event, within(table.grid, cell), anchor);
 }
 
 /**
- * A click on a cell that no drag took: with the setting on, it selects the cell, as a drag's way in does, unless it
- * opens it (`clickOpens`). Nothing scrolls, so a double-click's second press lands on the same cell. A tap gives the
- * note no focus, which would bring up a phone's keyboard: the tap that opens the cell does. Says whether it selected
- * the cell; false leaves the click to open it.
+ * A click on a cell that no drag took: it selects the cell, as a drag's way in does, unless it opens it (`clickOpens`).
+ * Nothing scrolls, so a double-click's second press lands on the same cell. A tap gives the note no focus, which would
+ * bring up a phone's keyboard: the tap that opens the cell does. Says whether it selected the cell; false leaves the
+ * click to open it.
  */
 export function clickCell(table: CellDragTable, event: MouseEvent, cell: Cell, touch: boolean): boolean {
 	const view = table.view;
 	if (!view) return false;
 	const cells = view.plugin(cellSelection);
 	const selectedAlone = !!cells?.selected && !cells.anchor && sameCell(cells.selected, cell) && selectedTable(view.state, viewLayout(view))?.from === table.from;
-	if (clickOpens({ selects: clickSelects, count: event.detail, open: isOpen(view, table, cell), selectedAlone })) return false;
+	if (clickOpens({ count: event.detail, open: isOpen(view, table, cell), selectedAlone })) return false;
 	current?.end();
 	return enter(view, table, cell, cell, !touch);
 }

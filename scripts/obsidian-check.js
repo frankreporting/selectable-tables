@@ -13102,15 +13102,66 @@
 							view = await open(note);
 							const rooms = { opened: await openHead(await show(view, 'Rooms'), 1) };
 							cell = preview.openCell(view);
+							rooms.widths = under(view, 'Rooms').widths.join(',');
 							pickText('Floor', 5);
 							await typeText(' <!-- column: select Ground, First -->');
 							await pauseTyping();
-							rooms.made = { now: openNow(cell), colors: drawnColors(under(view, 'Rooms'), 1), pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5) };
-							pickText(' <!-- column: select Ground, First -->');
+							// The columns widen once, as the pills come (BMT-233), and hold after that: as a word is typed, as the list is
+							// broken and mended, and as it's taken out. They fit what's there as the cell closes.
+							const wide = () => under(view, 'Rooms').widths.join(',');
+							rooms.made = { now: openNow(cell), colors: drawnColors(under(view, 'Rooms'), 1), pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5), widths: wide() };
+							await typeText(' Extraordinarily');
+							await pauseTyping();
+							rooms.typed = { now: openNow(cell), widths: wide() };
+							pickText('-->', 3);
 							await key('Backspace');
 							await pauseTyping();
-							rooms.gone = { now: openNow(cell), pills: drawnColors(under(view, 'Rooms'), 1), wrong: pillsWrong(view), texts: under(view, 'Rooms').drawnRows().map(({ tr }) => tr.cells[1].textContent.trim()).join('|'), rows: rowsRight(view).slice(0, 5) };
-							check('Selects 39: a list typed after Floor in its open header cell draws its cells as pills at the pause, Second gray, and taken out again they\'re plain text, the cell open throughout', rooms.opened && stays(rooms.made.now, '-->') && rooms.made.colors === 'First=orange|Ground=red|Second=gray' && rooms.made.pills.count === 0 && rooms.made.heights.count === 0 && rooms.made.rows.length === 0 && stays(rooms.gone.now, 'Floor') && rooms.gone.pills === '' && rooms.gone.wrong.count === 0 && rooms.gone.texts === 'Ground|First|Ground|Second' && rooms.gone.rows.length === 0 && crashed(view) === 0, rooms);
+							rooms.broken = { now: openNow(cell), widths: wide(), colors: drawnColors(under(view, 'Rooms'), 1) };
+							await typeText('>');
+							await pauseTyping();
+							rooms.mended = { now: openNow(cell), widths: wide(), colors: drawnColors(under(view, 'Rooms'), 1), pills: pillsWrong(view) };
+							await key('Escape');
+							await sleep(300);
+							rooms.left = { widths: wide(), pills: pillsWrong(view) };
+							rooms.reopened = await openHead(under(view, 'Rooms'), 1);
+							cell = preview.openCell(view);
+							pickText(' <!-- column: select Ground, First --> Extraordinarily');
+							await key('Backspace');
+							await pauseTyping();
+							rooms.gone = { now: openNow(cell), pills: drawnColors(under(view, 'Rooms'), 1), wrong: pillsWrong(view), texts: under(view, 'Rooms').drawnRows().map(({ tr }) => tr.cells[1].textContent.trim()).join('|'), rows: rowsRight(view).slice(0, 5), widths: wide() };
+							await key('Escape');
+							await sleep(300);
+							rooms.closed = { widths: wide() };
+							const floor = (one) => Number(one.widths.split(',')[1]);
+							const held = rooms.typed.widths === rooms.made.widths && rooms.broken.widths === rooms.made.widths && rooms.broken.colors === '' && rooms.mended.widths === rooms.made.widths && rooms.mended.colors !== '' && rooms.mended.pills.count === 0 && [[rooms.typed, 'raordinarily'], [rooms.broken, '--'], [rooms.mended, '-->']].every(([one, caret]) => stays(one.now, caret));
+							const fits = floor(rooms.made) > floor(rooms) && floor(rooms.left) > floor(rooms.made) && rooms.left.pills.count === 0 && rooms.reopened && rooms.gone.widths === rooms.left.widths && rooms.closed.widths === rooms.widths;
+							check('Selects 39: a list typed after Floor in its open header cell draws its cells as pills at the pause, Second gray, its column widened once to fit them; a long word typed after it, and the list broken and mended, change no width, and Escape fits the word; taken out again they\'re plain text, as wide until Escape, the cell open throughout', rooms.opened && held && fits && stays(rooms.made.now, '-->') && rooms.made.colors === 'First=orange|Ground=red|Second=gray' && rooms.made.pills.count === 0 && rooms.made.heights.count === 0 && rooms.made.rows.length === 0 && stays(rooms.gone.now, 'Floor') && rooms.gone.pills === '' && rooms.gone.wrong.count === 0 && rooms.gone.texts === 'Ground|First|Ground|Second' && rooms.gone.rows.length === 0 && crashed(view) === 0, rooms);
+							await leave(view);
+							await restore(view, textBefore[note]);
+
+							// The note scrolled away between the last key and the pause: the list widens its column, and the note stays
+							// (BMT-233). The header isn't pinned there.
+							view.dispatch({ changes: { from: view.state.doc.length, insert: '\n\nA line.'.repeat(60) } });
+							holdFor(3000);
+							const away = { opened: await openHead(await show(view, 'Rooms'), 1), pinned: under(view, 'Rooms').pins.frozen?.rows ?? 0 };
+							cell = preview.openCell(view);
+							away.widths = under(view, 'Rooms').widths.join(',');
+							pickText('Floor', 5);
+							await typeText(' <!-- column: select Ground, First -->');
+							const header = () => cell.element.getBoundingClientRect().bottom - view.scrollDOM.getBoundingClientRect().top;
+							// Just past it: a header that gets shorter with only the table's last rows in view still moves them.
+							view.scrollDOM.scrollTop += header() + 10;
+							await sleep(300);
+							// The table's last row, on screen: a header that gets shorter above the pane moves the note under it.
+							const lastRow = () => under(view, 'Rooms').drawnRows().find(({ row }) => row === 3)?.tr.getBoundingClientRect().top ?? 1e6;
+							const [stood, over] = [lastRow(), header()];
+							away.waiting = cell.holding();
+							cell.flush();
+							await sleep(400);
+							await frames(3);
+							away.after = { over: Math.round(over), moved: Math.round((lastRow() - stood) * 100) / 100, wider: under(view, 'Rooms').widths.join(',') !== away.widths, pills: pillsWrong(view) };
+							check('Selects 43: a list typed in Rooms\' Floor header cell, the note scrolled past the header before the pause, widens the column and leaves the note where it is', away.opened && away.pinned === 0 && away.waiting && away.after.over < 0 && Math.abs(away.after.moved) <= 1 && away.after.wider && away.after.pills.count === 0 && crashed(view) === 0, away);
+							holdFor();
 							await leave(view);
 							await restore(view, textBefore[note]);
 							holdFor(0);
@@ -13391,6 +13442,7 @@
 							await key('Escape');
 							await toRow(1050);
 							const turned = { opened: await openHead(big, 2) };
+							const tagsWide = big.widths.join(',');
 							const tagsCell = preview.openCell(view);
 							pickText('multiselect', 11);
 							// The row at the pane's top, under the pinned rows, stays; those after it move by the rows' own changes in height.
@@ -13405,10 +13457,69 @@
 								const height = tallest();
 								await change();
 								await pauseTyping();
-								turned[name] = { now: openNow(tagsCell), row, moved: Math.round((topOf(row) - top) * 100) / 100, tallest: [height, tallest()], pills: pillsWrong(view), heights: heightsWrong(view), colors: drawnColors(big, 2).split('|').filter(Boolean).length, strip: stripColors().length > 0, rows: rowsRight(view).slice(0, 5) };
+								turned[name] = { now: openNow(tagsCell), row, moved: Math.round((topOf(row) - top) * 100) / 100, tallest: [height, tallest()], pills: pillsWrong(view), heights: heightsWrong(view), colors: drawnColors(big, 2).split('|').filter(Boolean).length, strip: stripColors().length > 0, rows: rowsRight(view).slice(0, 5), widths: big.widths.join(',') === tagsWide };
 							}
-							check('Selects 41: there, the Tags header cell\'s multiselect mark broken and mended turns its cells to text and back to pills, the row at the pane\'s top staying where it was, the cell still open', turned.opened && stays(turned.off.now, 'multiselectq') && stays(turned.on.now, 'multiselect') && [turned.off, turned.on].every((one) => Math.abs(one.moved) <= 1 && one.pills.count === 0 && one.heights.count === 0 && one.rows.length === 0) && turned.off.colors === 0 && turned.on.colors > 3 && crashed(view) === 0, turned);
+							check('Selects 41: there, the Tags header cell\'s multiselect mark broken and mended turns its cells to text and back to pills, the row at the pane\'s top staying where it was and no column changing width, the cell still open', turned.opened && stays(turned.off.now, 'multiselectq') && stays(turned.on.now, 'multiselect') && [turned.off, turned.on].every((one) => Math.abs(one.moved) <= 1 && one.pills.count === 0 && one.heights.count === 0 && one.rows.length === 0 && one.widths) && turned.off.colors === 0 && turned.on.colors > 3 && crashed(view) === 0, turned);
 							await leave(view);
+							await restore(view, textBefore[bigNote]);
+
+							// A list made in a plain column's pinned header cell there, in a column that slides and in the first, which is
+							// frozen: the column widens once, in every frame the row at the pane's top stays and the pinned header and the
+							// frozen columns' copy are as wide as their columns, and nothing moves as the cell closes (BMT-233).
+							progress('selects: a list made in the long table\'s pinned header cell');
+							const madeDeep = {};
+							for (const column of [4, 0, 3]) {
+								await toRow(1050);
+								// Column 3's with the pane's top 40 px above a block of rows' end.
+								if (column === 3) {
+									await toRow(1100);
+									view.scrollDOM.scrollTop += topOf(1100) - pane.top - 40;
+									await sleep(600);
+								}
+								const one = { opened: await openHead(big, column), before: big.widths[column] };
+								madeDeep[column] = one;
+								const openCell = preview.openCell(view);
+								const end = openCell?.view.state.doc.length ?? 0;
+								openCell?.view.dispatch({ selection: { anchor: end } });
+								await sleep(700);
+								// How far any header cell on top is from the column under it, by either edge.
+								const askew = () => {
+									const under = shown()[2]?.row;
+									if (under === undefined) return 1e6;
+									return Math.max(...big.widths.map((_, c) => {
+										const [head, body] = [big.drawnCell({ row: 0, column: c }), big.drawnCell({ row: under + 1, column: c })].map((el) => el?.getBoundingClientRect());
+										return head && body ? Math.max(Math.abs(head.left - body.left), Math.abs(head.right - body.right)) : 0;
+									}));
+								};
+								// The header cell grows a line at a time as the list is typed, before the pause.
+								await typeText(' <!-- column: select River -->');
+								await frames(2);
+								const [row, top] = topRow();
+								const seen = { frames: 0, moved: 0, askew: 0, widths: new Set(), log: [] };
+								let going = true;
+								const look = () => {
+									seen.frames++;
+									seen.moved = Math.max(seen.moved, Math.abs(topOf(row) - top));
+									seen.askew = Math.max(seen.askew, askew());
+									seen.widths.add(big.widths.join(','));
+									const at = Math.round((topOf(row) - top) * 1000) / 1000;
+									if (seen.log.at(-1)?.[1] !== at) seen.log.push([seen.frames, at, seen.widths.size, Math.round(preview.openCell(view)?.element.getBoundingClientRect().height ?? 0)]);
+								};
+								// After each frame's own draw, which its callbacks may come before.
+								const loop = () => going && (setTimeout(look, 0), requestAnimationFrame(loop));
+								requestAnimationFrame(loop);
+								await pauseTyping();
+								one.made = { row, now: openNow(openCell), wider: big.widths[column] - one.before, pills: pillsWrong(view), heights: heightsWrong(view), rows: rowsRight(view).slice(0, 5) };
+								const wide = big.widths.join(',');
+								await key('Escape');
+								await sleep(500);
+								going = false;
+								one.seen = { ...seen, widths: seen.widths.size };
+								one.kept = big.widths.join(',') === wide;
+								await leave(view);
+								await restore(view, textBefore[bigNote]);
+							}
+							check('Selects 42: around row 1,050 there, a list typed in the pinned header cell of Column 4, of Name, which is frozen, and of Column 3 just above the end of a block of rows, widens the column once, the cell still open, the row at the pane\'s top and the pinned header over its columns in every frame, and nothing changes width as the cell closes', Object.values(madeDeep).every((one) => one.opened && stays(one.made.now, '-->') && one.made.wider > 1 && one.made.pills.count === 0 && one.made.heights.count === 0 && one.made.rows.length === 0 && one.seen.frames > 30 && one.seen.moved <= 1 && one.seen.askew <= 1 && one.seen.widths === 2 && one.kept) && crashed(view) === 0, madeDeep);
 							await restore(view, textBefore[bigNote]);
 							holdFor(0);
 						});

@@ -374,6 +374,27 @@ function wrappedWidth(wrapper: HTMLElement, table: HTMLElement): number {
 	return Math.max(outer.width, reach);
 }
 
+/** What of CodeMirror's own picks its scroll anchor, which its types leave out. */
+interface AnchorState {
+	getScrollOffset?(): number;
+	scrollAnchorAt?(offset: number): { from: number };
+}
+
+/**
+ * Where the block CodeMirror keeps still starts, as CodeMirror itself picks it. How it does has changed: 1.16.2's reads
+ * the scroll from the content's top, which the note's title and properties push down, and 1.15.1's from the scroller's.
+ * Worked out here the older way, the last 80 px or so of each block counted as the next one's, so rows above the pane's
+ * top there moved the note (BMT-233). Without CodeMirror's own, it's worked out the older way.
+ */
+function scrollAnchor(view: EditorView): { from: number } {
+	const own = (view as unknown as { viewState?: AnchorState }).viewState;
+	const scrollTop = view.scrollDOM.scrollTop * view.scaleY;
+	if (own?.scrollAnchorAt) return own.scrollAnchorAt(own.getScrollOffset?.() ?? scrollTop);
+	const line = view.lineBlockAtHeight(scrollTop + 8);
+	const first = view.viewportLineBlocks[0];
+	return first && line.from < view.viewport.from && first.top - scrollTop <= 200 ? first : line;
+}
+
 export class Model implements Span, DrawnTable, DragTable {
 	readonly id = ++ids;
 	view: EditorView | null = null;
@@ -522,6 +543,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	private showing: Cell | null = null;
 	/** The way the key that's showing a cell went, toward the table's start, if it did. */
 	private toward: 'up' | 'left' | null = null;
+	/** The cell being shown is brought into view sideways only (`showStill`). */
+	private showSide = false;
 	/** Find's matches and the Search pane's in the table, by body row, the header being -1, in their lines. */
 	private matches = new Map<number, LineMatch[]>();
 	/** The first match, to bring into view sideways once its row is drawn. */
@@ -533,6 +556,8 @@ export class Model implements Span, DrawnTable, DragTable {
 	/** The row of the open cell, kept in the page however far the note scrolls from it, and its column. */
 	private openRow: HTMLTableRowElement | null = null;
 	private openColumn = -1;
+	/** Columns that hold their pills already while the cell is open: a list made there again doesn't widen them twice (BMT-233). */
+	private readonly pillsFit = new Set<number>();
 	/** A cell to open once its row is drawn: `carried` for a pinned one deep in a table of more blocks (`whenDrawn`). */
 	private toOpen: { cell: Cell; run: () => void; near?: boolean; carried?: boolean } | null = null;
 	/** That pinned cell, whose row is kept in the page, as the open cell's is, until it opens. */
@@ -1146,6 +1171,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.showing = cell;
 		this.toward = null;
 		this.showReal = true;
+		this.showSide = false;
 		if (!this.cellElement(cell)?.isConnected) this.scrollToEstimate(cell.row - 1);
 		this.requestShow();
 	}
@@ -1200,6 +1226,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		const wasRow = this.openRow;
 		this.openRow = tr;
 		this.openColumn = column;
+		this.pillsFit.clear();
 		if (tr) this.coming = null;
 		const row = tr ? this.rowOfOpen() : null;
 		this.pins.openCell(tr, row === null ? null : { row, column });
@@ -1207,17 +1234,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		if (tr) return;
 		// The columns kept their widths while the cell was open: they fit their text again now, once (BMT-162).
 		const fitted = !!wasRow && !!this.metrics && !this.stale && this.refit();
-		// Tab and Enter open the next cell right after: it's shown again once the frozen columns have their new widths, or
-		// it would sit where they were, partly under them.
-		if (fitted) {
-			this.pins.afterPlacing(() =>
-				// After this measure's writes: the next cell's own showing, read before the frozen columns were placed, ends in them.
-				queueMicrotask(() => {
-					const open = this.rowOfOpen();
-					if (open !== null) this.showCell({ row: open, column: this.openColumn });
-				}),
-			);
-		}
+		// Tab and Enter open the next cell right after.
+		if (fitted) this.showOpenAfterFit();
 		if (was === null) {
 			if (!fitted) return;
 			this.todo = true;
@@ -1232,6 +1250,23 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.todo = true;
 		this.refresh();
 		this.schedule(true);
+	}
+
+	/**
+	 * The columns were fitted: the open cell is shown again once the frozen columns have their new widths, or it would sit
+	 * where they were, partly under them. A cell that stays open (`still`) is shown sideways only, and only where it's on
+	 * screen: the note may have scrolled away from it since the last key, before the pause wrote it (BMT-233).
+	 */
+	private showOpenAfterFit(still = false): void {
+		this.pins.afterPlacing(() =>
+			// After this measure's writes: the cell's own showing, read before the frozen columns were placed, ends in them.
+			queueMicrotask(() => {
+				const open = this.rowOfOpen();
+				if (open === null) return;
+				if (still) this.showStill({ row: open, column: this.openColumn });
+				else this.showCell({ row: open, column: this.openColumn });
+			}),
+		);
 	}
 
 	/** Whether the open cell's element is still in its row, and that row still one of the table's. */
@@ -1274,6 +1309,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.showing = cell;
 		this.toward = toward ?? null;
 		this.showReal = false;
+		this.showSide = false;
 		// A cell of the pinned rows is shown where they're pinned, so it needn't be drawn, unless a key goes up into
 		// them, which takes the table back to its top.
 		const pinnedRow = cell.row < this.pins.room.rows;
@@ -1282,10 +1318,19 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.requestShow();
 	}
 
+	/** Brings a cell that's on screen into view sideways, the note staying where it is. A cell already waiting to be shown goes first. */
+	private showStill(cell: Cell): void {
+		if (this.showing || !this.cellElement(cell)?.isConnected) return;
+		this.showing = cell;
+		this.showSide = true;
+		this.requestShow();
+	}
+
 	/** Forgets a cell it was about to bring into view: a drag across cells scrolls the note itself. */
 	holdStill(): void {
 		this.showing = null;
 		this.toward = null;
+		this.showSide = false;
 	}
 
 	/** Moves the table sideways back to its start, for a key that went left into a frozen column. */
@@ -1409,7 +1454,13 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.showing = null;
 		this.toward = null;
 		this.showReal = false;
+		const sideways = this.showSide;
+		this.showSide = false;
 		const { cell, side, pinned } = read;
+		if (sideways) {
+			if (!pinned.columns && cell.bottom > read.top && cell.top < read.bottom) this.showSideways(cell.left - side.left, cell.right + side.right, read.clear);
+			return;
+		}
 		const down = read.stuck && read.tableTop === null ? 0 : showDown({ ...read, cellTop: cell.top, cellBottom: cell.bottom, pinned: pinned.rows });
 		if (down) view.scrollDOM.scrollTop += down;
 		// Sideways the same: a cell in a frozen column is always in view, and a key that went left into one takes the table
@@ -1560,6 +1611,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.headWords = cellsOf(headLine, columns).map((text) => this.withMedia(text, true, measureCell(text, metrics, true, measure)));
 		this.rowWords = lines.map((line) => this.measureRow(line));
 		this.widths = this.fit();
+		// Fitted to the text there is now: a list made after this widens its column once more.
+		this.pillsFit.clear();
 		if (!sameLook) this.headMeasured = false;
 		this.estimateHead();
 		const estimates = this.rowWords.map((cells, r) => skewed(rowHeight(cells, this.widths, metrics, false), r));
@@ -1768,7 +1821,8 @@ export class Model implements Span, DrawnTable, DragTable {
 		// With no cell open, a list made or taken away fits the columns again too: the shape is worked out again, which keeps the
 		// rows' measured heights through both, and the rows are drawn again in place.
 		if (headChanged && !this.openRow && selectsOf(head, this.columns).some((list, column) => !list !== !this.selects[column])) return false;
-		let taller = headChanged && this.relist(doc, now, head);
+		const listed = headChanged ? this.relist(doc, now, head) : { changed: false, made: false };
+		let taller = listed.changed;
 		if (headChanged) {
 			this.headWords = cellsOf(head, this.columns).map((text) => this.withMedia(text, true, measureCell(text, this.metrics!, true, measure)));
 			const was = this.headHeight;
@@ -1782,7 +1836,11 @@ export class Model implements Span, DrawnTable, DragTable {
 		}
 		// A row whose height the estimate already has isn't changed when it's measured, so what pins is placed again now,
 		// for a row that grows or shrinks in the strip and the frozen rows' copies.
-		if (this.refit() || taller) this.pins.measure();
+		const fitted = this.refit(listed.made);
+		// The open cell can now reach past the pane, or under the frozen columns. Only for the pane typed in: another with
+		// the same cell open keeps its place.
+		if (fitted && this.openRow?.contains(this.openRow.ownerDocument.activeElement)) this.showOpenAfterFit(true);
+		if (fitted || taller) this.pins.measure();
 		return true;
 	}
 
@@ -1792,12 +1850,12 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * colors or values changed only recolors its column's pills, which measure the same. A column that became a select
 	 * column, or no longer is one, has its cells measured and its rows drawn again. A row that has been drawn keeps the
 	 * height it was drawn at until then, so the draw knows how far the rows on screen would move, and keeps them still. Says
-	 * whether any row's height changed.
+	 * whether any row's height changed, and whether a list was made whose pills the columns aren't fitted to yet (`refit`).
 	 */
-	private relist(doc: Text, now: TableLines, head: string): boolean {
+	private relist(doc: Text, now: TableLines, head: string): { changed: boolean; made: boolean } {
 		const selects = selectsOf(head, this.columns);
 		const key = JSON.stringify(selects);
-		if (key === this.selectsKey) return false;
+		if (key === this.selectsKey) return { changed: false, made: false };
 		const turned: number[] = [];
 		selects.forEach((list, column) => {
 			const was = this.selects[column] ?? null;
@@ -1807,22 +1865,32 @@ export class Model implements Span, DrawnTable, DragTable {
 		this.selects = selects;
 		this.selectsKey = key;
 		this.releaseSpare();
-		if (!turned.length) return false;
+		if (!turned.length) return { changed: false, made: false };
+		// Once per column while a cell is open: a list broken and mended there finds its column as wide as its pills (BMT-233).
+		const made = turned.some((column) => !!selects[column] && !this.pillsFit.has(column));
+		for (const column of turned) this.pillsFit.add(column);
 		let changed = false;
-		// Rows above the pane's top in its block keep their height too, drawn or not: a block grows downward.
-		const top = this.atTop?.row ?? 0;
-		const { first } = blockRows(this.count, blockOf(this.count, top));
+		const keeps = this.keepsHeight();
 		this.rowWords.forEach((cells, row) => {
 			const texts = cellsOf(doc.line(now.header + 2 + row).text, this.columns);
 			for (const column of turned) cells[column] = this.measureBody(texts[column] ?? '', column);
-			const still = this.heights.measured(row) || (row >= first && row < top);
-			if (!still && this.heights.set(row, rowHeight(cells, this.widths, this.metrics!, false), false)) changed = true;
+			if (!keeps(row) && this.heights.set(row, rowHeight(cells, this.widths, this.metrics!, false), false)) changed = true;
 		});
 		// The blocks are decorated again for CodeMirror to take their heights, as for new widths (`refit`).
 		if (changed) this.generation++;
 		this.redrawRows();
 		this.remeasure = true;
-		return changed;
+		return { changed, made };
+	}
+
+	/**
+	 * Which rows keep their height until they're drawn again, when a list is made or taken away around an open cell: those
+	 * drawn before, and those above the pane's top in its block, drawn or not, since a block grows downward.
+	 */
+	private keepsHeight(): (row: number) => boolean {
+		const top = this.atTop?.row ?? 0;
+		const { first } = blockRows(this.count, blockOf(this.count, top));
+		return (row) => this.heights.measured(row) || (row >= first && row < top);
 	}
 
 	/**
@@ -1888,16 +1956,24 @@ export class Model implements Span, DrawnTable, DragTable {
 	 * (BMT-162): the columns keep their widths, so text that outgrows its column wraps in the cell and its row grows, and
 	 * they're fitted once as the cell closes (`holdOpen`), as in a spreadsheet. A column that widened on nearly every key
 	 * had the page lay the whole table out again each time, 30 to 50 ms a key in a 2,000-row table.
+	 *
+	 * But for once, when a column becomes a select column while a cell is open, as a list is typed in its header cell
+	 * (`listed`), since pills take more room than the words they replace and ran past the end of their cells (BMT-233,
+	 * Brian, 12/26). The rows are drawn again then, and keep their heights until they are, as `relist` says, so the rows
+	 * on screen stay where they are.
 	 */
-	private refit(): boolean {
-		if (this.openRow) return false;
+	private refit(listed = false): boolean {
+		if (this.openRow && !listed) return false;
 		const widths = this.fit();
 		if (widths.join(',') === this.widths.join(',')) return false;
 		// Every row's estimate changes, so the blocks are decorated again for CodeMirror to take their heights.
 		this.generation++;
 		this.widths = widths;
 		this.estimateHead();
-		this.rowWords.forEach((cells, r) => this.heights.set(r, rowHeight(cells, widths, this.metrics!, false), false));
+		const keeps = listed ? this.keepsHeight() : () => false;
+		this.rowWords.forEach((cells, r) => {
+			if (!keeps(r)) this.heights.set(r, rowHeight(cells, widths, this.metrics!, false), false);
+		});
 		this.remeasure = true;
 		return true;
 	}
@@ -2851,10 +2927,7 @@ export class Model implements Span, DrawnTable, DragTable {
 		const head = block.index === 0 && block.thead ? (block.thead.firstElementChild?.getBoundingClientRect().height ?? 0) : 0;
 		const grown = head > 0 && this.headHeight > 0 ? head - this.headHeight : 0;
 		const body = block.tbody.getBoundingClientRect().top - grown - this.heights.top(blockRows(this.count, block.index).first);
-		const scrollTop = scroller.scrollTop * view.scaleY;
-		let line = view.lineBlockAtHeight(scrollTop + 8);
-		const first = view.viewportLineBlocks[0];
-		if (first && line.from < view.viewport.from && first.top - scrollTop <= 200) line = first;
+		const line = scrollAnchor(view);
 		// Scrolled to the bottom, CodeMirror keeps the bottom still instead.
 		const bottom = scroller.scrollTop > Math.max(1, scroller.scrollHeight - scroller.clientHeight - 4);
 		const anchorBlock = !bottom && line.from >= this.from && line.from <= this.to ? blockSpans(view.state.doc, this).findIndex((span) => span.from === line.from) : -1;

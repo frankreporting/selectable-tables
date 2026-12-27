@@ -369,7 +369,7 @@ const HELPERS = `
 		for (const view of views) view.setViewData(view.getViewData(), true);
 		return true;
 	}
-	// Every setting on the plugin's tab, in its order, its click setting, and whether it draws tables, as the run found them.
+	// Every setting on the plugin's tab, in its order, and whether it draws tables, as the run found them.
 	const pluginTab = () => app.setting.pluginTabs.find((each) => each.id === 'selectable-tables');
 	const hookOf = () => {
 		const plugin = app.plugins.plugins['selectable-tables'];
@@ -381,7 +381,7 @@ const HELPERS = `
 		const tab = pluginTab();
 		if (!hook) return null;
 		const definitions = (tab?.getSettingDefinitions?.() ?? []).filter((each) => each.control?.key);
-		if (!saved.settings) saved.settings = { clickSelects: hook.clickSelects(), drawing: hook.isOn(), tab: definitions.map((each) => [each.control.key, tab.getControlValue(each.control.key)]) };
+		if (!saved.settings) saved.settings = { drawing: hook.isOn(), tab: definitions.map((each) => [each.control.key, tab.getControlValue(each.control.key)]) };
 		if (!saved.run) saved.run = { ...saved.settings, tab: definitions.map((each) => [each.control.key, each.control.defaultValue]) };
 		return hook;
 	};
@@ -394,11 +394,6 @@ const HELPERS = `
 			if (tab?.getControlValue?.(key) === value) continue;
 			await tab.setControlValue(key, value);
 			done.push('the setting ' + key);
-		}
-		if (hook.clickSelects() !== want.clickSelects) {
-			hook.setClickSelects(want.clickSelects);
-			app.workspace.updateOptions();
-			done.push('the click setting');
 		}
 		if (hook.isOn() !== want.drawing) {
 			hook.use(want.drawing);
@@ -491,7 +486,6 @@ const SETUP = `(async () => {
 		if (left) out.warnings.push('an earlier run never put its setup back: putting back what it saved, at the end');
 		const saved = (window.__runCheckSaved = left ?? { keys: false, panes: null, settings: null });
 		const hook = keepSettings(saved);
-		if (hook && !left && !saved.settings.clickSelects) out.warnings.push('a click opens a cell: an earlier run left it so');
 		// The checks expect the plugin's settings at their defaults: Freeze tables on freezes every table they draw (11/27).
 		// So the tab's settings go to their defaults for the run, saved, as the tab saves them, and the settings as the run
 		// found them come back at the end, or in the next run if this one is cut off.

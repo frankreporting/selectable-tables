@@ -130,9 +130,9 @@ export interface TableControls {
 	press(table: DragTable, event: PointerEvent, grip: HTMLElement, kind: 'row' | 'column'): void;
 	/** A + button: a row or a column at the table's end. */
 	add(table: DragTable & Span, what: 'row' | 'column'): void;
-	/** A press on a cell, or in the open cell's text: a drag across cells once the pointer reaches another cell. */
-	pressCell(table: CellDragTable, event: PointerEvent, cell: Cell, inOpenCell: boolean): void;
-	/** A click on a cell no drag took: whether it selected the cell, with the setting *Click to select a cell* on; else it opens. */
+	/** A press on a cell but the open one: a drag across cells once the pointer reaches another cell. */
+	pressCell(table: CellDragTable, event: PointerEvent, cell: Cell): void;
+	/** A click on a cell no drag took: whether it selected the cell; else it opens. */
 	clickCell(table: CellDragTable, event: MouseEvent, cell: Cell, touch: boolean): boolean;
 	/** Four quick clicks on a cell: every cell of the table selected. */
 	selectEvery(table: CellDragTable): void;

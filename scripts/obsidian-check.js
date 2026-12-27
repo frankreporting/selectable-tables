@@ -566,7 +566,15 @@
 					return tableSelected(view, model) && cells?.selected?.row === row && cells.selected.column === column && !cells.anchor && !preview.openCell(view);
 				};
 				if (selected()) return true;
-				const r = model.cellElement({ row, column })?.getBoundingClientRect();
+				let r = model.cellElement({ row, column })?.getBoundingClientRect();
+				// A cell drawn past the pane's top or bottom is scrolled to first, as no pointer reaches it there.
+				const pane = view.scrollDOM.getBoundingClientRect();
+				if (r && (r.top < pane.top || r.bottom > pane.bottom)) {
+					model.cellElement({ row, column }).scrollIntoView({ block: 'center' });
+					await sleep(300);
+					await frames(3);
+					r = model.cellElement({ row, column })?.getBoundingClientRect();
+				}
 				if (!r) return false;
 				const at = { x: Math.round(r.left + 6), y: Math.round(r.top + r.height / 2), button: 'left', clickCount: 1 };
 				await byWindow.mouse({ type: 'mouseMoved', x: at.x, y: at.y });

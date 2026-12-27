@@ -67,7 +67,7 @@ With a screen reader, a long table's rows past those near the screen aren't in t
 | Option+Enter | Opens the cell's link. Cmd+Enter opens it in a new tab, Cmd+Option+Enter to the right, and Cmd+Option+Shift+Enter in a new window, or whatever keys you've set for those commands. With several links in the cell, a menu below it lists them. A picture doesn't count as a link. |
 | Escape | Back to the selected table. |
 
-**In an open cell,** the arrow keys stay in the cell's text: ← and → stop at its ends, and ↑ and ↓ go to its start or end from its first or last line. Escape closes the cell and selects it. While a cell is open, the table's columns keep their widths: text that outgrows its column wraps in the cell, and the column widens once, when you leave the cell. Everything else works as in Obsidian's own cell. To stop Tab and Enter adding a row at the table's end, turn off **Tab and Enter add a row** in the plugin's settings.
+**In an open cell,** the arrow keys stay in the cell's text: ← and → stop at its ends, and ↑ and ↓ go to its start or end from its first or last line. Escape closes the cell and selects it. While a cell is open, the table's columns keep their widths: text that outgrows its column wraps in the cell, and the column widens once, when you leave the cell. A [select list](#select-columns) typed into a header cell also widens it once, as the pills appear. Everything else works as in Obsidian's own cell. To stop Tab and Enter adding a row at the table's end, turn off **Tab and Enter add a row** in the plugin's settings.
 
 With Vim mode on, Vim's own keys come first in normal mode.
 

@@ -197,9 +197,10 @@ export function updateTables(before: readonly Span[], changes: ChangeSet | null,
 		}
 		if (!next || next.from >= hi) break;
 		k++;
-		// Text inserted right at a table's start, ending in a line break, puts its header below the text.
+		// Text inserted right at a table's start, ending in a line break, puts its header below the text. Only when that's
+		// the first row from there on: an edit that replaced the table can end on a row of another one (BMT-239).
 		const below = doc.lineAt(Math.min(next.after, doc.length)).from;
-		const from = rows.next(next.from, next.from + 1) !== next.from && below > next.from && rows.next(below, below + 1) === below ? below : next.from;
+		const from = below > next.from && rows.next(next.from, below + 1) === below ? below : next.from;
 		// A table the parser skipped: a long stretch around its header has nothing on it, and its text still opens a
 		// table. With a table drawn as blocks, the screen can start inside it, so the parser can start again on one of
 		// its rows and read the rest as text: only its header is in the stretch.

@@ -168,6 +168,33 @@ test('a line typed right above a table, at its header, keeps the table as the sa
 	assert.equal(updated[0]!.was, 0);
 });
 
+test('one edit that replaces two tables, and ends on a row of the second, finds both', () => {
+	const note = (hours: string, ...last: string[]) =>
+		doc('---', `hours: ${hours}`, '---', '# Invoice', '', '| Item | Hours |', '| - | - |', '| One | 1 |', '', 'Pay.', '', '| Date | Hours |', '| - | - |', ...last, '');
+	const before = note('1', '| Mon | 1 |', '| Tue | 2 |');
+	const after = note('2', '| Mon | 1 |', '| Wed | 5 |', '| Tue | 2 |');
+	// From the hours to the last row, as a plugin that rewrites a note replaces what differs.
+	const from = before.line(2).from + 7;
+	const changes = ChangeSet.of({ from, to: before.line(15).from, insert: after.slice(from, after.line(16).from) }, before.length);
+	assert.equal(changes.apply(before).toString(), after.toString());
+	const { updated, scratch } = bothWays(before, changes);
+	assert.equal(scratch.length, 2);
+	assert.deepEqual(at(updated), at(scratch));
+});
+
+test('after one edit replaces any stretch of a note with other lines, the tables updated are the tables found from scratch', () => {
+	const blocks = [['Text'], [''], ['## Heading'], ['', '| a | b |', '| - | - |', '| 1 | 2 |', ''], ['', '| c | d |', '| - | - |', '| 3 | 4 |', '| 5 | 6 |', ''], ['| 7 | 8 |'], ['', 'x | y', '- | -', '1 | 2', '']];
+	const next = random(Number(process.env.FUZZ_SEED ?? 239));
+	const lines = (most: number) => Array.from({ length: 1 + Math.floor(next() * most) }, () => blocks[Math.floor(next() * blocks.length)]!).flat();
+	for (let round = 0; round < 2000; round++) {
+		const before = doc(...lines(8));
+		const from = Math.floor(next() * (before.length + 1));
+		const to = from + Math.floor(next() * (before.length - from + 1));
+		const { updated, scratch, after } = bothWays(before, ChangeSet.of({ from, to, insert: Text.of(lines(5)) }, before.length));
+		assert.deepEqual(at(updated), at(scratch), `round ${round}: ${JSON.stringify(before.toString())} → ${JSON.stringify(after.toString())}`);
+	}
+});
+
 test('the parser\'s rules for a header and its delimiter', () => {
 	const opens = (...lines: string[]) => opensTable(doc('', ...lines), 1);
 	assert.equal(opens('| a | b |', '| --- | :-: |'), true);
